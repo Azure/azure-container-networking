@@ -105,7 +105,7 @@ registry.example.com/team/azure-npm@sha256:<digest>
 registry.example.com/team/azure-npm:tag@sha256:<digest>
 ```
 
-The pipeline uses the supplied reference unchanged in every test leg and skips
+The pipeline uses the supplied reference unchanged in every Linux test leg and skips
 the NPM image build and push. It does not add a platform prefix, rebuild, retag,
 or republish the supplied image. Omitting `npmImage`, setting it to an empty
 string, or using `__use-default__` retains the source build and its
@@ -130,7 +130,7 @@ These overrides do not change manual-install manifests or production defaults.
 The same conformance pipeline accepts an optional `windowsNpmImage`, a complete
 immutable Windows/amd64 child reference. Supplying it alone enables Windows Lite
 conformance; omitting it, setting it to an empty string, or using
-`__use-default__` preserves the existing Linux-only path. Tag-plus-digest
+`__use-default__` skips both Windows candidate jobs. Tag-plus-digest
 references are preserved unchanged. Preflight
 derives the exact Windows2022 `os.version` (`10.0.20348.<revision>`) from the
 digest-verified image config before resource creation. There is no separate OS
@@ -389,6 +389,32 @@ share one five-minute budget, and each read also has its own cap. A read's
 error output is saved beside its file, and each missing item is named in the
 job log and in `collection-errors.txt`. Collection is best effort and does not
 change the job result.
+
+### Native Windows NPM Lite
+
+Set `runNativeWindowsNpmLite: true` to run the private SwiftV2 Singularity
+suite in addition to the Linux jobs. This option defaults to `false` and is
+independent of `windowsNpmImage`. To run all three Windows suites together,
+supply the Windows child digest **and** enable `runNativeWindowsNpmLite`.
+Only the two Windows candidate jobs use that digest. Singularity uses its
+AKS-RP component versions without an NPM image override.
+
+The `WindowsNPMLiteNative` stage runs the native AccelNet suite, including
+its two Windows BYON nodes, delegate networking, and non-Swift control pods.
+It requires successful, non-skipped completion of both handlers:
+
+- `swiftv2_npmlite_pod_to_pod_singularity`
+- `swiftv2_npmlite_default_deny_nonswift_singularity`
+
+Each build attempt uses a separate Australia East resource group and file
+share. Setup, test execution, and cleanup use the same native source revision.
+Cleanup cancels outstanding child runs before teardown and verifies that the
+group and share are absent. An indeterminate queue response requires manual
+reconciliation; cleanup will not delete resources while ownership is uncertain.
+The `WindowsNativeNPMLite_<StageAttempt>` artifact records child runs, native
+source revision, handler results, and cleanup status, not private runner logs.
+The pipeline must already be authorized to use the standalone service
+connection and read, queue, and cancel child runs. It does not grant access.
 
 ## Usage
 [Microsoft Docs](https://learn.microsoft.com/en-us/azure/aks/use-network-policies#verify-network-policy-setup) has a detailed step by step example on how to use Kubernetes network policy.
