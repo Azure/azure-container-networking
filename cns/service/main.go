@@ -1814,7 +1814,7 @@ func buildAndCreateNodeInfo(ctx context.Context, imdsCli VMUniqueIDGetter, nmaCl
 	exists := err == nil
 	previous := nodeInfo.DeepCopy()
 
-	homeAZ := unknownHomeAZ
+	homeAZ := ""
 	if nodeInfoMatchesVM(nodeInfo, node, vmUniqueID) && validHomeAZ(nodeInfo.Spec.HomeAZ) {
 		homeAZ = nodeInfo.Spec.HomeAZ
 	}
@@ -1861,6 +1861,7 @@ func validHomeAZ(homeAZ string) bool {
 var errInvalidHomeAZ = errors.New("invalid HomeAZ")
 
 func discoverNodeHomeAZ(ctx context.Context, nmaCli HomeAzGetter, nodeInfoCli nodeInfoClient, node *corev1.Node, vmUniqueID string) {
+	parentCtx := ctx
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 
@@ -1877,33 +1878,47 @@ func discoverNodeHomeAZ(ctx context.Context, nmaCli HomeAzGetter, nodeInfoCli no
 			return fmt.Errorf("%w: %d", errInvalidHomeAZ, response.HomeAz)
 		}
 
-		nodeInfo := &mtv1alpha1.NodeInfo{}
-		if err := nodeInfoCli.Get(ctx, client.ObjectKey{Name: node.Name}, nodeInfo); err != nil {
-			if apierrors.IsNotFound(err) {
-				return nil
-			}
-			return errors.Wrap(err, "reading nodeinfo CRD")
-		}
-		if !nodeInfoMatchesVM(nodeInfo, node, vmUniqueID) {
-			return nil
-		}
 		homeAZ := fmt.Sprintf("AZ%02d", response.HomeAz)
-		if nodeInfo.Spec.HomeAZ == homeAZ {
-			return nil
-		}
-		previous := nodeInfo.DeepCopy()
-		nodeInfo.Spec.HomeAZ = homeAZ
-		patch := client.MergeFromWithOptions(previous, client.MergeFromWithOptimisticLock{})
-		return errors.Wrap(nodeInfoCli.Patch(ctx, nodeInfo, patch), "updating nodeinfo HomeAZ")
+		return updateNodeHomeAZ(ctx, nodeInfoCli, node, vmUniqueID, homeAZ)
 	}, retry.Context(ctx), retry.Attempts(0), retry.Delay(time.Second), retry.MaxDelay(time.Minute),
 		retry.OnRetry(func(_ uint, err error) {
 			if ctx.Err() == nil {
 				homeAZLog.Info("HomeAZ discovery pending; retrying", "error", err)
 			}
 		}))
-	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		homeAZLog.Info("HomeAZ discovery timed out; retaining stored zone")
+	if err == nil || !errors.Is(ctx.Err(), context.DeadlineExceeded) || parentCtx.Err() != nil {
+		return
 	}
+
+	homeAZLog.Info("HomeAZ discovery timed out; setting AZ00 only if no valid zone is stored")
+	// The discovery context has expired; bound fallback writes separately while retaining shutdown cancellation.
+	fallbackCtx, fallbackCancel := context.WithTimeout(parentCtx, 30*time.Second)
+	defer fallbackCancel()
+	if err := retry.Do(func() error {
+		return updateNodeHomeAZ(fallbackCtx, nodeInfoCli, node, vmUniqueID, unknownHomeAZ)
+	}, retry.Context(fallbackCtx), retry.Attempts(5), retry.Delay(time.Second), retry.MaxDelay(5*time.Second)); err != nil {
+		homeAZLog.Error(err, "Failed to persist unknown HomeAZ after discovery timeout")
+	}
+}
+
+func updateNodeHomeAZ(ctx context.Context, nodeInfoCli nodeInfoClient, node *corev1.Node, vmUniqueID, homeAZ string) error {
+	nodeInfo := &mtv1alpha1.NodeInfo{}
+	if err := nodeInfoCli.Get(ctx, client.ObjectKey{Name: node.Name}, nodeInfo); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return errors.Wrap(err, "reading nodeinfo CRD")
+	}
+	if !nodeInfoMatchesVM(nodeInfo, node, vmUniqueID) {
+		return nil
+	}
+	if nodeInfo.Spec.HomeAZ == homeAZ || (homeAZ == unknownHomeAZ && validHomeAZ(nodeInfo.Spec.HomeAZ)) {
+		return nil
+	}
+	previous := nodeInfo.DeepCopy()
+	nodeInfo.Spec.HomeAZ = homeAZ
+	patch := client.MergeFromWithOptions(previous, client.MergeFromWithOptimisticLock{})
+	return errors.Wrap(nodeInfoCli.Patch(ctx, nodeInfo, patch), "updating nodeinfo HomeAZ")
 }
 
 // PopulateCNSEndpointState initilizes CNS Endpoint State by Migrating the CNI state.
