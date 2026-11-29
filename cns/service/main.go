@@ -968,7 +968,7 @@ func main() {
 
 		if cnsconfig.EnableHomeAZMultitenancy {
 			// Populate the NodeInfo CRD with HomeAZ for multi-tenant nodes
-			if err = createOrUpdateNodeInfoCRDForMultiTenant(rootCtx); err != nil {
+			if err = createOrUpdateNodeInfoCRDForMultiTenant(ctrllog.IntoContext(rootCtx, zapr.NewLogger(z))); err != nil {
 				z.Error("Failed to create or update NodeInfo CRD for multi-tenant", zap.Error(err))
 				return
 			}
