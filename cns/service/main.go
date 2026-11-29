@@ -74,6 +74,7 @@ import (
 	"go.uber.org/zap"
 	"golang.org/x/time/rate"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
 	kuberuntime "k8s.io/apimachinery/pkg/runtime"
@@ -113,6 +114,7 @@ const (
 	defaultLocalServerPort           = "10090"
 	defaultDevicePluginRetryInterval = 2 * time.Second
 	defaultNodeInfoCRDPollInterval   = 5 * time.Second
+	unknownHomeAZ                    = "AZ00"
 	defaultDevicePluginMaxRetryCount = 5
 	initialVnetNICCount              = 0
 	initialIBNICCount                = 0
@@ -1751,11 +1753,7 @@ func createOrUpdateNodeInfoCRD(ctx context.Context, restConfig *rest.Config, nod
 		return errors.Wrap(err, "failed to create ctrl client")
 	}
 
-	nodeInfoCli := &multitenancy.NodeInfoClient{
-		Cli: directcli,
-	}
-
-	return buildAndCreateNodeInfo(ctx, imdsCli, nmaCli, nodeInfoCli, node)
+	return buildAndCreateNodeInfo(ctx, imdsCli, nmaCli, directcli, node)
 }
 
 // createOrUpdateNodeInfoCRDForMultiTenant is a self-contained helper for the MultiTenantCRD path
@@ -1795,48 +1793,117 @@ type HomeAzGetter interface {
 	GetHomeAz(ctx context.Context) (nmagent.AzResponse, error)
 }
 
-// NodeInfoCreator is an interface for creating/updating NodeInfo CRD
-type NodeInfoCreator interface {
-	CreateOrUpdate(ctx context.Context, nodeInfo *mtv1alpha1.NodeInfo, fieldOwner string) error
+type nodeInfoClient interface {
+	Get(context.Context, client.ObjectKey, client.Object, ...client.GetOption) error
+	Create(context.Context, client.Object, ...client.CreateOption) error
+	Patch(context.Context, client.Object, client.Patch, ...client.PatchOption) error
 }
 
-// buildAndCreateNodeInfo builds the NodeInfo spec with VMUniqueID and HomeAZ and creates/updates the CRD
-func buildAndCreateNodeInfo(ctx context.Context, imdsCli VMUniqueIDGetter, nmaCli HomeAzGetter, nodeInfoCli NodeInfoCreator, node *corev1.Node) error {
+// buildAndCreateNodeInfo seeds NodeInfo without waiting for HomeAZ discovery.
+func buildAndCreateNodeInfo(ctx context.Context, imdsCli VMUniqueIDGetter, nmaCli HomeAzGetter, nodeInfoCli nodeInfoClient, node *corev1.Node) error {
 	vmUniqueID, err := imdsCli.GetVMUniqueID(ctx)
 	if err != nil {
 		return errors.Wrap(err, "error getting vm unique ID from imds")
 	}
 
-	nodeInfoSpec := mtv1alpha1.NodeInfoSpec{
+	nodeInfo := &mtv1alpha1.NodeInfo{}
+	err = nodeInfoCli.Get(ctx, client.ObjectKey{Name: node.Name}, nodeInfo)
+	if err != nil && !apierrors.IsNotFound(err) {
+		return errors.Wrap(err, "error reading nodeinfo CRD")
+	}
+	exists := err == nil
+	previous := nodeInfo.DeepCopy()
+
+	homeAZ := unknownHomeAZ
+	if nodeInfoMatchesVM(nodeInfo, node, vmUniqueID) && validHomeAZ(nodeInfo.Spec.HomeAZ) {
+		homeAZ = nodeInfo.Spec.HomeAZ
+	}
+	nodeInfo.Name = node.Name
+	nodeInfo.Spec = mtv1alpha1.NodeInfoSpec{
 		VMUniqueID: vmUniqueID,
-		HomeAZ:     "AZ00",
+		HomeAZ:     homeAZ,
 	}
 
-	homeAzResponse, err := nmaCli.GetHomeAz(ctx)
-	if err != nil {
-		logger.Warnf("HomeAZ lookup failed, using AZ00: %v", err) //nolint:staticcheck // Keep legacy logging without changing startup signatures.
-	} else if homeAzResponse.HomeAz == 0 {
-		logger.Warnf("Invalid HomeAZ value %d, using AZ00", homeAzResponse.HomeAz) //nolint:staticcheck // Keep legacy logging without changing startup signatures.
-	} else {
-		nodeInfoSpec.HomeAZ = fmt.Sprintf("AZ%02d", homeAzResponse.HomeAz)
-	}
-
-	nodeInfo := &mtv1alpha1.NodeInfo{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: node.Name,
-		},
-		Spec: nodeInfoSpec,
-	}
-
-	if err := controllerutil.SetOwnerReference(node, nodeInfo, multitenancy.Scheme); err != nil {
+	if err = controllerutil.SetOwnerReference(node, nodeInfo, multitenancy.Scheme); err != nil {
 		return errors.Wrap(err, "failed to set nodeinfo owner reference to node")
 	}
 
-	if err := nodeInfoCli.CreateOrUpdate(ctx, nodeInfo, "azure-cns"); err != nil {
+	if exists {
+		err = nodeInfoCli.Patch(ctx, nodeInfo, client.MergeFromWithOptions(previous, client.MergeFromWithOptimisticLock{}))
+	} else {
+		err = nodeInfoCli.Create(ctx, nodeInfo, client.FieldOwner("azure-cns"))
+	}
+	if err != nil {
 		return errors.Wrap(err, "error ensuring nodeinfo CRD exists and is up-to-date")
 	}
 
+	go discoverNodeHomeAZ(ctx, nmaCli, nodeInfoCli, node.DeepCopy(), vmUniqueID)
 	return nil
+}
+
+func nodeInfoMatchesVM(nodeInfo *mtv1alpha1.NodeInfo, node *corev1.Node, vmUniqueID string) bool {
+	if !strings.EqualFold(nodeInfo.Spec.VMUniqueID, vmUniqueID) {
+		return false
+	}
+	for _, owner := range nodeInfo.OwnerReferences {
+		if owner.APIVersion == "v1" && owner.Kind == "Node" && owner.Name == node.Name && owner.UID == node.UID {
+			return true
+		}
+	}
+	return false
+}
+
+func validHomeAZ(homeAZ string) bool {
+	return len(homeAZ) == 4 && strings.HasPrefix(homeAZ, "AZ") && homeAZ != unknownHomeAZ &&
+		homeAZ[2] >= '0' && homeAZ[2] <= '9' && homeAZ[3] >= '0' && homeAZ[3] <= '9'
+}
+
+var errInvalidHomeAZ = errors.New("invalid HomeAZ")
+
+func discoverNodeHomeAZ(ctx context.Context, nmaCli HomeAzGetter, nodeInfoCli nodeInfoClient, node *corev1.Node, vmUniqueID string) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+
+	homeAZLog := ctrllog.FromContext(ctx).WithName("homeaz").WithValues("node", node.Name)
+	err := retry.Do(func() error {
+		response, err := nmaCli.GetHomeAz(ctx)
+		if err != nil {
+			return errors.Wrap(err, "getting HomeAZ from NMAgent")
+		}
+		if err := ctx.Err(); err != nil {
+			return errors.Wrap(err, "HomeAZ discovery canceled")
+		}
+		if response.HomeAz == 0 || response.HomeAz > 99 {
+			return fmt.Errorf("%w: %d", errInvalidHomeAZ, response.HomeAz)
+		}
+
+		nodeInfo := &mtv1alpha1.NodeInfo{}
+		if err := nodeInfoCli.Get(ctx, client.ObjectKey{Name: node.Name}, nodeInfo); err != nil {
+			if apierrors.IsNotFound(err) {
+				return nil
+			}
+			return errors.Wrap(err, "reading nodeinfo CRD")
+		}
+		if !nodeInfoMatchesVM(nodeInfo, node, vmUniqueID) {
+			return nil
+		}
+		homeAZ := fmt.Sprintf("AZ%02d", response.HomeAz)
+		if nodeInfo.Spec.HomeAZ == homeAZ {
+			return nil
+		}
+		previous := nodeInfo.DeepCopy()
+		nodeInfo.Spec.HomeAZ = homeAZ
+		patch := client.MergeFromWithOptions(previous, client.MergeFromWithOptimisticLock{})
+		return errors.Wrap(nodeInfoCli.Patch(ctx, nodeInfo, patch), "updating nodeinfo HomeAZ")
+	}, retry.Context(ctx), retry.Attempts(0), retry.Delay(time.Second), retry.MaxDelay(time.Minute),
+		retry.OnRetry(func(_ uint, err error) {
+			if ctx.Err() == nil {
+				homeAZLog.Info("HomeAZ discovery pending; retrying", "error", err)
+			}
+		}))
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		homeAZLog.Info("HomeAZ discovery timed out; retaining stored zone")
+	}
 }
 
 // PopulateCNSEndpointState initilizes CNS Endpoint State by Migrating the CNI state.

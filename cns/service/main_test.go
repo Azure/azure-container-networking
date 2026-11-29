@@ -3,23 +3,32 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/Azure/azure-container-networking/cns"
 	"github.com/Azure/azure-container-networking/cns/fakes"
 	"github.com/Azure/azure-container-networking/cns/logger"
+	"github.com/Azure/azure-container-networking/crd/multitenancy"
 	mtv1alpha1 "github.com/Azure/azure-container-networking/crd/multitenancy/api/v1alpha1"
 	"github.com/Azure/azure-container-networking/nmagent"
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 )
-
-const expectedFallbackHomeAZ = "AZ00"
 
 // MockHTTPClient is a mock implementation of HTTPClient
 type MockHTTPClient struct {
@@ -88,237 +97,288 @@ func (m *mockIMDSClient) GetVMUniqueID(_ context.Context) (string, error) {
 	return m.vmUniqueID, m.err
 }
 
-// mockNMAgentClient is a mock implementation of the HomeAzGetter interface
-type mockNMAgentClient struct {
-	homeAzResponse nmagent.AzResponse
-	err            error
+type homeAZGetterFunc func(context.Context) (nmagent.AzResponse, error)
+
+func (f homeAZGetterFunc) GetHomeAz(ctx context.Context) (nmagent.AzResponse, error) {
+	return f(ctx)
 }
 
-func (m *mockNMAgentClient) GetHomeAz(_ context.Context) (nmagent.AzResponse, error) {
-	return m.homeAzResponse, m.err
-}
-
-// mockNodeInfoClient is a mock implementation of the NodeInfoClient interface
-type mockNodeInfoClient struct {
-	createdNodeInfo *mtv1alpha1.NodeInfo
-	err             error
-}
-
-func (m *mockNodeInfoClient) CreateOrUpdate(_ context.Context, nodeInfo *mtv1alpha1.NodeInfo, _ string) error {
-	m.createdNodeInfo = nodeInfo
-	return m.err
-}
-
-func TestBuildNodeInfoSpec_WithHomeAZ(t *testing.T) {
-	logger.InitLogger("testlogs", 0, 0, "./") //nolint:staticcheck // Initialize the legacy startup logger.
-	tests := []struct {
-		name            string
-		vmUniqueID      string
-		vmUniqueIDErr   error
-		homeAzResponse  nmagent.AzResponse
-		homeAzErr       error
-		nodeInfoErr     error
-		expectedSpec    mtv1alpha1.NodeInfoSpec
-		expectedNodeErr bool
-	}{
-		{
-			name:           "success with HomeAZ zone 1",
-			vmUniqueID:     "test-vm-unique-id",
-			vmUniqueIDErr:  nil,
-			homeAzResponse: nmagent.AzResponse{HomeAz: 1},
-			homeAzErr:      nil,
-			expectedSpec: mtv1alpha1.NodeInfoSpec{
-				VMUniqueID: "test-vm-unique-id",
-				HomeAZ:     "AZ01",
-			},
-			expectedNodeErr: false,
-		},
-		{
-			name:           "success with HomeAZ zone 2",
-			vmUniqueID:     "another-vm-id",
-			vmUniqueIDErr:  nil,
-			homeAzResponse: nmagent.AzResponse{HomeAz: 2},
-			homeAzErr:      nil,
-			expectedSpec: mtv1alpha1.NodeInfoSpec{
-				VMUniqueID: "another-vm-id",
-				HomeAZ:     "AZ02",
-			},
-			expectedNodeErr: false,
-		},
-		{
-			name:           "success with HomeAZ zone 10",
-			vmUniqueID:     "vm-id-zone10",
-			vmUniqueIDErr:  nil,
-			homeAzResponse: nmagent.AzResponse{HomeAz: 10},
-			homeAzErr:      nil,
-			expectedSpec: mtv1alpha1.NodeInfoSpec{
-				VMUniqueID: "vm-id-zone10",
-				HomeAZ:     "AZ10",
-			},
-			expectedNodeErr: false,
-		},
-		{
-			name:           "HomeAZ not available",
-			vmUniqueID:     "test-vm-id",
-			vmUniqueIDErr:  nil,
-			homeAzResponse: nmagent.AzResponse{},
-			homeAzErr:      errors.New("nmagent HomeAZ not available"),
-			expectedSpec: mtv1alpha1.NodeInfoSpec{
-				VMUniqueID: "test-vm-id",
-				HomeAZ:     expectedFallbackHomeAZ,
-			},
-			expectedNodeErr: false,
-		},
-		{
-			name:           "HomeAZ error with populated response",
-			vmUniqueID:     "test-vm-id",
-			homeAzResponse: nmagent.AzResponse{HomeAz: 9},
-			homeAzErr:      errors.New("nmagent HomeAZ error"),
-			expectedSpec: mtv1alpha1.NodeInfoSpec{
-				VMUniqueID: "test-vm-id",
-				HomeAZ:     expectedFallbackHomeAZ,
-			},
-		},
-		{
-			name:            "IMDS error", // should fail
-			vmUniqueID:      "",
-			vmUniqueIDErr:   errors.New("imds error"),
-			homeAzResponse:  nmagent.AzResponse{HomeAz: 1},
-			homeAzErr:       nil,
-			expectedSpec:    mtv1alpha1.NodeInfoSpec{},
-			expectedNodeErr: true,
-		},
-		{
-			name:           "HomeAZ zone 0",
-			vmUniqueID:     "test-vm-id",
-			vmUniqueIDErr:  nil,
-			homeAzResponse: nmagent.AzResponse{HomeAz: 0},
-			homeAzErr:      nil,
-			expectedSpec: mtv1alpha1.NodeInfoSpec{
-				VMUniqueID: "test-vm-id",
-				HomeAZ:     expectedFallbackHomeAZ,
-			},
-			expectedNodeErr: false,
-		},
-		{
-			name:            "NodeInfo write error after HomeAZ fallback",
-			vmUniqueID:      "test-vm-id",
-			homeAzErr:       errors.New("nmagent HomeAZ error"),
-			nodeInfoErr:     errors.New("nodeinfo write error"),
-			expectedNodeErr: true,
-			expectedSpec: mtv1alpha1.NodeInfoSpec{
-				VMUniqueID: "test-vm-id",
-				HomeAZ:     expectedFallbackHomeAZ,
-			},
-		},
+func testNodeInfo(t *testing.T, node *corev1.Node, vmID, homeAZ string) *mtv1alpha1.NodeInfo {
+	t.Helper()
+	info := &mtv1alpha1.NodeInfo{
+		ObjectMeta: metav1.ObjectMeta{Name: node.Name},
+		Spec:       mtv1alpha1.NodeInfoSpec{VMUniqueID: vmID, HomeAZ: homeAZ},
 	}
+	require.NoError(t, controllerutil.SetOwnerReference(node, info, multitenancy.Scheme))
+	return info
+}
 
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			imdsCli := &mockIMDSClient{
-				vmUniqueID: test.vmUniqueID,
-				err:        test.vmUniqueIDErr,
-			}
-			nmaCli := &mockNMAgentClient{
-				homeAzResponse: test.homeAzResponse,
-				err:            test.homeAzErr,
-			}
-			nodeInfoCli := &mockNodeInfoClient{err: test.nodeInfoErr}
-			node := &corev1.Node{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "test-node",
-					UID:  "test-uid",
-				},
-			}
-
-			err := buildAndCreateNodeInfo(context.Background(), imdsCli, nmaCli, nodeInfoCli, node)
-			if err != nil && !test.expectedNodeErr {
-				t.Fatal("unexpected error: err:", err)
-			}
-			if err == nil && test.expectedNodeErr {
-				t.Fatal("expected error but received none")
-			}
-
-			if err != nil {
-				if test.vmUniqueIDErr != nil {
-					require.ErrorIs(t, err, test.vmUniqueIDErr)
-					require.Nil(t, nodeInfoCli.createdNodeInfo)
-				} else {
-					require.ErrorIs(t, err, test.nodeInfoErr)
-					require.NotNil(t, nodeInfoCli.createdNodeInfo)
-					require.Equal(t, test.expectedSpec, nodeInfoCli.createdNodeInfo.Spec)
+func TestBuildAndCreateNodeInfo_PreservesHomeAZWithoutBlocking(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		vmID       string
+		ownerUID   types.UID
+		homeAZ     string
+		expectedAZ string
+	}{
+		{name: "new node", expectedAZ: "AZ00"},
+		{name: "same node and VM", vmID: "vm-id", ownerUID: "node-uid", homeAZ: "AZ03", expectedAZ: "AZ03"},
+		{name: "VM ID case insensitive", vmID: "VM-ID", ownerUID: "node-uid", homeAZ: "AZ10", expectedAZ: "AZ10"},
+		{name: "different VM", vmID: "old-vm", ownerUID: "node-uid", homeAZ: "AZ03", expectedAZ: "AZ00"},
+		{name: "reused node name", vmID: "vm-id", ownerUID: "old-node", homeAZ: "AZ03", expectedAZ: "AZ00"},
+		{name: "missing node owner", vmID: "vm-id", homeAZ: "AZ03", expectedAZ: "AZ00"},
+		{name: "empty zone", vmID: "vm-id", ownerUID: "node-uid", expectedAZ: "AZ00"},
+		{name: "invalid zone", vmID: "vm-id", ownerUID: "node-uid", homeAZ: "AZ100", expectedAZ: "AZ00"},
+		{name: "malformed zone", vmID: "vm-id", ownerUID: "node-uid", homeAZ: "AZ+1", expectedAZ: "AZ00"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "test-node", UID: "node-uid"}}
+				builder := fake.NewClientBuilder().WithScheme(multitenancy.Scheme)
+				if tt.vmID != "" {
+					oldNode := node.DeepCopy()
+					oldNode.UID = tt.ownerUID
+					info := testNodeInfo(t, oldNode, tt.vmID, tt.homeAZ)
+					if tt.ownerUID == "" {
+						info.OwnerReferences = nil
+					}
+					info.Annotations = map[string]string{"keep": "metadata"}
+					builder.WithObjects(info)
 				}
-				return
-			}
+				cli := builder.Build()
+				nma := homeAZGetterFunc(func(ctx context.Context) (nmagent.AzResponse, error) {
+					<-ctx.Done()
+					return nmagent.AzResponse{}, ctx.Err()
+				})
 
-			require.NotNil(t, nodeInfoCli.createdNodeInfo)
-			got := nodeInfoCli.createdNodeInfo.Spec
-			exp := test.expectedSpec
-
-			if exp.HomeAZ != got.HomeAZ {
-				t.Error("received NodeInfo HomeAZ differs from expected: exp:", exp.HomeAZ, "got:", got.HomeAZ)
-			}
-
-			if exp.VMUniqueID != got.VMUniqueID {
-				t.Error("received NodeInfo VMUniqueID differs from expected: exp:", exp.VMUniqueID, "got:", got.VMUniqueID)
-			}
+				require.NoError(t, buildAndCreateNodeInfo(ctx, &mockIMDSClient{vmUniqueID: "vm-id"}, nma, cli, node))
+				info := &mtv1alpha1.NodeInfo{}
+				require.NoError(t, cli.Get(ctx, client.ObjectKeyFromObject(node), info))
+				assert.Equal(t, "vm-id", info.Spec.VMUniqueID)
+				assert.Equal(t, tt.expectedAZ, info.Spec.HomeAZ)
+				assert.True(t, nodeInfoMatchesVM(info, node, "vm-id"))
+				if tt.vmID != "" {
+					assert.Equal(t, "metadata", info.Annotations["keep"])
+				}
+				synctest.Wait()
+				cancel()
+			})
 		})
 	}
 }
 
-// TestBuildAndCreateNodeInfo_MultiTenantCRD verifies that buildAndCreateNodeInfo
-// correctly creates a NodeInfo CRD in the MultiTenantCRD channel mode scenario.
-func TestBuildAndCreateNodeInfo_MultiTenantCRD(t *testing.T) {
-	logger.InitLogger("testlogs", 0, 0, "./") //nolint:staticcheck // Initialize the legacy startup logger.
-	tests := []struct {
-		name        string
-		vmUniqueID  string
-		homeAz      uint
-		expectedAZ  string
-		expectError bool
-	}{
-		{
-			name:        "multi-tenant CRD with valid HomeAZ",
-			vmUniqueID:  "mt-vm-unique-id",
-			homeAz:      3,
-			expectedAZ:  "AZ03",
-			expectError: false,
-		},
-		{
-			name:        "multi-tenant CRD with no HomeAZ",
-			vmUniqueID:  "mt-vm-no-az",
-			homeAz:      0,
-			expectedAZ:  expectedFallbackHomeAZ,
-			expectError: false,
-		},
+func TestBuildAndCreateNodeInfo_StartupErrors(t *testing.T) {
+	for _, operation := range []string{"imds", "get", "create", "patch"} {
+		t.Run(operation, func(t *testing.T) {
+			ctx := t.Context()
+			node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "test-node", UID: "node-uid"}}
+			expectedErr := errors.New("startup error")
+			imds := &mockIMDSClient{vmUniqueID: "vm-id"}
+			builder := fake.NewClientBuilder().WithScheme(multitenancy.Scheme)
+			hooks := interceptor.Funcs{}
+			switch operation {
+			case "imds":
+				imds.err = expectedErr
+			case "get":
+				hooks.Get = func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
+					return expectedErr
+				}
+			case "create":
+				hooks.Create = func(context.Context, client.WithWatch, client.Object, ...client.CreateOption) error {
+					return expectedErr
+				}
+			case "patch":
+				builder.WithObjects(testNodeInfo(t, node, "vm-id", "AZ03"))
+				hooks.Patch = func(context.Context, client.WithWatch, client.Object, client.Patch, ...client.PatchOption) error {
+					return expectedErr
+				}
+			}
+			nma := homeAZGetterFunc(func(context.Context) (nmagent.AzResponse, error) {
+				t.Error("HomeAZ discovery must not start after a startup error")
+				return nmagent.AzResponse{}, nil
+			})
+			err := buildAndCreateNodeInfo(ctx, imds, nma, builder.WithInterceptorFuncs(hooks).Build(), node)
+			require.ErrorIs(t, err, expectedErr)
+		})
 	}
+}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			imdsCli := &mockIMDSClient{
-				vmUniqueID: tt.vmUniqueID,
-			}
-			nmaCli := &mockNMAgentClient{
-				homeAzResponse: nmagent.AzResponse{HomeAz: tt.homeAz},
-			}
-			nodeInfoCli := &mockNodeInfoClient{}
-			node := &corev1.Node{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "mt-test-node",
-					UID:  "mt-test-uid",
+func TestDiscoverNodeHomeAZ_RecoversAndStops(t *testing.T) {
+	for _, homeAZ := range []uint{1, 10, 99} {
+		t.Run(strconv.FormatUint(uint64(homeAZ), 10), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "test-node", UID: "node-uid"}}
+				cli := fake.NewClientBuilder().WithScheme(multitenancy.Scheme).Build()
+				attempts := 0
+				nma := homeAZGetterFunc(func(context.Context) (nmagent.AzResponse, error) {
+					attempts++
+					switch attempts {
+					case 1:
+						return nmagent.AzResponse{HomeAz: 9}, errors.New("transient lookup failure")
+					case 2:
+						return nmagent.AzResponse{}, nil
+					case 3:
+						return nmagent.AzResponse{HomeAz: 100}, nil
+					default:
+						return nmagent.AzResponse{HomeAz: homeAZ}, nil
+					}
+				})
+				require.NoError(t, buildAndCreateNodeInfo(ctx, &mockIMDSClient{vmUniqueID: "vm-id"}, nma, cli, node))
+				synctest.Wait()
+				info := &mtv1alpha1.NodeInfo{}
+				require.NoError(t, cli.Get(ctx, client.ObjectKeyFromObject(node), info))
+				assert.Equal(t, "AZ00", info.Spec.HomeAZ)
+
+				time.Sleep(time.Minute)
+				synctest.Wait()
+				require.NoError(t, cli.Get(ctx, client.ObjectKeyFromObject(node), info))
+				assert.Equal(t, fmt.Sprintf("AZ%02d", homeAZ), info.Spec.HomeAZ)
+				assert.Equal(t, 4, attempts)
+				time.Sleep(time.Minute)
+				assert.Equal(t, 4, attempts, "discovery must stop after persisting a valid zone")
+			})
+		})
+	}
+}
+
+func TestDiscoverNodeHomeAZ_RetriesConflictsWithoutLosingState(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "test-node", UID: "node-uid"}}
+		conflicted := false
+		cli := fake.NewClientBuilder().WithScheme(multitenancy.Scheme).
+			WithObjects(testNodeInfo(t, node, "vm-id", "AZ02")).
+			WithInterceptorFuncs(interceptor.Funcs{
+				Patch: func(ctx context.Context, cli client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+					info := obj.(*mtv1alpha1.NodeInfo)
+					if info.Spec.HomeAZ == "AZ03" && !conflicted {
+						conflicted = true
+						current := &mtv1alpha1.NodeInfo{}
+						require.NoError(t, cli.Get(ctx, client.ObjectKeyFromObject(node), current))
+						current.Annotations = map[string]string{"concurrent": "preserved"}
+						require.NoError(t, cli.Update(ctx, current))
+					}
+					return cli.Patch(ctx, obj, patch, opts...)
 				},
-			}
+			}).Build()
+		nma := homeAZGetterFunc(func(context.Context) (nmagent.AzResponse, error) {
+			return nmagent.AzResponse{HomeAz: 3}, nil
+		})
+		require.NoError(t, buildAndCreateNodeInfo(ctx, &mockIMDSClient{vmUniqueID: "vm-id"}, nma, cli, node))
+		synctest.Wait()
+		info := &mtv1alpha1.NodeInfo{}
+		require.NoError(t, cli.Get(ctx, client.ObjectKeyFromObject(node), info))
+		assert.Equal(t, "AZ02", info.Spec.HomeAZ)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		require.NoError(t, cli.Get(ctx, client.ObjectKeyFromObject(node), info))
+		assert.Equal(t, "AZ03", info.Spec.HomeAZ)
+		assert.Equal(t, "preserved", info.Annotations["concurrent"])
+	})
+}
 
-			err := buildAndCreateNodeInfo(context.Background(), imdsCli, nmaCli, nodeInfoCli, node)
-			if tt.expectError {
-				assert.Error(t, err)
-				return
-			}
-			require.NoError(t, err)
-			assert.NotNil(t, nodeInfoCli.createdNodeInfo)
-			assert.Equal(t, tt.vmUniqueID, nodeInfoCli.createdNodeInfo.Spec.VMUniqueID)
-			assert.Equal(t, tt.expectedAZ, nodeInfoCli.createdNodeInfo.Spec.HomeAZ)
-			assert.Equal(t, "mt-test-node", nodeInfoCli.createdNodeInfo.Name)
+func TestDiscoverNodeHomeAZ_DoesNotUpdateReplacement(t *testing.T) {
+	for _, change := range []string{"deleted", "VM", "node UID"} {
+		t.Run(change, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "test-node", UID: "node-uid"}}
+				cli := fake.NewClientBuilder().WithScheme(multitenancy.Scheme).Build()
+				release := make(chan struct{})
+				nma := homeAZGetterFunc(func(context.Context) (nmagent.AzResponse, error) {
+					<-release
+					return nmagent.AzResponse{HomeAz: 3}, nil
+				})
+				require.NoError(t, buildAndCreateNodeInfo(ctx, &mockIMDSClient{vmUniqueID: "vm-id"}, nma, cli, node))
+				synctest.Wait()
+				info := &mtv1alpha1.NodeInfo{}
+				require.NoError(t, cli.Get(ctx, client.ObjectKeyFromObject(node), info))
+				switch change {
+				case "deleted":
+					require.NoError(t, cli.Delete(ctx, info))
+				case "VM":
+					info.Spec.VMUniqueID = "replacement-vm"
+					require.NoError(t, cli.Update(ctx, info))
+				case "node UID":
+					info.OwnerReferences[0].UID = "replacement-node"
+					require.NoError(t, cli.Update(ctx, info))
+				}
+				close(release)
+				synctest.Wait()
+				err := cli.Get(ctx, client.ObjectKeyFromObject(node), info)
+				if change == "deleted" {
+					require.True(t, apierrors.IsNotFound(err))
+				} else {
+					require.NoError(t, err)
+					assert.Equal(t, "AZ00", info.Spec.HomeAZ)
+				}
+			})
+		})
+	}
+}
+
+func TestDiscoverNodeHomeAZ_TimesOutWithoutLosingStoredZone(t *testing.T) {
+	for _, homeAZ := range []string{"AZ00", "AZ03"} {
+		t.Run(homeAZ, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := t.Context()
+				node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "test-node", UID: "node-uid"}}
+				cli := fake.NewClientBuilder().WithScheme(multitenancy.Scheme).
+					WithObjects(testNodeInfo(t, node, "vm-id", homeAZ)).Build()
+				attempts := 0
+				nma := homeAZGetterFunc(func(context.Context) (nmagent.AzResponse, error) {
+					attempts++
+					return nmagent.AzResponse{}, errors.New("lookup unavailable")
+				})
+				require.NoError(t, buildAndCreateNodeInfo(ctx, &mockIMDSClient{vmUniqueID: "vm-id"}, nma, cli, node))
+				synctest.Wait()
+				time.Sleep(2 * time.Minute)
+				synctest.Wait()
+				attemptsAtTimeout := attempts
+				require.Greater(t, attemptsAtTimeout, 1)
+				time.Sleep(2 * time.Minute)
+				assert.Equal(t, attemptsAtTimeout, attempts, "no requests after the two-minute deadline")
+				info := &mtv1alpha1.NodeInfo{}
+				require.NoError(t, cli.Get(ctx, client.ObjectKeyFromObject(node), info))
+				assert.Equal(t, homeAZ, info.Spec.HomeAZ)
+			})
+		})
+	}
+}
+
+func TestDiscoverNodeHomeAZ_CancelsInFlightLookup(t *testing.T) {
+	for _, shutdown := range []bool{false, true} {
+		t.Run(strconv.FormatBool(shutdown), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "test-node", UID: "node-uid"}}
+				cli := fake.NewClientBuilder().WithScheme(multitenancy.Scheme).Build()
+				canceled := false
+				nma := homeAZGetterFunc(func(ctx context.Context) (nmagent.AzResponse, error) {
+					<-ctx.Done()
+					canceled = true
+					return nmagent.AzResponse{HomeAz: 3}, nil
+				})
+				require.NoError(t, buildAndCreateNodeInfo(ctx, &mockIMDSClient{vmUniqueID: "vm-id"}, nma, cli, node))
+				synctest.Wait()
+				if shutdown {
+					cancel()
+				} else {
+					time.Sleep(2 * time.Minute)
+				}
+				synctest.Wait()
+				assert.True(t, canceled)
+				info := &mtv1alpha1.NodeInfo{}
+				require.NoError(t, cli.Get(t.Context(), client.ObjectKeyFromObject(node), info))
+				assert.Equal(t, "AZ00", info.Spec.HomeAZ, "a late response must not be persisted after cancellation")
+			})
 		})
 	}
 }
