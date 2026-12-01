@@ -205,6 +205,7 @@ func (k kubeClient) deleteUID(ctx context.Context, apiPath, uid string) error {
 func converge(ctx context.Context, limit time.Duration, rounds int, check func(context.Context) (bool, error)) error {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
+	deadline, _ := ctx.Deadline()
 	timer := time.NewTimer(pollInterval)
 	defer timer.Stop()
 	streak := 0
@@ -226,6 +227,11 @@ func converge(ctx context.Context, limit time.Duration, rounds int, check func(c
 			}
 		} else {
 			streak = 0
+		}
+		// If the next poll is due at the deadline, wait only for cancellation.
+		if time.Until(deadline) <= pollInterval {
+			<-ctx.Done()
+			return fmt.Errorf("convergence deadline: %w", ctx.Err())
 		}
 		timer.Reset(pollInterval)
 		select {
