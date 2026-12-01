@@ -352,3 +352,30 @@ func TestBuildAndCreateNodeInfo_CancelsInFlightLookup(t *testing.T) {
 		})
 	}
 }
+
+func TestDiscoverNodeHomeAZ_TimeoutPreservesLastError(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		response  nmagent.AzResponse
+		lookupErr error
+		wantErr   error
+	}{
+		{name: "lookup failure", lookupErr: assert.AnError, wantErr: assert.AnError},
+		{name: "invalid zone", response: nmagent.AzResponse{HomeAz: 100}, wantErr: errInvalidHomeAZ},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				nma := homeAZGetterFunc(func(context.Context) (nmagent.AzResponse, error) {
+					return tt.response, tt.lookupErr
+				})
+				homeAZ, err := discoverNodeHomeAZ(t.Context(), nma)
+				assert.Empty(t, homeAZ)
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				require.ErrorIs(t, err, tt.wantErr)
+				if tt.response.HomeAz != 0 {
+					assert.ErrorContains(t, err, "100")
+				}
+			})
+		})
+	}
+}

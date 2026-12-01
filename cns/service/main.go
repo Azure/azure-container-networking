@@ -1884,7 +1884,7 @@ func discoverNodeHomeAZ(ctx context.Context, nmaCli HomeAzGetter) (string, error
 
 		homeAZ = fmt.Sprintf("AZ%02d", response.HomeAz)
 		return nil
-	}, retry.Context(ctx), retry.Attempts(0), retry.Delay(time.Second), retry.MaxDelay(time.Minute))
+	}, retry.Context(ctx), retry.Attempts(0), retry.Delay(time.Second), retry.MaxDelay(time.Minute), retry.WrapContextErrorWithLastError(true))
 	return homeAZ, errors.Wrap(err, "discovering HomeAZ")
 }
 
