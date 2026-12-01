@@ -7,7 +7,7 @@ COPY . .
 RUN CGO_ENABLED=0 go build -v -o /usr/local/bin/azure-npm -ldflags "-s -w -X main.version="$VERSION" -X "$NPM_AI_PATH"="$NPM_AI_ID"" -gcflags="-dwarflocationlists=true" npm/cmd/*.go
 
 FROM mcr.microsoft.com/azurelinux/base/core:3.0 as linux
-RUN tdnf install -y \
+RUN tdnf upgrade -y && tdnf install -y \
         SymCrypt \
         SymCrypt-OpenSSL \
         bash \
