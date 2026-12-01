@@ -36,8 +36,8 @@ the Kubernetes Node owner UID and VM unique ID match; otherwise it writes
 (for example, zone 3 becomes `AZ03`).
 Existing NodeInfo remains unchanged while discovery is pending, and new NodeInfo
 is not created with an intermediate empty zone. There is no background HomeAZ
-discovery after startup. Shutdown cancels discovery without writing a fallback,
-and version-checked updates prevent overwriting concurrent changes.
+discovery after startup. Shutdown cancels discovery without writing a fallback.
+NodeInfo writes retain the existing create-or-update behavior.
 This applies to both CRD and MultiTenantCRD startup paths. IMDS VM unique ID and
 NodeInfo read/write errors still fail startup.
 

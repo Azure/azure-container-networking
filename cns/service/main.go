@@ -1797,23 +1797,25 @@ type HomeAzGetter interface {
 	GetHomeAz(ctx context.Context) (nmagent.AzResponse, error)
 }
 
+// NodeInfoCreator is an interface for reading and creating/updating NodeInfo CRD.
+type NodeInfoCreator interface {
+	CreateOrUpdate(ctx context.Context, nodeInfo *mtv1alpha1.NodeInfo, fieldOwner string) error
+	Get(ctx context.Context, name string) (*mtv1alpha1.NodeInfo, error)
+}
+
 // buildAndCreateNodeInfo resolves HomeAZ during startup before writing NodeInfo.
-func buildAndCreateNodeInfo(ctx context.Context, imdsCli VMUniqueIDGetter, nmaCli HomeAzGetter, nodeInfoCli *multitenancy.NodeInfoClient, node *corev1.Node) error {
+func buildAndCreateNodeInfo(ctx context.Context, imdsCli VMUniqueIDGetter, nmaCli HomeAzGetter, nodeInfoCli NodeInfoCreator, node *corev1.Node) error {
 	vmUniqueID, err := imdsCli.GetVMUniqueID(ctx)
 	if err != nil {
 		return errors.Wrap(err, "error getting vm unique ID from imds")
 	}
 
-	nodeInfo := &mtv1alpha1.NodeInfo{}
-	err = nodeInfoCli.Cli.Get(ctx, client.ObjectKey{Name: node.Name}, nodeInfo)
+	nodeInfo, err := nodeInfoCli.Get(ctx, node.Name)
 	if err != nil && !apierrors.IsNotFound(err) {
 		return errors.Wrap(err, "error reading nodeinfo CRD")
 	}
-	exists := err == nil
-	previous := nodeInfo.DeepCopy()
-
 	homeAZ := unknownHomeAZ
-	if nodeInfoMatchesVM(nodeInfo, node, vmUniqueID) && validHomeAZ(nodeInfo.Spec.HomeAZ) {
+	if err == nil && nodeInfoMatchesVM(nodeInfo, node, vmUniqueID) && validHomeAZ(nodeInfo.Spec.HomeAZ) {
 		homeAZ = nodeInfo.Spec.HomeAZ
 	}
 	discoveredAZ, err := discoverNodeHomeAZ(ctx, nmaCli)
@@ -1825,22 +1827,19 @@ func buildAndCreateNodeInfo(ctx context.Context, imdsCli VMUniqueIDGetter, nmaCl
 	} else {
 		homeAZ = discoveredAZ
 	}
-	nodeInfo.Name = node.Name
-	nodeInfo.Spec = mtv1alpha1.NodeInfoSpec{
-		VMUniqueID: vmUniqueID,
-		HomeAZ:     homeAZ,
+	nodeInfo = &mtv1alpha1.NodeInfo{
+		ObjectMeta: metav1.ObjectMeta{Name: node.Name},
+		Spec: mtv1alpha1.NodeInfoSpec{
+			VMUniqueID: vmUniqueID,
+			HomeAZ:     homeAZ,
+		},
 	}
 
-	if err = controllerutil.SetOwnerReference(node, nodeInfo, multitenancy.Scheme); err != nil {
+	if err := controllerutil.SetOwnerReference(node, nodeInfo, multitenancy.Scheme); err != nil {
 		return errors.Wrap(err, "failed to set nodeinfo owner reference to node")
 	}
 
-	if exists {
-		err = nodeInfoCli.Cli.Patch(ctx, nodeInfo, client.MergeFromWithOptions(previous, client.MergeFromWithOptimisticLock{}))
-	} else {
-		err = nodeInfoCli.Cli.Create(ctx, nodeInfo, client.FieldOwner("azure-cns"))
-	}
-	if err != nil {
+	if err := nodeInfoCli.CreateOrUpdate(ctx, nodeInfo, "azure-cns"); err != nil {
 		return errors.Wrap(err, "error ensuring nodeinfo CRD exists and is up-to-date")
 	}
 

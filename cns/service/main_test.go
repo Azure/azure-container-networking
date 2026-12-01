@@ -156,9 +156,12 @@ func TestBuildAndCreateNodeInfo_StartupFallback(t *testing.T) {
 				writes := 0
 				builder.WithInterceptorFuncs(interceptor.Funcs{
 					Create: func(ctx context.Context, cli client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
-						writes++
 						require.Equal(t, 2*time.Minute, time.Since(start), "do not create an intermediate NodeInfo")
-						return cli.Create(ctx, obj, opts...)
+						if err := cli.Create(ctx, obj, opts...); err != nil {
+							return fmt.Errorf("creating test NodeInfo: %w", err)
+						}
+						writes++
+						return nil
 					},
 					Patch: func(ctx context.Context, cli client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
 						writes++
@@ -182,8 +185,10 @@ func TestBuildAndCreateNodeInfo_StartupFallback(t *testing.T) {
 					expectedAZ = unknownHomeAZ
 				}
 				assert.Equal(t, expectedAZ, info.Spec.HomeAZ)
-				assert.True(t, nodeInfoMatchesVM(info, node, testVMID))
-				if tt.vmID != "" {
+				assert.Equal(t, testVMID, info.Spec.VMUniqueID)
+				if tt.vmID == "" {
+					assert.True(t, nodeInfoMatchesVM(info, node, testVMID))
+				} else {
 					assert.Equal(t, "metadata", info.Annotations["keep"])
 				}
 				attemptsAtReturn := attempts
@@ -281,13 +286,18 @@ func TestBuildAndCreateNodeInfo_RetriesBeforeWritingValidZone(t *testing.T) {
 	}
 }
 
-func TestBuildAndCreateNodeInfo_ConcurrentUpdateFailsStartup(t *testing.T) {
+func TestBuildAndCreateNodeInfo_UsesOriginalCreateOrUpdate(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: testNodeName, UID: testNodeUID}}
 		cli := fake.NewClientBuilder().WithScheme(multitenancy.Scheme).
 			WithObjects(testNodeInfo(t, node, testVMID, "AZ02")).
 			WithInterceptorFuncs(interceptor.Funcs{
+				Create: func(ctx context.Context, cli client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+					assert.Empty(t, obj.GetResourceVersion(), "create-or-update must receive a fresh object, not the previously read resource version")
+					return cli.Create(ctx, obj, opts...)
+				},
 				Patch: func(ctx context.Context, cli client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+					assert.Equal(t, types.ApplyPatchType, patch.Type())
 					current := &mtv1alpha1.NodeInfo{}
 					require.NoError(t, cli.Get(ctx, client.ObjectKeyFromObject(node), current))
 					current.Spec.HomeAZ = "AZ04"
@@ -300,10 +310,10 @@ func TestBuildAndCreateNodeInfo_ConcurrentUpdateFailsStartup(t *testing.T) {
 			return nmagent.AzResponse{HomeAz: 3}, nil
 		})
 		err := buildAndCreateNodeInfo(t.Context(), &mockIMDSClient{vmUniqueID: testVMID}, nma, &multitenancy.NodeInfoClient{Cli: cli}, node)
-		require.True(t, apierrors.IsConflict(err))
+		require.NoError(t, err)
 		info := &mtv1alpha1.NodeInfo{}
 		require.NoError(t, cli.Get(t.Context(), client.ObjectKeyFromObject(node), info))
-		assert.Equal(t, "AZ04", info.Spec.HomeAZ)
+		assert.Equal(t, testHomeAZ, info.Spec.HomeAZ)
 		assert.Equal(t, "preserved", info.Annotations["concurrent"])
 	})
 }
