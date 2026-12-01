@@ -1753,7 +1753,11 @@ func createOrUpdateNodeInfoCRD(ctx context.Context, restConfig *rest.Config, nod
 		return errors.Wrap(err, "failed to create ctrl client")
 	}
 
-	return buildAndCreateNodeInfo(ctx, imdsCli, nmaCli, directcli, node)
+	nodeInfoCli := &multitenancy.NodeInfoClient{
+		Cli: directcli,
+	}
+
+	return buildAndCreateNodeInfo(ctx, imdsCli, nmaCli, nodeInfoCli, node)
 }
 
 // createOrUpdateNodeInfoCRDForMultiTenant is a self-contained helper for the MultiTenantCRD path
@@ -1793,21 +1797,15 @@ type HomeAzGetter interface {
 	GetHomeAz(ctx context.Context) (nmagent.AzResponse, error)
 }
 
-type nodeInfoClient interface {
-	Get(context.Context, client.ObjectKey, client.Object, ...client.GetOption) error
-	Create(context.Context, client.Object, ...client.CreateOption) error
-	Patch(context.Context, client.Object, client.Patch, ...client.PatchOption) error
-}
-
 // buildAndCreateNodeInfo resolves HomeAZ during startup before writing NodeInfo.
-func buildAndCreateNodeInfo(ctx context.Context, imdsCli VMUniqueIDGetter, nmaCli HomeAzGetter, nodeInfoCli nodeInfoClient, node *corev1.Node) error {
+func buildAndCreateNodeInfo(ctx context.Context, imdsCli VMUniqueIDGetter, nmaCli HomeAzGetter, nodeInfoCli *multitenancy.NodeInfoClient, node *corev1.Node) error {
 	vmUniqueID, err := imdsCli.GetVMUniqueID(ctx)
 	if err != nil {
 		return errors.Wrap(err, "error getting vm unique ID from imds")
 	}
 
 	nodeInfo := &mtv1alpha1.NodeInfo{}
-	err = nodeInfoCli.Get(ctx, client.ObjectKey{Name: node.Name}, nodeInfo)
+	err = nodeInfoCli.Cli.Get(ctx, client.ObjectKey{Name: node.Name}, nodeInfo)
 	if err != nil && !apierrors.IsNotFound(err) {
 		return errors.Wrap(err, "error reading nodeinfo CRD")
 	}
@@ -1838,9 +1836,9 @@ func buildAndCreateNodeInfo(ctx context.Context, imdsCli VMUniqueIDGetter, nmaCl
 	}
 
 	if exists {
-		err = nodeInfoCli.Patch(ctx, nodeInfo, client.MergeFromWithOptions(previous, client.MergeFromWithOptimisticLock{}))
+		err = nodeInfoCli.Cli.Patch(ctx, nodeInfo, client.MergeFromWithOptions(previous, client.MergeFromWithOptimisticLock{}))
 	} else {
-		err = nodeInfoCli.Create(ctx, nodeInfo, client.FieldOwner("azure-cns"))
+		err = nodeInfoCli.Cli.Create(ctx, nodeInfo, client.FieldOwner("azure-cns"))
 	}
 	if err != nil {
 		return errors.Wrap(err, "error ensuring nodeinfo CRD exists and is up-to-date")

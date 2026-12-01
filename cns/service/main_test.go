@@ -172,7 +172,7 @@ func TestBuildAndCreateNodeInfo_StartupFallback(t *testing.T) {
 					attempts++
 					return nmagent.AzResponse{}, assert.AnError
 				})
-				require.NoError(t, buildAndCreateNodeInfo(t.Context(), &mockIMDSClient{vmUniqueID: testVMID}, nma, cli, node))
+				require.NoError(t, buildAndCreateNodeInfo(t.Context(), &mockIMDSClient{vmUniqueID: testVMID}, nma, &multitenancy.NodeInfoClient{Cli: cli}, node))
 				require.Greater(t, attempts, 1)
 				require.Equal(t, 1, writes)
 				info := &mtv1alpha1.NodeInfo{}
@@ -228,7 +228,7 @@ func TestBuildAndCreateNodeInfo_StartupErrors(t *testing.T) {
 				attempts++
 				return nmagent.AzResponse{HomeAz: 3}, nil
 			})
-			err := buildAndCreateNodeInfo(t.Context(), imds, nma, builder.WithInterceptorFuncs(hooks).Build(), node)
+			err := buildAndCreateNodeInfo(t.Context(), imds, nma, &multitenancy.NodeInfoClient{Cli: builder.WithInterceptorFuncs(hooks).Build()}, node)
 			require.ErrorIs(t, err, expectedErr)
 			assert.Equal(t, tt.attempts, attempts)
 		})
@@ -268,7 +268,7 @@ func TestBuildAndCreateNodeInfo_RetriesBeforeWritingValidZone(t *testing.T) {
 							return nmagent.AzResponse{HomeAz: homeAZ}, nil
 						}
 					})
-					require.NoError(t, buildAndCreateNodeInfo(t.Context(), &mockIMDSClient{vmUniqueID: testVMID}, nma, cli, node))
+					require.NoError(t, buildAndCreateNodeInfo(t.Context(), &mockIMDSClient{vmUniqueID: testVMID}, nma, &multitenancy.NodeInfoClient{Cli: cli}, node))
 					info := &mtv1alpha1.NodeInfo{}
 					require.NoError(t, cli.Get(t.Context(), client.ObjectKeyFromObject(node), info))
 					assert.Equal(t, fmt.Sprintf("AZ%02d", homeAZ), info.Spec.HomeAZ)
@@ -299,7 +299,7 @@ func TestBuildAndCreateNodeInfo_ConcurrentUpdateFailsStartup(t *testing.T) {
 		nma := homeAZGetterFunc(func(context.Context) (nmagent.AzResponse, error) {
 			return nmagent.AzResponse{HomeAz: 3}, nil
 		})
-		err := buildAndCreateNodeInfo(t.Context(), &mockIMDSClient{vmUniqueID: testVMID}, nma, cli, node)
+		err := buildAndCreateNodeInfo(t.Context(), &mockIMDSClient{vmUniqueID: testVMID}, nma, &multitenancy.NodeInfoClient{Cli: cli}, node)
 		require.True(t, apierrors.IsConflict(err))
 		info := &mtv1alpha1.NodeInfo{}
 		require.NoError(t, cli.Get(t.Context(), client.ObjectKeyFromObject(node), info))
@@ -323,7 +323,9 @@ func TestBuildAndCreateNodeInfo_CancelsInFlightLookup(t *testing.T) {
 					return nmagent.AzResponse{HomeAz: 3}, nil
 				})
 				result := make(chan error, 1)
-				go func() { result <- buildAndCreateNodeInfo(ctx, &mockIMDSClient{vmUniqueID: testVMID}, nma, cli, node) }()
+				go func() {
+					result <- buildAndCreateNodeInfo(ctx, &mockIMDSClient{vmUniqueID: testVMID}, nma, &multitenancy.NodeInfoClient{Cli: cli}, node)
+				}()
 				<-started
 				info := &mtv1alpha1.NodeInfo{}
 				require.True(t, apierrors.IsNotFound(cli.Get(t.Context(), client.ObjectKeyFromObject(node), info)))
