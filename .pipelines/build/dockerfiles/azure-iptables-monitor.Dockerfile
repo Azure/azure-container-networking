@@ -7,7 +7,7 @@ FROM mcr.microsoft.com/azurelinux/base/core:3.0@sha256:a333b3233076d8b47d6323776
 FROM mcr.microsoft.com/azurelinux/distroless/base:3.0@sha256:11ecd8f7cd1cad0e4fbb565ab98768f1a2ce35cb2730c867217baac011ae8645 AS mariner-distroless
 
 FROM mariner-core AS iptools
-RUN tdnf install -y iptables iproute
+RUN tdnf upgrade -y && tdnf install -y iptables iproute
 
 FROM mariner-distroless AS linux
 ARG ARTIFACT_DIR
