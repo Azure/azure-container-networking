@@ -131,8 +131,7 @@ all-binaries-platforms: ## Make all platform binaries
 ifeq ($(GOOS),linux)
 # These binaries run on arbitrary hosts, so we can't assume Microsoft's
 # FIPS OpenSSL backend is present. MS_GO_NOSYSTEMCRYPTO=1 opts out of the
-# build image's ambient GOEXPERIMENT=systemcrypto default, which was
-# silently failing every CGO_ENABLED=0 Linux binary here. Exported as a
+# build image's default system crypto backend. Exported as a
 # target-specific variable so it applies to all-binaries regardless of
 # entry point (all-binaries-platforms or a direct `make all-binaries`).
 all-binaries: export MS_GO_NOSYSTEMCRYPTO := 1

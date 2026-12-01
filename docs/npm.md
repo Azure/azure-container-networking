@@ -48,9 +48,9 @@ These are the runtime dependencies used by the managed Dalec NPM image, includin
 both nft and legacy iptables tools, GNU grep's `-P` support, and the system CA
 bundle.
 
-The container builds retain `CGO_ENABLED=0` and use Microsoft Go 1.26's
-`GOEXPERIMENT=ms_nocgo_opensslcrypto` backend. The signed Linux binary build uses
-the same setting and compiler version as the unsigned image. Windows retains its
+The container builds retain `CGO_ENABLED=0` and use Microsoft Go 1.27's
+default cgo-less OpenSSL backend. The signed Linux binary build uses the same
+configuration and compiler version as the unsigned image. Windows retains its
 existing crypto configuration. Standalone host archives are not changed by the
 container migration.
 
