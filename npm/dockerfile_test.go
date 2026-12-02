@@ -166,9 +166,12 @@ func TestNPMDockerfileLinuxRuntime(t *testing.T) {
 
 func TestNPMDockerfileLinuxCrypto(t *testing.T) {
 	content := readDockerfile(t, unsignedLinuxDockerfile)
-	for _, setting := range []string{"GOEXPERIMENT=ms_nocgo_opensslcrypto", "CGO_ENABLED=0"} {
-		if !strings.Contains(content, setting) {
-			t.Errorf("%s: missing %s", unsignedLinuxDockerfile, setting)
+	if !strings.Contains(content, "CGO_ENABLED=0") {
+		t.Errorf("%s: missing CGO_ENABLED=0", unsignedLinuxDockerfile)
+	}
+	for _, experiment := range []string{"systemcrypto", "nosystemcrypto", "ms_nocgo_opensslcrypto"} {
+		if strings.Contains(content, "GOEXPERIMENT="+experiment) {
+			t.Errorf("%s: obsolete crypto experiment %s", unsignedLinuxDockerfile, experiment)
 		}
 	}
 	if strings.Contains(content, "MS_GO_NOSYSTEMCRYPTO") {

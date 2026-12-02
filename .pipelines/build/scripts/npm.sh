@@ -5,9 +5,8 @@ set -eux
 
 export CGO_ENABLED=0
 if [[ $OS == linux ]]; then
-  # Match the Go 1.26 no-CGO OpenSSL backend in npm/linux.Dockerfile.
+  # Match the default no-CGO OpenSSL backend in npm/linux.Dockerfile.
   unset MS_GO_NOSYSTEMCRYPTO
-  export GOEXPERIMENT=ms_nocgo_opensslcrypto
 else
   export MS_GO_NOSYSTEMCRYPTO=1
 fi
