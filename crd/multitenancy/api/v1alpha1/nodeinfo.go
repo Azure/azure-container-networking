@@ -15,7 +15,7 @@ import (
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:shortName=ni,scope=Cluster,path=nodeinfo
 // +kubebuilder:printcolumn:name="VMUniqueID",type=string,priority=0,JSONPath=`.spec.vmUniqueID`
-// +kubebuilder:validation:XValidation:rule="(has(self.spec) && has(self.spec.vmUniqueID)) == (has(oldSelf.spec) && has(oldSelf.spec.vmUniqueID))",message="vmUniqueID is immutable"
+// +kubebuilder:validation:XValidation:rule="!has(oldSelf.spec) || !has(oldSelf.spec.vmUniqueID) || (has(self.spec) && has(self.spec.vmUniqueID))",message="vmUniqueID is immutable once set"
 // +kubebuilder:validation:XValidation:rule="!has(oldSelf.spec) || !has(oldSelf.spec.homeAZ) || (has(self.spec) && has(self.spec.homeAZ))",message="homeAZ is immutable once set"
 type NodeInfo struct {
 	metav1.TypeMeta   `json:",inline"`
@@ -37,9 +37,9 @@ type NodeInfoList struct {
 // NodeInfoSpec defines the desired state of NodeInfo. This is information
 // provided by CNS.
 type NodeInfoSpec struct {
-	// VMUniqueID identifies the VM and is immutable after creation.
+	// VMUniqueID identifies the VM and is immutable once set.
 	// +kubebuilder:validation:Optional
-	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="vmUniqueID is immutable"
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="vmUniqueID is immutable once set"
 	VMUniqueID string `json:"vmUniqueID,omitempty"`
 
 	// HomeAZ may be populated after creation and is immutable once set.

@@ -10,11 +10,10 @@ This CRD is added to enable VNET multitenancy – which will be watched and mana
 
 NodeInfo objects are created by CNS as part of the node registration flow, and is used to pass any metadata from the VM needed by control plane. E.g.: vmUniqueID etc
 
-`spec.vmUniqueID` is immutable after creation, including its presence: it cannot
-be changed, removed, or added to an existing NodeInfo.
-
-`spec.homeAZ` may be populated after creation, but cannot be changed or removed
-once set. Reapplying the same value is allowed. Status remains mutable.
+`spec.vmUniqueID` and `spec.homeAZ` may be populated after creation, but cannot
+be changed or removed once present. Reapplying the same value is allowed.
+An explicitly stored empty `spec.vmUniqueID` also counts as present.
+Status remains mutable.
 
 # PodNetwork CRDs
 

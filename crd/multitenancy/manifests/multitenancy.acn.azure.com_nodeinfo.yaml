@@ -56,10 +56,10 @@ spec:
                 - message: homeAZ is immutable once set
                   rule: self == oldSelf
               vmUniqueID:
-                description: VMUniqueID identifies the VM and is immutable after creation.
+                description: VMUniqueID identifies the VM and is immutable once set.
                 type: string
                 x-kubernetes-validations:
-                - message: vmUniqueID is immutable
+                - message: vmUniqueID is immutable once set
                   rule: self == oldSelf
             type: object
           status:
@@ -84,9 +84,9 @@ spec:
             type: object
         type: object
         x-kubernetes-validations:
-        - message: vmUniqueID is immutable
-          rule: (has(self.spec) && has(self.spec.vmUniqueID)) == (has(oldSelf.spec)
-            && has(oldSelf.spec.vmUniqueID))
+        - message: vmUniqueID is immutable once set
+          rule: '!has(oldSelf.spec) || !has(oldSelf.spec.vmUniqueID) || (has(self.spec)
+            && has(self.spec.vmUniqueID))'
         - message: homeAZ is immutable once set
           rule: '!has(oldSelf.spec) || !has(oldSelf.spec.homeAZ) || (has(self.spec)
             && has(self.spec.homeAZ))'
