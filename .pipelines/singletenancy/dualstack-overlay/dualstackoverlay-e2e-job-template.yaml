@@ -44,6 +44,7 @@ stages:
               k8sVersion: ${{ parameters.k8sVersion }}
               os: ${{ parameters.os }}
               region: $(REGION_AKS_CLUSTER_TEST)
+              failOnClusterCreateError: true
           - template: ../../templates/network-install.yaml
             parameters:
               clusterName: ${{ parameters.clusterName }}-$(commitID)

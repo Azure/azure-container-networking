@@ -18,6 +18,8 @@ stages:
               artifactName: 'linux-coverage'
               sbomEnabled: false
         steps:
+          - bash: bash hack/scripts/aks-create-with-retry_test.sh
+            displayName: Test AKS create retries
           - script: |
               GO_VER=$(grep '^toolchain' go.mod | sed 's/toolchain go//' | cut -d. -f1,2)
               if [ -z "$GO_VER" ]; then GO_VER=$(grep '^go ' go.mod | awk '{print $2}' | cut -d. -f1,2); fi

@@ -9,6 +9,7 @@ parameters:
   region: ""
   os: linux
   LTS: auto
+  failOnClusterCreateError: false
 
 steps:
   - task: AzureCLI@2
@@ -61,4 +62,4 @@ steps:
 
         echo "Cluster successfully created"
     displayName: Cluster - ${{ parameters.clusterType }}
-    continueOnError: ${{ contains(parameters.clusterType, 'dualstack') }}
+    continueOnError: ${{ and(contains(parameters.clusterType, 'dualstack'), not(parameters.failOnClusterCreateError)) }}

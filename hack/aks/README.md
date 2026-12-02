@@ -1,5 +1,14 @@
 Use this Makefile to swiftly provision/deprovision AKS clusters of different Networking flavors in Azure.
 
+`dualstack-overlay-byocni-up`, `overlay-byocni-nokubeproxy-up`, and
+`vnetscale-swift-byocni-nokubeproxy-up` retry `az aks create` up to three times
+on `Throttled` responses, with backoff and jitter. A reported wait takes
+precedence over the backoff if it is longer. A wait over 120 seconds or any
+other create error is returned without retrying.
+
+Run `bash hack/scripts/aks-create-with-retry_test.sh` from the repository root
+to test the retry policy without creating Azure resources.
+
 ---
 ```bash
 ➜  make help

@@ -73,6 +73,7 @@ COMMON_AKS_FIELDS = $(AZCLI) aks create -n $(CLUSTER) -g $(GROUP) -l $(REGION) \
 	$(COMMON_AKS_AUTH_ARGS) \
 	--kms-infrastructure-encryption Enabled \
 	$(LTS_ARGS) $(ACNS_ARGS)
+RETRYABLE_AKS_CREATE = bash ../scripts/aks-create-with-retry.sh $(COMMON_AKS_FIELDS)
 POD_CIDR = 192.168.0.0/16
 
 ##@ Help
@@ -200,7 +201,7 @@ ifeq ($(OS),windows)
 endif
 
 overlay-byocni-nokubeproxy-up: rg-up ipv4 overlay-net-up ## Brings up an Overlay BYO CNI cluster without kube-proxy
-	$(COMMON_AKS_FIELDS) \
+	$(RETRYABLE_AKS_CREATE) \
 		--load-balancer-outbound-ips $(PUBLIC_IPv4) \
 		--network-plugin none \
 		--network-plugin-mode overlay \
@@ -349,7 +350,7 @@ vnetscale-swift-byocni-up: rg-up ipv4 vnetscale-swift-net-up ## Bring up a Vnet 
 	@$(MAKE) set-kubeconf
 
 vnetscale-swift-byocni-nokubeproxy-up: rg-up ipv4 vnetscale-swift-net-up ## Bring up a Vnet Scale SWIFT BYO CNI cluster without kube-proxy
-	$(COMMON_AKS_FIELDS) \
+	$(RETRYABLE_AKS_CREATE) \
 		--load-balancer-outbound-ips $(PUBLIC_IPv4) \
 		--network-plugin none \
 		--vnet-subnet-id /subscriptions/$(SUB)/resourceGroups/$(GROUP)/providers/Microsoft.Network/virtualNetworks/$(VNET)/subnets/nodenet \
@@ -415,7 +416,7 @@ dualstack-overlay-up: rg-up ipv4 ipv6 overlay-net-up ## Brings up an dualstack O
 	@$(MAKE) set-kubeconf
 
 dualstack-overlay-byocni-up: rg-up ipv4 ipv6 overlay-net-up ## Brings up an dualstack Overlay BYO CNI cluster
-	$(COMMON_AKS_FIELDS) \
+	$(RETRYABLE_AKS_CREATE) \
 		--load-balancer-outbound-ips $(PUBLIC_IPv4),$(PUBLIC_IPv6) \
 		--network-plugin none \
 		--network-plugin-mode overlay \
