@@ -37,12 +37,14 @@ type NodeInfoList struct {
 // NodeInfoSpec defines the desired state of NodeInfo. This is information
 // provided by CNS.
 type NodeInfoSpec struct {
-	// VMUniqueID identifies the VM and is immutable once set.
+	// VMUniqueID identifies the VM. It may be populated after creation, but
+	// cannot be changed or removed once present, including an explicit empty value.
 	// +kubebuilder:validation:Optional
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="vmUniqueID is immutable once set"
 	VMUniqueID string `json:"vmUniqueID,omitempty"`
 
-	// HomeAZ may be populated after creation and can only change from AZ00.
+	// HomeAZ may be populated after creation and cannot be removed once present.
+	// AZ00 may change to another valid HomeAZ; all other values are immutable.
 	// +kubebuilder:validation:optional
 	// +kubebuilder:validation:Pattern=`^AZ\d{2}$`
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf || oldSelf == 'AZ00'",message="homeAZ can only change from AZ00"
