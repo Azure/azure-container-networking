@@ -1,0 +1,147 @@
+package v1alpha1
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
+
+func TestNodeInfoImmutableFields(t *testing.T) {
+	tests := []struct {
+		name        string
+		oldSpec     map[string]any
+		newSpec     map[string]any
+		expectError string
+	}{
+		{
+			name:    "unchanged",
+			oldSpec: map[string]any{"vmUniqueID": "vm-1"},
+			newSpec: map[string]any{"vmUniqueID": "vm-1"},
+		},
+		{
+			name:        "changed",
+			oldSpec:     map[string]any{"vmUniqueID": "vm-1"},
+			newSpec:     map[string]any{"vmUniqueID": "vm-2"},
+			expectError: "vmUniqueID is immutable",
+		},
+		{
+			name:        "emptied",
+			oldSpec:     map[string]any{"vmUniqueID": "vm-1"},
+			newSpec:     map[string]any{"vmUniqueID": ""},
+			expectError: "vmUniqueID is immutable",
+		},
+		{
+			name:        "removed-field",
+			oldSpec:     map[string]any{"vmUniqueID": "vm-1"},
+			newSpec:     map[string]any{},
+			expectError: "vmUniqueID is immutable",
+		},
+		{
+			name:        "removed-spec",
+			oldSpec:     map[string]any{"vmUniqueID": "vm-1"},
+			expectError: "vmUniqueID is immutable",
+		},
+		{
+			name:        "added-field",
+			oldSpec:     map[string]any{},
+			newSpec:     map[string]any{"vmUniqueID": "vm-1"},
+			expectError: "vmUniqueID is immutable",
+		},
+		{
+			name:        "added-spec",
+			newSpec:     map[string]any{"vmUniqueID": "vm-1"},
+			expectError: "vmUniqueID is immutable",
+		},
+		{
+			name:    "empty-value-unchanged",
+			oldSpec: map[string]any{"vmUniqueID": ""},
+			newSpec: map[string]any{"vmUniqueID": ""},
+		},
+		{
+			name:    "absent-field-unchanged",
+			oldSpec: map[string]any{},
+			newSpec: map[string]any{},
+		},
+		{
+			name: "absent-spec-unchanged",
+		},
+		{
+			name:    "homeaz-unchanged",
+			oldSpec: map[string]any{"vmUniqueID": "vm-1", "homeAZ": "AZ01"},
+			newSpec: map[string]any{"vmUniqueID": "vm-1", "homeAZ": "AZ01"},
+		},
+		{
+			name:        "homeaz-changed",
+			oldSpec:     map[string]any{"vmUniqueID": "vm-1", "homeAZ": "AZ01"},
+			newSpec:     map[string]any{"vmUniqueID": "vm-1", "homeAZ": "AZ02"},
+			expectError: "homeAZ is immutable once set",
+		},
+		{
+			name:    "homeaz-added-field",
+			oldSpec: map[string]any{"vmUniqueID": "vm-1"},
+			newSpec: map[string]any{"vmUniqueID": "vm-1", "homeAZ": "AZ01"},
+		},
+		{
+			name:    "homeaz-added-spec",
+			newSpec: map[string]any{"homeAZ": "AZ01"},
+		},
+		{
+			name:        "homeaz-removed-field",
+			oldSpec:     map[string]any{"vmUniqueID": "vm-1", "homeAZ": "AZ01"},
+			newSpec:     map[string]any{"vmUniqueID": "vm-1"},
+			expectError: "homeAZ is immutable once set",
+		},
+		{
+			name:        "homeaz-removed-spec",
+			oldSpec:     map[string]any{"homeAZ": "AZ01"},
+			expectError: "homeAZ is immutable once set",
+		},
+		{
+			name:        "homeaz-cleared",
+			oldSpec:     map[string]any{"homeAZ": "AZ01"},
+			newSpec:     map[string]any{"homeAZ": ""},
+			expectError: "homeAZ is immutable once set",
+		},
+		{
+			name:        "homeaz-null",
+			oldSpec:     map[string]any{"homeAZ": "AZ01"},
+			newSpec:     map[string]any{"homeAZ": nil},
+			expectError: "homeAZ is immutable once set",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			nodeInfo := &unstructured.Unstructured{Object: map[string]any{
+				"apiVersion": GroupVersion.String(),
+				"kind":       "NodeInfo",
+				"metadata":   map[string]any{"name": "immutable-" + tt.name},
+			}}
+			if tt.oldSpec != nil {
+				nodeInfo.Object["spec"] = tt.oldSpec
+			}
+			require.NoError(t, k8sClient.Create(ctx, nodeInfo))
+			t.Cleanup(func() {
+				require.NoError(t, k8sClient.Delete(ctx, nodeInfo))
+			})
+
+			if tt.newSpec == nil {
+				delete(nodeInfo.Object, "spec")
+			} else {
+				nodeInfo.Object["spec"] = tt.newSpec
+			}
+			err := k8sClient.Update(ctx, nodeInfo)
+			if tt.expectError != "" {
+				require.Error(t, err)
+				require.True(t, apierrors.IsInvalid(err), "expected validation error, got %v", err)
+				require.ErrorContains(t, err, tt.expectError)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
