@@ -33,11 +33,13 @@ body=$(jq -nc --arg r "${REPO#*/}" --argjson p "$PERMISSIONS_JSON" '{repositorie
 resp=$(gh_api -X POST "https://api.github.com/app/installations/$inst/access_tokens" -d "$body")
 token=$(jq -r .token <<<"$resp")
 if [ -z "$token" ] || [ "$token" = null ]; then echo "token mint failed" >&2; exit 1; fi
-echo "::add-mask::$token"
+[ -n "${GITHUB_ACTIONS:-}" ] && echo "::add-mask::$token"
 
 granted=$(jq -c '.permissions | del(.metadata)' <<<"$resp")
 if [ "$(jq -S . <<<"$granted")" != "$(jq -S . <<<"$PERMISSIONS_JSON")" ]; then
-  echo "granted permissions $granted differ from requested $PERMISSIONS_JSON" >&2; exit 1
+  echo "granted permissions $granted differ from requested $PERMISSIONS_JSON" >&2
+  curl -fsS -X DELETE -H "Authorization: Bearer $token" https://api.github.com/installation/token || true
+  exit 1
 fi
 echo "App=$slug installation=$inst repos=$(jq -r '[.repositories[].full_name]|join(",")' <<<"$resp") permissions=$granted" >&2
 
