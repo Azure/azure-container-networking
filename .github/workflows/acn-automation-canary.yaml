@@ -1,0 +1,61 @@
+name: acn-automation App canary
+# Validates the acn-automation GitHub App token path without any PAT or stored private key:
+# OIDC -> managed identity id-acn-automation -> Key Vault server-side JWT signing -> short-lived
+# installation token scoped to this repo. Exercises a read and a disposable branch create/delete.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  AZURE_CLIENT_ID: 8f7ec2fd-4806-423f-a4d7-a04756c69858 # id-acn-automation managed identity
+  AZURE_TENANT_ID: 72f988bf-86f1-41af-91ab-2d7cd011db47
+  KV_NAME: GH-AzureNetworking-KV
+  KV_KEY_NAME: gh-app-acn-automation
+  APP_CLIENT_ID: Iv23liNkk2XaNRlwqOXN # acn-automation (App ID 6016478)
+
+jobs:
+  canary:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Azure Login (OIDC)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ env.AZURE_CLIENT_ID }}
+          tenant-id: ${{ env.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+
+      - name: Mint App installation token
+        id: app
+        env:
+          REPO: ${{ github.repository }}
+          PERMISSIONS_JSON: '{"contents":"write"}'
+        run: .github/scripts/mint-app-token.sh
+
+      - name: Read and disposable write
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REPO: ${{ github.repository }}
+          REF: acn-automation-canary/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          sha=$(gh api "repos/$REPO/commits/$GITHUB_SHA" --jq .sha)
+          gh api -X POST "repos/$REPO/git/refs" -f ref="refs/heads/$REF" -f sha="$sha" --silent
+          trap 'gh api -X DELETE "repos/$REPO/git/refs/heads/$REF" --silent' EXIT
+          test "$(gh api "repos/$REPO/git/ref/heads/$REF" --jq .object.sha)" = "$sha"
+          echo "created and deleted $REF as acn-automation[bot]"
+
+      - name: Revoke token
+        if: always() && steps.app.outputs.token != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: gh api -X DELETE installation/token --silent
