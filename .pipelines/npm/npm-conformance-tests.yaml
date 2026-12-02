@@ -381,7 +381,9 @@ extends:
                         with open(sys.argv[1], encoding="utf-8") as source:
                             reports = json.load(source)
                         valid = bool(reports) and all(
-                            report["SuiteSucceeded"] is True and any(
+                            (report.get("SuiteConfig") or {}).get("DryRun") is False
+                            and report["SuiteSucceeded"] is True
+                            and any(
                                 spec["LeafNodeType"] == "It" and spec["State"] == "passed"
                                 for spec in report["SpecReports"]
                             ) for report in reports
