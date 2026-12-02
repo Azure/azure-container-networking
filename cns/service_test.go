@@ -32,6 +32,8 @@ import (
 	"go.uber.org/zap"
 )
 
+const testTLSHostname = "localhost"
+
 func TestTLSBindAddress(t *testing.T) {
 	previousLogger := logger.Log
 	logger.Log = loggerv2.AsV1(zap.NewNop(), func() {})
@@ -85,7 +87,7 @@ func TestTLSBindAddress(t *testing.T) {
 				response.WriteHeader(http.StatusNoContent)
 			})
 			transport := &http.Transport{TLSClientConfig: &tls.Config{
-				RootCAs: roots, ServerName: "localhost", MinVersion: tls.VersionTLS13,
+				RootCAs: roots, ServerName: testTLSHostname, MinVersion: tls.VersionTLS13,
 			}}
 			client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
 			t.Cleanup(client.CloseIdleConnections)
@@ -150,7 +152,7 @@ func TestNewService(t *testing.T) {
 
 		config.TLSSettings = serverTLS.TlsSettings{
 			TLSPort:            "10091",
-			TLSSubjectName:     "localhost",
+			TLSSubjectName:     testTLSHostname,
 			TLSCertificatePath: testCertFilePath,
 			MinTLSVersion:      "TLS 1.2",
 		}
@@ -218,7 +220,7 @@ func TestNewService(t *testing.T) {
 				name: "matching client SANs",
 				tlsSettings: serverTLS.TlsSettings{
 					TLSPort:                   "10091",
-					TLSSubjectName:            "localhost",
+					TLSSubjectName:            testTLSHostname,
 					TLSCertificatePath:        testCertFilePath,
 					UseMTLS:                   true,
 					MinTLSVersion:             "TLS 1.2",
@@ -230,7 +232,7 @@ func TestNewService(t *testing.T) {
 				name: "matching client cert CN",
 				tlsSettings: serverTLS.TlsSettings{
 					TLSPort:                   "10093",
-					TLSSubjectName:            "localhost",
+					TLSSubjectName:            testTLSHostname,
 					TLSCertificatePath:        testCertFilePath,
 					UseMTLS:                   true,
 					MinTLSVersion:             "TLS 1.2",
@@ -242,7 +244,7 @@ func TestNewService(t *testing.T) {
 				name: "failing to match client SANs and CN",
 				tlsSettings: serverTLS.TlsSettings{
 					TLSPort:                   "10092",
-					TLSSubjectName:            "localhost",
+					TLSSubjectName:            testTLSHostname,
 					TLSCertificatePath:        testCertFilePath,
 					UseMTLS:                   true,
 					MinTLSVersion:             "TLS 1.2",
@@ -500,7 +502,7 @@ func createTestCertificate(t *testing.T) string {
 		Subject: pkix.Name{
 			CommonName: "foo.com",
 		},
-		DNSNames:  []string{"localhost", "127.0.0.1", "example.com"},
+		DNSNames:  []string{testTLSHostname, "127.0.0.1", "example.com"},
 		NotBefore: time.Now(),
 		NotAfter:  time.Now().Add(3 * time.Hour),
 
