@@ -48,13 +48,13 @@ spec:
               provided by CNS.
             properties:
               homeAZ:
-                description: HomeAZ may be populated after creation and is immutable
-                  once set.
+                description: HomeAZ may be populated after creation and can only change
+                  from AZ00.
                 pattern: ^AZ\d{2}$
                 type: string
                 x-kubernetes-validations:
-                - message: homeAZ is immutable once set
-                  rule: self == oldSelf
+                - message: homeAZ can only change from AZ00
+                  rule: self == oldSelf || oldSelf == 'AZ00'
               vmUniqueID:
                 description: VMUniqueID identifies the VM and is immutable once set.
                 type: string
@@ -87,7 +87,7 @@ spec:
         - message: vmUniqueID is immutable once set
           rule: '!has(oldSelf.spec) || !has(oldSelf.spec.vmUniqueID) || (has(self.spec)
             && has(self.spec.vmUniqueID))'
-        - message: homeAZ is immutable once set
+        - message: homeAZ cannot be removed once set
           rule: '!has(oldSelf.spec) || !has(oldSelf.spec.homeAZ) || (has(self.spec)
             && has(self.spec.homeAZ))'
     served: true

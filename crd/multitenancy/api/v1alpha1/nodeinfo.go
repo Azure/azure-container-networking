@@ -16,7 +16,7 @@ import (
 // +kubebuilder:resource:shortName=ni,scope=Cluster,path=nodeinfo
 // +kubebuilder:printcolumn:name="VMUniqueID",type=string,priority=0,JSONPath=`.spec.vmUniqueID`
 // +kubebuilder:validation:XValidation:rule="!has(oldSelf.spec) || !has(oldSelf.spec.vmUniqueID) || (has(self.spec) && has(self.spec.vmUniqueID))",message="vmUniqueID is immutable once set"
-// +kubebuilder:validation:XValidation:rule="!has(oldSelf.spec) || !has(oldSelf.spec.homeAZ) || (has(self.spec) && has(self.spec.homeAZ))",message="homeAZ is immutable once set"
+// +kubebuilder:validation:XValidation:rule="!has(oldSelf.spec) || !has(oldSelf.spec.homeAZ) || (has(self.spec) && has(self.spec.homeAZ))",message="homeAZ cannot be removed once set"
 type NodeInfo struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -42,10 +42,10 @@ type NodeInfoSpec struct {
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="vmUniqueID is immutable once set"
 	VMUniqueID string `json:"vmUniqueID,omitempty"`
 
-	// HomeAZ may be populated after creation and is immutable once set.
+	// HomeAZ may be populated after creation and can only change from AZ00.
 	// +kubebuilder:validation:optional
 	// +kubebuilder:validation:Pattern=`^AZ\d{2}$`
-	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="homeAZ is immutable once set"
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf || oldSelf == 'AZ00'",message="homeAZ can only change from AZ00"
 	HomeAZ string `json:"homeAZ,omitempty"`
 }
 
