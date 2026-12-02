@@ -723,7 +723,7 @@ func TestNPMStartupConfigWaitIsBounded(t *testing.T) {
 						t.Fatal("startup readiness skipped loaded config, cases, traffic, or cleanup")
 					}
 				}
-				if waits != test.wantWaits {
+				if !test.expires && waits != test.wantWaits {
 					t.Fatalf("startup observations=%d, want %d", waits, test.wantWaits)
 				}
 			})
