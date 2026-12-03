@@ -49,6 +49,7 @@ jobs:
     name: Test Linux (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     needs: setup
+    timeout-minutes: 30
     strategy:
       matrix:
         os: [ubuntu-22.04, ubuntu-24.04]
@@ -64,7 +65,18 @@ jobs:
           go-version: ${{ needs.setup.outputs.go-version }}
 
       - name: Install system dependencies
-        run: sudo apt-get update -y && sudo apt-get install -y iptables ipset iproute2
+        # apt mirrors occasionally hang indefinitely; bound each attempt and retry.
+        run: |
+          apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
+          for attempt in 1 2 3; do
+            if sudo timeout 300 apt-get "${apt_opts[@]}" update -y &&
+              sudo timeout 300 apt-get "${apt_opts[@]}" install -y iptables ipset iproute2; then
+              exit 0
+            fi
+            echo "apt attempt ${attempt} failed; retrying in 15s"
+            sleep 15
+          done
+          exit 1
 
       - name: Build BPF lib
         run: make bpf-lib
@@ -107,6 +119,7 @@ jobs:
     name: Test Windows
     runs-on: windows-latest
     needs: setup
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
