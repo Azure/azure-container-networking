@@ -35,6 +35,7 @@ import (
 	"github.com/Azure/azure-container-networking/cns/ipampool"
 	"github.com/Azure/azure-container-networking/cns/ipampool/metrics"
 	ipampoolv2 "github.com/Azure/azure-container-networking/cns/ipampool/v2"
+	"github.com/Azure/azure-container-networking/cns/kubecontroller/ciliumnode"
 	cssctrl "github.com/Azure/azure-container-networking/cns/kubecontroller/clustersubnetstate"
 	mtpncctrl "github.com/Azure/azure-container-networking/cns/kubecontroller/multitenantpodnetworkconfig"
 	nicncctrl "github.com/Azure/azure-container-networking/cns/kubecontroller/nicnetworkconfig"
@@ -1585,6 +1586,19 @@ func InitializeCRDState(ctx context.Context, z *zap.Logger, httpRestService cns.
 		httpRestServiceImplementation, initializerWrapper, poolMonitor, nodeIP,
 		cnsconfig.EnableSwiftV2, cnsconfig.IPv6PrefixClamp, cnsconfig.EnableOverlayBlackholeRoutes,
 	)
+	// Publish the overlay pod CIDRs to the CiliumNode in the background. Reads use the
+	// uncached API reader: the CiliumNode CRD may not exist yet, and an informer on it
+	// would fail the manager's cache sync.
+	var ciliumNodePublisher *ciliumnode.Publisher
+	if cnsconfig.EnableCiliumNodePodCIDRs {
+		ciliumNodePublisher = ciliumnode.New(manager.GetAPIReader(), manager.GetClient(), nodeName, z)
+		// SetPrefixes only records the prefixes and never fails, so the publisher
+		// can't keep the reconciler from being Started.
+		nncReconciler.WithPrefixSink(func(prefixes []string) error {
+			ciliumNodePublisher.SetPrefixes(prefixes)
+			return nil
+		})
+	}
 	// pass Node to the Reconciler for Controller xref
 	// IPAMv1 - reconcile only status changes (where generation doesn't change).
 	// IPAMv2 - reconcile all updates.
@@ -1653,6 +1667,11 @@ func InitializeCRDState(ctx context.Context, z *zap.Logger, httpRestService cns.
 		}
 	}()
 	logger.Printf("initialized and started IPAM pool monitor")
+
+	if ciliumNodePublisher != nil {
+		go ciliumNodePublisher.Run(ctx)
+		z.Info("started CiliumNode pod CIDR publisher")
+	}
 
 	// Start the Manager which starts the reconcile loop.
 	// The Reconciler will send an initial NodeNetworkConfig update to the PoolMonitor, starting the

@@ -137,10 +137,10 @@ func TestReconcilePlatformSink(t *testing.T) {
 			var gotRoutes []netlink.Route
 			routeCalls := 0
 			if tt.disabled {
-				require.Nil(t, r.platformSink)
+				require.Empty(t, r.prefixSinks)
 			} else {
-				require.NotNil(t, r.platformSink)
-				r.platformSink = newPlatformSink(func(route *netlink.Route) error {
+				require.Len(t, r.prefixSinks, 1)
+				r.prefixSinks[0] = newPlatformSink(func(route *netlink.Route) error {
 					gotRoutes = append(gotRoutes, *route)
 					call := routeCalls
 					routeCalls++

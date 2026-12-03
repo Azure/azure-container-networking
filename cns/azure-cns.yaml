@@ -53,6 +53,29 @@ roleRef:
   name: pod-reader-all-namespaces
   apiGroup: rbac.authorization.k8s.io
 ---
+# Only used with EnableCiliumNodePodCIDRs: publish the overlay pod CIDRs to the node's CiliumNode.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ciliumnode-podcidr-publisher
+rules:
+- apiGroups: ["cilium.io"]
+  resources: ["ciliumnodes"]
+  verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ciliumnode-podcidr-publisher-binding
+subjects:
+- kind: ServiceAccount
+  name: azure-cns
+  namespace: kube-system
+roleRef:
+  kind: ClusterRole
+  name: ciliumnode-podcidr-publisher
+  apiGroup: rbac.authorization.k8s.io
+---
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
