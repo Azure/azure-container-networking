@@ -31,6 +31,7 @@ type CNSConfig struct {
 	EnableAPIServerHealthPing       bool
 	EnableAsyncPodDelete            bool
 	EnableCNIConflistGeneration     bool
+	EnableCiliumNodePodCIDRs        bool
 	EnableHomeAZ                    bool
 	EnableHomeAZMultitenancy        bool
 	EnableIPAMv2                    bool
