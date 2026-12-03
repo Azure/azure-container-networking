@@ -41,6 +41,6 @@ if [ "$(jq -S . <<<"$granted")" != "$(jq -S . <<<"$PERMISSIONS_JSON")" ]; then
   curl -fsS -X DELETE -H "Authorization: Bearer $token" https://api.github.com/installation/token || true
   exit 1
 fi
-echo "App=$slug installation=$inst repos=$(jq -r '[.repositories[].full_name]|join(",")' <<<"$resp") permissions=$granted" >&2
+echo "granted permissions: $granted" >&2
 
 if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "token=$token" >> "$GITHUB_OUTPUT"; else echo "$token"; fi
