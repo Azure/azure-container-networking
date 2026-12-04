@@ -51,7 +51,13 @@ spec:
                 pattern: ^AZ\d{2}$
                 type: string
               vmUniqueID:
+                description: |-
+                  VMUniqueID identifies the VM. It may be populated after creation, but
+                  cannot be changed or removed once present, including an explicit empty value.
                 type: string
+                x-kubernetes-validations:
+                - message: vmUniqueID is immutable once set
+                  rule: self == oldSelf
             type: object
           status:
             description: |-
@@ -74,6 +80,10 @@ spec:
                 type: array
             type: object
         type: object
+        x-kubernetes-validations:
+        - message: vmUniqueID is immutable once set
+          rule: '!has(oldSelf.spec) || !has(oldSelf.spec.vmUniqueID) || (has(self.spec)
+            && has(self.spec.vmUniqueID))'
     served: true
     storage: true
     subresources:

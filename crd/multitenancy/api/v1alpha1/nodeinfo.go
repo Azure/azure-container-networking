@@ -15,6 +15,7 @@ import (
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:shortName=ni,scope=Cluster,path=nodeinfo
 // +kubebuilder:printcolumn:name="VMUniqueID",type=string,priority=0,JSONPath=`.spec.vmUniqueID`
+// +kubebuilder:validation:XValidation:rule="!has(oldSelf.spec) || !has(oldSelf.spec.vmUniqueID) || (has(self.spec) && has(self.spec.vmUniqueID))",message="vmUniqueID is immutable once set"
 type NodeInfo struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -35,7 +36,10 @@ type NodeInfoList struct {
 // NodeInfoSpec defines the desired state of NodeInfo. This is information
 // provided by CNS.
 type NodeInfoSpec struct {
+	// VMUniqueID identifies the VM. It may be populated after creation, but
+	// cannot be changed or removed once present, including an explicit empty value.
 	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="vmUniqueID is immutable once set"
 	VMUniqueID string `json:"vmUniqueID,omitempty"`
 
 	// +kubebuilder:validation:optional
