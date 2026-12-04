@@ -2642,7 +2642,7 @@ func TestPostNetworkContainersWaitsForNCLock(t *testing.T) {
 	t.Cleanup(func() { _ = deleteNetworkContainerWithParams(ncParams[0]) })
 
 	// Hold the lock an in-flight createOrUpdateNetworkContainer of this NC holds.
-	namedLock.LockAcquire(ncID)
+	svc.ncLock.LockAcquire(ncID)
 	done := make(chan error, 1)
 	go func() { done <- postAllNetworkContainers(t, ncParams[:1]) }()
 
@@ -2651,7 +2651,7 @@ func TestPostNetworkContainersWaitsForNCLock(t *testing.T) {
 		t.Error("NC was saved while its lock was held")
 	}
 
-	namedLock.LockRelease(ncID)
+	svc.ncLock.LockRelease(ncID)
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}

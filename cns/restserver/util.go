@@ -1151,8 +1151,8 @@ func (service *HTTPRestService) createNetworkContainers(createNetworkContainerRe
 func (service *HTTPRestService) createNetworkContainer(createNcReq cns.CreateNetworkContainerRequest) cns.Response {
 	// Serialize with createOrUpdateNetworkContainer of the same NC, so its stale HNS
 	// cleanup can't see this NC as new while this request saves it.
-	namedLock.LockAcquire(createNcReq.NetworkContainerid)
-	defer namedLock.LockRelease(createNcReq.NetworkContainerid)
+	service.ncLock.LockAcquire(createNcReq.NetworkContainerid)
+	defer service.ncLock.LockRelease(createNcReq.NetworkContainerid)
 
 	ncDetails, found := service.getNetworkContainerDetails(createNcReq.NetworkContainerid)
 	// Create NC if it doesn't exist, or it exists and the requested version is different from the saved version

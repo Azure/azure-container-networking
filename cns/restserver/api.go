@@ -552,8 +552,8 @@ func (service *HTTPRestService) createOrUpdateNetworkContainer(w http.ResponseWr
 			if service.Options[common.OptEnableStaleHNSCleanupOnNCCreate] == true {
 				// Hold a per-NC lock until the goal state is saved, so a concurrent CREATE of the
 				// same NC sees it as known and can't delete its live endpoints. Other NCs aren't blocked.
-				namedLock.LockAcquire(req.NetworkContainerid)
-				defer namedLock.LockRelease(req.NetworkContainerid)
+				service.ncLock.LockAcquire(req.NetworkContainerid)
+				defer service.ncLock.LockRelease(req.NetworkContainerid)
 				// Clean up HNS resources leaked by a previous NC that this NC's IPs or delegated NIC collide with.
 				if cleanupErr := service.cleanupStaleHNSResources(req); cleanupErr != nil {
 					returnMessage = fmt.Sprintf("[Azure CNS] stale HNS cleanup failed for NC %s: %v", req.NetworkContainerid, cleanupErr)

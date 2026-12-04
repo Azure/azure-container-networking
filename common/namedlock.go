@@ -31,6 +31,9 @@ func InitNamedLock() *NamedLock {
 // LockAcquire acquires the lock with specified name
 func (namedLock *NamedLock) LockAcquire(lockName string) {
 	namedLock.mutex.Lock()
+	if namedLock.lockMap == nil {
+		namedLock.lockMap = make(map[string]*refCountedLock)
+	}
 	lock, ok := namedLock.lockMap[lockName]
 	if !ok {
 		lock = &refCountedLock{refCount: 0}
