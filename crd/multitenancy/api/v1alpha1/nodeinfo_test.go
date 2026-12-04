@@ -9,16 +9,11 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-func TestNodeInfoImmutableFields(t *testing.T) {
+func TestNodeInfoVMUniqueIDImmutable(t *testing.T) {
 	const (
 		vmUniqueIDField          = "vmUniqueID"
-		homeAZField              = "homeAZ"
 		vmUniqueID               = "vm-1"
-		homeAZ                   = "AZ01"
-		unknownHomeAZ            = "AZ00"
 		vmUniqueIDImmutableError = "vmUniqueID is immutable once set"
-		homeAZChangeError        = "homeAZ can only change from AZ00"
-		homeAZRemovalError       = "homeAZ cannot be removed once set"
 	)
 
 	tests := []struct {
@@ -94,99 +89,6 @@ func TestNodeInfoImmutableFields(t *testing.T) {
 		},
 		{
 			name: "absent-spec-unchanged",
-		},
-		{
-			name:    "homeaz-unchanged",
-			oldSpec: map[string]any{vmUniqueIDField: vmUniqueID, homeAZField: homeAZ},
-			newSpec: map[string]any{vmUniqueIDField: vmUniqueID, homeAZField: homeAZ},
-		},
-		{
-			name:        "homeaz-changed",
-			oldSpec:     map[string]any{vmUniqueIDField: vmUniqueID, homeAZField: homeAZ},
-			newSpec:     map[string]any{vmUniqueIDField: vmUniqueID, homeAZField: "AZ02"},
-			expectError: homeAZChangeError,
-		},
-		{
-			name:    "homeaz-added-field",
-			oldSpec: map[string]any{vmUniqueIDField: vmUniqueID},
-			newSpec: map[string]any{vmUniqueIDField: vmUniqueID, homeAZField: homeAZ},
-		},
-		{
-			name:    "homeaz-added-spec",
-			newSpec: map[string]any{homeAZField: homeAZ},
-		},
-		{
-			name:        "homeaz-removed-field",
-			oldSpec:     map[string]any{vmUniqueIDField: vmUniqueID, homeAZField: homeAZ},
-			newSpec:     map[string]any{vmUniqueIDField: vmUniqueID},
-			expectError: homeAZRemovalError,
-		},
-		{
-			name:        "homeaz-removed-spec",
-			oldSpec:     map[string]any{homeAZField: homeAZ},
-			expectError: homeAZRemovalError,
-		},
-		{
-			name:        "homeaz-cleared",
-			oldSpec:     map[string]any{homeAZField: homeAZ},
-			newSpec:     map[string]any{homeAZField: ""},
-			expectError: homeAZChangeError,
-		},
-		{
-			name:        "homeaz-null",
-			oldSpec:     map[string]any{homeAZField: homeAZ},
-			newSpec:     map[string]any{homeAZField: nil},
-			expectError: homeAZRemovalError,
-		},
-		{
-			name:    "homeaz-zero-unchanged",
-			oldSpec: map[string]any{homeAZField: unknownHomeAZ},
-			newSpec: map[string]any{homeAZField: unknownHomeAZ},
-		},
-		{
-			name:    "homeaz-zero-to-zone",
-			oldSpec: map[string]any{homeAZField: unknownHomeAZ},
-			newSpec: map[string]any{homeAZField: homeAZ},
-		},
-		{
-			name:    "homeaz-zero-to-zone99",
-			oldSpec: map[string]any{homeAZField: unknownHomeAZ},
-			newSpec: map[string]any{homeAZField: "AZ99"},
-		},
-		{
-			name:        "homeaz-zone-to-zero",
-			oldSpec:     map[string]any{homeAZField: homeAZ},
-			newSpec:     map[string]any{homeAZField: unknownHomeAZ},
-			expectError: homeAZChangeError,
-		},
-		{
-			name:        "homeaz-zero-removed-field",
-			oldSpec:     map[string]any{homeAZField: unknownHomeAZ},
-			newSpec:     map[string]any{},
-			expectError: homeAZRemovalError,
-		},
-		{
-			name:        "homeaz-zero-removed-spec",
-			oldSpec:     map[string]any{homeAZField: unknownHomeAZ},
-			expectError: homeAZRemovalError,
-		},
-		{
-			name:        "homeaz-zero-null",
-			oldSpec:     map[string]any{homeAZField: unknownHomeAZ},
-			newSpec:     map[string]any{homeAZField: nil},
-			expectError: homeAZRemovalError,
-		},
-		{
-			name:        "homeaz-zero-cleared",
-			oldSpec:     map[string]any{homeAZField: unknownHomeAZ},
-			newSpec:     map[string]any{homeAZField: ""},
-			expectError: "should match",
-		},
-		{
-			name:        "homeaz-zero-lowercase",
-			oldSpec:     map[string]any{homeAZField: unknownHomeAZ},
-			newSpec:     map[string]any{homeAZField: "az01"},
-			expectError: "should match",
 		},
 	}
 

@@ -10,32 +10,28 @@ This CRD is added to enable VNET multitenancy – which will be watched and mana
 
 NodeInfo objects are created by CNS as part of the node registration flow, and is used to pass any metadata from the VM needed by control plane. E.g.: vmUniqueID etc
 
-## Spec update contract
+## VMUniqueID update contract
 
-Both `spec.vmUniqueID` and `spec.homeAZ` are optional at creation. Initial
-population on an existing NodeInfo is intentionally allowed, including when
-the existing object has no `spec`. Immutability is not tied to object creation.
+`spec.vmUniqueID` is optional at creation. Initial population on an existing
+NodeInfo is intentionally allowed, including when the existing object has no
+`spec`. Immutability is not tied to object creation.
 
-| Transition | `spec.vmUniqueID` | `spec.homeAZ` |
-| --- | --- | --- |
-| Absent to a valid value | Allowed | Allowed |
-| Reapply the same value | Allowed | Allowed |
-| Replace an existing value | Rejected | Allowed only when the previous value is `AZ00` |
-| Remove the field or the containing `spec` | Rejected once present | Rejected once present, including `AZ00` |
-| Set a present field to null | Rejected | Rejected |
-
-`spec.homeAZ` must match `AZ` followed by exactly two digits. The `AZ00`
-exception is intentional: for example, `AZ00` to `AZ01` is allowed, but
-`AZ01` to `AZ02` and `AZ01` to `AZ00` are rejected. After leaving `AZ00`,
-the value is immutable.
+| Transition | `spec.vmUniqueID` |
+| --- | --- |
+| Absent to a value | Allowed |
+| Reapply the same value | Allowed |
+| Replace an existing value | Rejected |
+| Remove the field or the containing `spec` | Rejected once present |
+| Set a present field to null | Rejected |
 
 An explicitly stored empty `spec.vmUniqueID` counts as present and cannot be
-changed or removed. An empty `spec.homeAZ` is invalid.
+changed or removed.
 
 CNS registration uses server-side apply for existing NodeInfo objects. These
-rules also apply to that update path: reapplying unchanged values succeeds,
-but omitting a previously owned field in an apply that would remove it is
-rejected. Status remains mutable.
+rules also apply to that update path: reapplying an unchanged VMUniqueID
+succeeds, but omitting a previously owned VMUniqueID in an apply that would
+remove it is rejected. HomeAZ update behavior is unchanged. Status remains
+mutable.
 
 # PodNetwork CRDs
 
