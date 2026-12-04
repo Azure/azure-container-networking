@@ -1,4 +1,4 @@
-# Opens draft PRs as acn-automation[bot] for auto/* branches pushed by GitHub Actions
+# Opens PRs as acn-automation[bot] for auto/* branches pushed by GitHub Actions
 # (Go upgrade, backports). GitHub Actions cannot mint the App token itself: corp tenant
 # Conditional Access blocks GitHub OIDC federation, so signing happens here via an ADO
 # WIF service connection. The service connection must be restricted to this pipeline

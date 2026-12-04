@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Opens draft PRs as acn-automation[bot] for auto/* branches pushed by GitHub Actions.
+# Opens PRs as acn-automation[bot] for auto/* branches pushed by GitHub Actions.
 # Branch naming: auto/backport/<pr>/<base-branch> targets <base-branch>; any other auto/* targets master.
 # MODE=canary only mints, reads the repo and revokes. DRY_RUN=true lists what would be opened.
 set -euo pipefail
@@ -52,10 +52,10 @@ for ref in $(gh_api "https://api.github.com/repos/$REPO/git/matching-refs/heads/
 
   # ADO renders boolean parameters as True/False.
   if [ "${DRY_RUN,,}" = true ]; then
-    echo "dry-run: would open draft PR $branch -> $base: $title"
+    echo "dry-run: would open PR $branch -> $base: $title"
     continue
   fi
   jq -nc --arg t "$title" --arg h "$branch" --arg b "$base" --arg body "$body" \
-    '{title:$t,head:$h,base:$b,body:$body,draft:true}' |
+    '{title:$t,head:$h,base:$b,body:$body,draft:false}' |
     gh_api -X POST "https://api.github.com/repos/$REPO/pulls" -d @- | jq -r '"opened #\(.number) \(.html_url)"'
 done
