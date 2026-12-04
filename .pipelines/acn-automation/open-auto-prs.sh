@@ -31,14 +31,17 @@ fi
 
 cutoff=$(date -u -d "-$MAX_AGE_DAYS days" +%s)
 owner=${REPO%%/*}
-for ref in $(gh_api "https://api.github.com/repos/$REPO/git/matching-refs/heads/auto/" | jq -r '.[].ref'); do
+# Standalone assignments so request/parse failures abort the run under set -e.
+refs=$(gh_api "https://api.github.com/repos/$REPO/git/matching-refs/heads/auto/" | jq -r '.[].ref')
+for ref in $refs; do
   branch=${ref#refs/heads/}
   commit=$(gh_api "https://api.github.com/repos/$REPO/commits/$branch")
   committer=$(jq -r '.committer.login // ""' <<<"$commit")
   date=$(date -u -d "$(jq -r .commit.committer.date <<<"$commit")" +%s)
   if [ "$committer" != "github-actions[bot]" ]; then echo "skip $branch: last commit by '$committer'"; continue; fi
   if [ "$date" -lt "$cutoff" ]; then echo "skip $branch: older than $MAX_AGE_DAYS days"; continue; fi
-  if [ "$(gh_api "https://api.github.com/repos/$REPO/pulls?state=all&head=$owner:$branch" | jq length)" -gt 0 ]; then
+  pr_count=$(gh_api "https://api.github.com/repos/$REPO/pulls?state=all&head=$owner:$branch" | jq -e length)
+  if [ "$pr_count" -gt 0 ]; then
     echo "skip $branch: a PR already exists or existed"
     continue
   fi
