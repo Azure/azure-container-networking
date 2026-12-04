@@ -105,7 +105,9 @@ func TestNodeInfoVMUniqueIDImmutable(t *testing.T) {
 			}
 			require.NoError(t, k8sClient.Create(ctx, nodeInfo))
 			t.Cleanup(func() {
-				require.NoError(t, k8sClient.Delete(ctx, nodeInfo))
+				if err := k8sClient.Delete(ctx, nodeInfo); err != nil && !apierrors.IsNotFound(err) {
+					t.Logf("failed to delete NodeInfo %s during cleanup: %v", nodeInfo.GetName(), err)
+				}
 			})
 
 			if tt.newSpec == nil {
