@@ -15,6 +15,7 @@ import (
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:shortName=ni,scope=Cluster,path=nodeinfo
 // +kubebuilder:printcolumn:name="VMUniqueID",type=string,priority=0,JSONPath=`.spec.vmUniqueID`
+// +kubebuilder:validation:XValidation:rule="!has(oldSelf.spec) || !has(oldSelf.spec.homeAZ) || (has(self.spec) && has(self.spec.homeAZ))",message="homeAZ cannot be removed once set"
 type NodeInfo struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -38,8 +39,11 @@ type NodeInfoSpec struct {
 	// +kubebuilder:validation:Optional
 	VMUniqueID string `json:"vmUniqueID,omitempty"`
 
+	// HomeAZ may be populated after creation and cannot be removed once present.
+	// AZ00 may change to another valid HomeAZ; all other values are immutable.
 	// +kubebuilder:validation:optional
 	// +kubebuilder:validation:Pattern=`^AZ\d{2}$`
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf || oldSelf == 'AZ00'",message="homeAZ can only change from AZ00"
 	HomeAZ string `json:"homeAZ,omitempty"`
 }
 
