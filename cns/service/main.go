@@ -74,6 +74,7 @@ import (
 	"go.uber.org/zap"
 	"golang.org/x/time/rate"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
 	kuberuntime "k8s.io/apimachinery/pkg/runtime"
@@ -1796,8 +1797,9 @@ type HomeAzGetter interface {
 	GetHomeAz(ctx context.Context) (nmagent.AzResponse, error)
 }
 
-// NodeInfoCreator is an interface for creating/updating NodeInfo CRD
+// NodeInfoCreator reads and creates/updates NodeInfo CRDs.
 type NodeInfoCreator interface {
+	Get(ctx context.Context, name string) (*mtv1alpha1.NodeInfo, error)
 	CreateOrUpdate(ctx context.Context, nodeInfo *mtv1alpha1.NodeInfo, fieldOwner string) error
 }
 
@@ -1814,9 +1816,25 @@ func buildAndCreateNodeInfo(ctx context.Context, imdsCli VMUniqueIDGetter, nmaCl
 
 	homeAzResponse, err := nmaCli.GetHomeAz(ctx)
 	if err != nil {
-		return errors.Wrap(err, "getting HomeAZ from NMAgent")
+		if ctx.Err() != nil {
+			return errors.Wrap(ctx.Err(), "getting HomeAZ from NMAgent")
+		}
+		logger.Warnf("HomeAZ lookup failed for node %s; retaining stored HomeAZ: %v", node.Name, err) //nolint:staticcheck // Keep existing startup helper signatures.
 	} else if homeAzResponse.HomeAz > 0 {
 		nodeInfoSpec.HomeAZ = fmt.Sprintf("AZ%02d", homeAzResponse.HomeAz)
+	} else {
+		logger.Warnf("HomeAZ lookup returned zero for node %s; retaining stored HomeAZ", node.Name) //nolint:staticcheck // Keep existing startup helper signatures.
+	}
+
+	if nodeInfoSpec.HomeAZ == "" {
+		existing, getErr := nodeInfoCli.Get(ctx, node.Name)
+		if getErr != nil && !apierrors.IsNotFound(getErr) {
+			return errors.Wrap(getErr, "getting stored nodeinfo HomeAZ")
+		}
+		if getErr == nil {
+			// Omitting an owned HomeAZ in server-side apply would request its removal.
+			nodeInfoSpec.HomeAZ = existing.Spec.HomeAZ
+		}
 	}
 
 	nodeInfo := &mtv1alpha1.NodeInfo{
