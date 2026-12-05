@@ -345,3 +345,31 @@ func TestReconcileInitializerRetriesAfterFailure(t *testing.T) {
 	assert.Equal(t, 1, createCalls)
 	assert.Nil(t, r.initializer)
 }
+
+func TestReconcileNotifiesPrefixSink(t *testing.T) {
+	logger.InitLogger("", 0, 0, "") //nolint:staticcheck // the reconciler still logs through the global logger
+
+	cnsClient := mockCNSClient{
+		state:            cnsClientState{reqsByNCID: make(map[string]*cns.CreateNetworkContainerRequest)},
+		createOrUpdateNC: func(*cns.CreateNetworkContainerRequest) cnstypes.ResponseCode { return cnstypes.Success },
+		update:           func(*v1alpha.NodeNetworkConfig) error { return nil },
+	}
+	nnc := v1alpha.NodeNetworkConfig{
+		Status: v1alpha.NodeNetworkConfigStatus{NetworkContainers: []v1alpha.NetworkContainer{validOverlayNC}},
+	}
+
+	r := NewReconciler(&cnsClient, func(*v1alpha.NodeNetworkConfig) error { return nil }, &cnsClient, "", false, 0, false)
+	r.nnccli = &mockNCGetter{get: func(context.Context, types.NamespacedName) (*v1alpha.NodeNetworkConfig, error) {
+		return &nnc, nil
+	}}
+	var got []string
+	r.WithPrefixSink(func(prefixes []string) error { got = prefixes; return nil })
+
+	_, err := r.Reconcile(t.Context(), reconcile.Request{})
+	require.NoError(t, err)
+	assert.Equal(t, []string{overlayPrimaryIP}, got)
+
+	started, err := r.Started(t.Context())
+	require.NoError(t, err)
+	assert.True(t, started)
+}
