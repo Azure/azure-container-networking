@@ -27,6 +27,12 @@ At startup, CNS will detect that it is running in V2 mode based on Node labels.
 
 CNS will check for the existence of the `NodeInfo` CRD and will create an instance of a `NodeInfo` associated with its current Node. This CRD is used to pass the VM Unique ID from CNS to DNC-RC. The CRD will have an OwnerReference set to the Kubernetes Node object, so that it is automatically GC'd when the Node is deleted.
 
+When NodeInfo already has a confirmed HomeAZ (`AZ01` through `AZ99`), CNS
+retains it in every startup write and does not query NMAgent for HomeAZ.
+An absent HomeAZ or `AZ00` still permits discovery; a zero response retains
+the stored value. IMDS, NodeInfo read/write, and unconfirmed-zone discovery
+errors remain startup errors. This behavior applies to both CRD channels.
+
 
 ```mermaid
 sequenceDiagram
