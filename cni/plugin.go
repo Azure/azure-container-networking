@@ -29,6 +29,8 @@ var (
 	storeLogger = log.CNILogger.With(zap.String("component", "cni-store"))
 )
 
+const nilErrorString = "<nil>"
+
 var errEmptyContent = errors.New("read content is zero bytes")
 
 // Plugin is the parent class for CNI plugins.
@@ -156,8 +158,12 @@ func (plugin *Plugin) Error(err error) *cniTypes.Error {
 	var ok bool
 
 	// Wrap error if necessary.
-	if cniErr, ok = err.(*cniTypes.Error); !ok {
-		cniErr = &cniTypes.Error{Code: 100, Msg: err.Error()}
+	if cniErr, ok = err.(*cniTypes.Error); !ok || cniErr == nil {
+		msg := nilErrorString
+		if err != nil && !ok {
+			msg = err.Error()
+		}
+		cniErr = &cniTypes.Error{Code: 100, Msg: msg}
 	}
 
 	logger.Error("error",

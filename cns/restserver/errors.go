@@ -6,12 +6,17 @@ import (
 	"github.com/Azure/azure-container-networking/cns/types"
 )
 
+const nilErrorString = "<nil>"
+
 // CNSRESTError represents a CNS error
 type CNSRESTError struct {
 	ResponseCode types.ResponseCode
 }
 
 func (c *CNSRESTError) Error() string {
+	if c == nil {
+		return nilErrorString
+	}
 	return fmt.Sprintf("response code: %s", c.ResponseCode.String())
 }
 

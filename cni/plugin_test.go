@@ -1,0 +1,38 @@
+package cni
+
+import (
+	"testing"
+
+	"github.com/Azure/azure-container-networking/common"
+	cniTypes "github.com/containernetworking/cni/pkg/types"
+	"github.com/stretchr/testify/require"
+)
+
+func TestPluginErrorHandlesNil(t *testing.T) {
+	plugin := &Plugin{
+		Plugin: &common.Plugin{Name: "test"},
+	}
+
+	tests := []struct {
+		name string
+		err  error
+	}{
+		{
+			name: "nil error",
+		},
+		{
+			name: "typed nil CNI error",
+			err:  (*cniTypes.Error)(nil),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cniErr := plugin.Error(tt.err)
+
+			require.NotNil(t, cniErr)
+			require.Equal(t, uint(100), cniErr.Code)
+			require.Equal(t, nilErrorString, cniErr.Msg)
+		})
+	}
+}

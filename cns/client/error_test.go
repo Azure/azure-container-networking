@@ -5,7 +5,34 @@ import (
 
 	"github.com/Azure/azure-container-networking/cns/types"
 	"github.com/pkg/errors"
+	"github.com/stretchr/testify/require"
 )
+
+func TestNilErrorReceivers(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+	}{
+		{
+			name: "connection failure",
+			err:  (*ConnectionFailureErr)(nil),
+		},
+		{
+			name: "failed HTTP request",
+			err:  (*FailedHTTPRequest)(nil),
+		},
+		{
+			name: "CNS client error",
+			err:  (*CNSClientError)(nil),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, nilErrorString, tt.err.Error())
+		})
+	}
+}
 
 func TestIsNotFound(t *testing.T) {
 	tests := []struct {
@@ -34,6 +61,11 @@ func TestIsNotFound(t *testing.T) {
 			},
 			want: false,
 		},
+		{
+			name: "typed nil cnsclienterr",
+			err:  (*CNSClientError)(nil),
+			want: false,
+		},
 	}
 	for _, tt := range tests {
 		tt := tt
@@ -43,4 +75,8 @@ func TestIsNotFound(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestIsUnsupportedAPIWithTypedNil(t *testing.T) {
+	require.False(t, IsUnsupportedAPI((*CNSClientError)(nil)))
 }

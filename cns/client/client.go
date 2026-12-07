@@ -83,6 +83,9 @@ type ConnectionFailureErr struct {
 }
 
 func (e *ConnectionFailureErr) Error() string {
+	if e == nil || e.cause == nil {
+		return nilErrorString
+	}
 	return e.cause.Error()
 }
 

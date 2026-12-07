@@ -11,7 +11,7 @@ type ErrorWithoutStackTrace struct {
 }
 
 func (l *ErrorWithoutStackTrace) Error() string {
-	if l.error == nil {
+	if l == nil || l.error == nil {
 		return ""
 	}
 	return l.error.Error()
@@ -19,7 +19,7 @@ func (l *ErrorWithoutStackTrace) Error() string {
 
 func (l *ErrorWithoutStackTrace) Format(s fmt.State, verb rune) {
 	// if the error is nil, nothing should happen
-	if l.error == nil {
+	if l == nil || l.error == nil {
 		return
 	}
 	v := verb
@@ -37,6 +37,9 @@ func (l *ErrorWithoutStackTrace) Format(s fmt.State, verb rune) {
 }
 
 func (l *ErrorWithoutStackTrace) Unwrap() error {
+	if l == nil {
+		return nil
+	}
 	return l.error
 }
 

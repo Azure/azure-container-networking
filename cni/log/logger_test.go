@@ -48,8 +48,16 @@ func TestLoggerError(t *testing.T) {
 	fmt.Println(buf.String())
 	buf.Reset()
 
+	// A typed nil wrapper should also remain safe when passed through an error interface.
+	var nilErrorNoStack *ErrorWithoutStackTrace
+	logger.Info("ErrorWithoutStackTrace nil receiver", zap.Error(nilErrorNoStack))
+	require.Contains(buf.String(), "\"error\":\"\"")
+	fmt.Println(buf.String())
+	buf.Reset()
+
 	// should be able to unwrap the error without a stack trace
 	require.ErrorIs(errorNoStack, errInternal)
 	// Even if the embedded error is nil, should function properly
 	require.NotErrorIs(&ErrorWithoutStackTrace{error: nil}, errorNoStack)
+	require.NoError(nilErrorNoStack.Unwrap())
 }
