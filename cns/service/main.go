@@ -74,6 +74,7 @@ import (
 	"go.uber.org/zap"
 	"golang.org/x/time/rate"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
 	kuberuntime "k8s.io/apimachinery/pkg/runtime"
@@ -1797,8 +1798,9 @@ type HomeAzGetter interface {
 	GetHomeAz(ctx context.Context) (nmagent.AzResponse, error)
 }
 
-// NodeInfoCreator is an interface for creating/updating NodeInfo CRD
+// NodeInfoCreator reads and creates/updates NodeInfo CRDs.
 type NodeInfoCreator interface {
+	Get(ctx context.Context, name string) (*mtv1alpha1.NodeInfo, error)
 	CreateOrUpdate(ctx context.Context, nodeInfo *mtv1alpha1.NodeInfo, fieldOwner string) error
 }
 
@@ -1813,11 +1815,22 @@ func buildAndCreateNodeInfo(ctx context.Context, imdsCli VMUniqueIDGetter, nmaCl
 		VMUniqueID: vmUniqueID,
 	}
 
-	homeAzResponse, err := nmaCli.GetHomeAz(ctx)
-	if err != nil {
-		return errors.Wrap(err, "getting HomeAZ from NMAgent")
-	} else if homeAzResponse.HomeAz > 0 {
-		nodeInfoSpec.HomeAZ = fmt.Sprintf("AZ%02d", homeAzResponse.HomeAz)
+	existing, err := nodeInfoCli.Get(ctx, node.Name)
+	if err != nil && !apierrors.IsNotFound(err) {
+		return errors.Wrap(err, "getting stored nodeinfo HomeAZ")
+	}
+	if err == nil {
+		nodeInfoSpec.HomeAZ = existing.Spec.HomeAZ
+	}
+
+	// A confirmed HomeAZ must survive restarts without depending on NMAgent.
+	if nodeInfoSpec.HomeAZ == "" || nodeInfoSpec.HomeAZ == "AZ00" {
+		homeAzResponse, lookupErr := nmaCli.GetHomeAz(ctx)
+		if lookupErr != nil {
+			return errors.Wrap(lookupErr, "getting HomeAZ from NMAgent")
+		} else if homeAzResponse.HomeAz > 0 {
+			nodeInfoSpec.HomeAZ = fmt.Sprintf("AZ%02d", homeAzResponse.HomeAz)
+		}
 	}
 
 	nodeInfo := &mtv1alpha1.NodeInfo{
