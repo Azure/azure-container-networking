@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"reflect"
 	"runtime"
 	"time"
 
@@ -157,10 +158,11 @@ func (plugin *Plugin) Error(err error) *cniTypes.Error {
 	var cniErr *cniTypes.Error
 
 	// Wrap error if necessary.
-	isCNIError := errors.As(err, &cniErr)
+	isNil := isNilError(err)
+	isCNIError := !isNil && errors.As(err, &cniErr)
 	if !isCNIError || cniErr == nil {
 		msg := nilErrorString
-		if err != nil && !isCNIError {
+		if !isNil && !isCNIError {
 			msg = err.Error()
 		}
 		cniErr = &cniTypes.Error{Code: 100, Msg: msg}
@@ -171,6 +173,22 @@ func (plugin *Plugin) Error(err error) *cniTypes.Error {
 		zap.Error(cniErr))
 
 	return cniErr
+}
+
+func isNilError(err error) bool {
+	if err == nil {
+		return true
+	}
+
+	value := reflect.ValueOf(err)
+	kind := value.Kind()
+	isNilable := kind == reflect.Chan ||
+		kind == reflect.Func ||
+		kind == reflect.Interface ||
+		kind == reflect.Map ||
+		kind == reflect.Pointer ||
+		kind == reflect.Slice
+	return isNilable && value.IsNil()
 }
 
 // Errorf creates and logs a custom CNI error according to a format specifier.

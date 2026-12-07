@@ -1,6 +1,7 @@
 package cni
 
 import (
+	"net"
 	"testing"
 
 	"github.com/Azure/azure-container-networking/common"
@@ -24,6 +25,10 @@ func TestPluginErrorHandlesNil(t *testing.T) {
 		{
 			name: "typed nil CNI error",
 			err:  (*cniTypes.Error)(nil),
+		},
+		{
+			name: "typed nil wrapping error",
+			err:  (*net.OpError)(nil),
 		},
 	}
 
