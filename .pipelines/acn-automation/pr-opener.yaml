@@ -1,0 +1,75 @@
+# Opens PRs as acn-automation[bot] for auto/* branches pushed by GitHub Actions
+# (Go upgrade, backports). GitHub Actions cannot mint the App token itself: corp tenant
+# Conditional Access blocks GitHub OIDC federation, so signing happens here via an ADO
+# WIF service connection. The service connection must be restricted to this pipeline
+# and to refs/heads/master with a Branch control check.
+
+pr: none
+trigger: none
+
+schedules:
+  - cron: "*/15 * * * *"
+    displayName: Open PRs for auto/* branches
+    branches:
+      include:
+        - master
+    always: true
+
+parameters:
+  - name: mode
+    type: string
+    default: open-prs
+    values:
+      - open-prs
+      - canary
+  - name: dryRun
+    type: boolean
+    default: false
+
+variables:
+  BUILD_POOL_NAME_DEFAULT: acn-ado-azure-linux-3-amd64-pt-pool
+  ACN_AUTOMATION_SERVICE_CONNECTION: acn-automation GH App
+
+resources:
+  repositories:
+    - repository: 1ESPipelineTemplates
+      type: git
+      name: 1ESPipelineTemplates/1ESPipelineTemplates
+      ref: refs/tags/release
+
+extends:
+  template: v1/1ES.Official.PipelineTemplate.yml@1ESPipelineTemplates
+  parameters:
+    pool:
+      name: $(BUILD_POOL_NAME_DEFAULT)
+      os: linux
+    sdl:
+      sourceAnalysisPool:
+        name: Networking-ContainerNetworking-VMSS-Windows
+        os: windows
+    stages:
+      - stage: open_prs
+        displayName: Open auto/* PRs
+        jobs:
+          - job: open_prs
+            displayName: Open auto/* PRs
+            timeoutInMinutes: 10
+            pool:
+              name: $(BUILD_POOL_NAME_DEFAULT)
+              os: linux
+            steps:
+              - task: AzureCLI@2
+                displayName: Mint App token and open PRs
+                inputs:
+                  azureSubscription: $(ACN_AUTOMATION_SERVICE_CONNECTION)
+                  scriptType: bash
+                  scriptLocation: scriptPath
+                  scriptPath: .pipelines/acn-automation/open-auto-prs.sh
+                env:
+                  KV_NAME: GH-AzureNetworking-KV
+                  KV_KEY_NAME: gh-app-acn-automation
+                  APP_CLIENT_ID: Iv23liNkk2XaNRlwqOXN
+                  REPO: Azure/azure-container-networking
+                  MODE: ${{ parameters.mode }}
+                  DRY_RUN: ${{ parameters.dryRun }}
+                  RUN_URL: $(System.CollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)
