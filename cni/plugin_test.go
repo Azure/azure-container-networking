@@ -5,6 +5,7 @@ import (
 
 	"github.com/Azure/azure-container-networking/common"
 	cniTypes "github.com/containernetworking/cni/pkg/types"
+	"github.com/pkg/errors"
 	"github.com/stretchr/testify/require"
 )
 
@@ -35,4 +36,18 @@ func TestPluginErrorHandlesNil(t *testing.T) {
 			require.Equal(t, nilErrorString, cniErr.Msg)
 		})
 	}
+}
+
+func TestPluginErrorPreservesWrappedCNIError(t *testing.T) {
+	plugin := &Plugin{
+		Plugin: &common.Plugin{Name: "test"},
+	}
+	cniErr := &cniTypes.Error{
+		Code: 42,
+		Msg:  "test error",
+	}
+
+	got := plugin.Error(errors.Wrap(cniErr, "wrapped"))
+
+	require.Same(t, cniErr, got)
 }
