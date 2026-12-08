@@ -55,6 +55,12 @@ func TestServerConnClose(t *testing.T) {
 	require.NoError(t, err)
 	defer tbClient.Close()
 
+	require.Eventually(t, func() bool {
+		tbServer.mutex.Lock()
+		defer tbServer.mutex.Unlock()
+		return len(tbServer.connections) == 1
+	}, 5*time.Second, 10*time.Millisecond)
+
 	tbServer.Close()
 
 	b := []byte("testdata")
