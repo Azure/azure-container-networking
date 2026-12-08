@@ -11,9 +11,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const testPluginName = "test"
+
 func TestPluginErrorHandlesNil(t *testing.T) {
 	plugin := &Plugin{
-		Plugin: &common.Plugin{Name: "test"},
+		Plugin: &common.Plugin{Name: testPluginName},
 	}
 
 	tests := []struct {
@@ -55,7 +57,7 @@ func TestPluginErrorHandlesNil(t *testing.T) {
 
 func TestPluginErrorPreservesDirectCNIError(t *testing.T) {
 	plugin := &Plugin{
-		Plugin: &common.Plugin{Name: "test"},
+		Plugin: &common.Plugin{Name: testPluginName},
 	}
 	cniErr := &cniTypes.Error{
 		Code: 42,
@@ -69,7 +71,7 @@ func TestPluginErrorPreservesDirectCNIError(t *testing.T) {
 
 func TestPluginErrorPreservesWrappedErrorContext(t *testing.T) {
 	plugin := &Plugin{
-		Plugin: &common.Plugin{Name: "test"},
+		Plugin: &common.Plugin{Name: testPluginName},
 	}
 	cniErr := &cniTypes.Error{
 		Code: 42,
