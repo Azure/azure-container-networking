@@ -87,6 +87,9 @@ jobs:
       - name: Install go-junit-report
         run: make go-junit-report
 
+      - name: Test AKS create retry wrapper
+        run: python3 -B hack/scripts/test_aks_create_retry.py
+
       - name: Run Tests
         run: |
           # TODO: Refactor this fd-redirect/tee pipeline to work natively under
