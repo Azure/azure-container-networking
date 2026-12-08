@@ -3,6 +3,7 @@ parameters:
   displayName: ""
   name: ""
   continueOnError: false
+  staggerAKSCreate: false
 
 steps:
   - bash: bash .pipelines/templates/install-provisioning-cli.sh
@@ -32,6 +33,23 @@ steps:
         set -e
         test "$(command -v az)" = "$(acnProvisionRoot)/usr/bin/az"
         az account show --output none
+        cluster_azcli=az
+        if ${{ lower(parameters.staggerAKSCreate) }}; then
+          jitter_window="${CLUSTER_CREATE_JITTER_SECONDS:-0}"
+          if ! [[ "$jitter_window" =~ ^[0-9]{1,5}$ ]] || (( 10#$jitter_window > 32768 )); then
+            echo "##vso[task.logissue type=error]CLUSTER_CREATE_JITTER_SECONDS must be an integer from 0 to 32768."
+            exit 1
+          fi
+          jitter_window=$((10#$jitter_window))
+          if (( jitter_window > 0 )); then
+            delay=$((RANDOM % jitter_window))
+            echo "Delaying cluster creation by ${delay}s (window: ${jitter_window}s)."
+            sleep "$delay"
+          fi
+          if [[ "${CLUSTER_CREATE_RETRY_ON_THROTTLE:-}" == "true" ]]; then
+            cluster_azcli="bash ../scripts/az-with-aks-create-retry.sh"
+          fi
+        fi
         ${{ parameters.script }}
 
   - bash: |

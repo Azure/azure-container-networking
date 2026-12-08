@@ -18,6 +18,7 @@ steps:
     parameters:
       displayName: Cluster - ${{ parameters.clusterType }}
       continueOnError: ${{ contains(parameters.clusterType, 'dualstack') }}
+      staggerAKSCreate: true
       script: |
         if ! [ -z ${{ parameters.k8sVersion }} ]; then
           echo "Set K8S_VER with ${{ parameters.k8sVersion }}"
@@ -30,7 +31,7 @@ steps:
         fi
 
         make -C ./hack/aks ${{ parameters.clusterType }} \
-        AZCLI=az REGION=${{ parameters.region }} SUB=$(SUB_AZURE_NETWORK_AGENT_BUILD_VALIDATIONS) \
+        AZCLI="$cluster_azcli" REGION=${{ parameters.region }} SUB=$(SUB_AZURE_NETWORK_AGENT_BUILD_VALIDATIONS) \
         CLUSTER=${{ parameters.clusterName }} \
         VM_SIZE=${{ parameters.vmSize }} VM_SIZE_WIN=${{ parameters.vmSizeWin }} \
         OS_SKU_WIN=${{ parameters.osSkuWin }} OS=${{ parameters.os }} \
