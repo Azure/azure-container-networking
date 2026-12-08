@@ -79,4 +79,4 @@ steps:
 
         echo "Cluster successfully created"
     displayName: Cluster - ${{ parameters.clusterType }}
-    continueOnError: ${{ and(contains(parameters.clusterType, 'dualstack'), ne(variables.CLUSTER_CREATE_RETRY_ON_THROTTLE, 'true')) }}
+    continueOnError: ${{ contains(parameters.clusterType, 'dualstack') }}
