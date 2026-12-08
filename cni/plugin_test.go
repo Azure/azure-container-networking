@@ -1,6 +1,7 @@
 package cni
 
 import (
+	"fmt"
 	"net"
 	"testing"
 
@@ -16,19 +17,28 @@ func TestPluginErrorHandlesNil(t *testing.T) {
 	}
 
 	tests := []struct {
-		name string
-		err  error
+		name    string
+		err     error
+		wantMsg string
 	}{
 		{
-			name: "nil error",
+			name:    "nil error",
+			wantMsg: nilErrorString,
 		},
 		{
-			name: "typed nil CNI error",
-			err:  (*cniTypes.Error)(nil),
+			name:    "typed nil CNI error",
+			err:     (*cniTypes.Error)(nil),
+			wantMsg: nilErrorString,
 		},
 		{
-			name: "typed nil wrapping error",
-			err:  (*net.OpError)(nil),
+			name:    "typed nil net error",
+			err:     (*net.OpError)(nil),
+			wantMsg: nilErrorString,
+		},
+		{
+			name:    "wrapped typed nil net error",
+			err:     fmt.Errorf("wrapped: %w", (*net.OpError)(nil)),
+			wantMsg: "wrapped: <nil>",
 		},
 	}
 
@@ -38,12 +48,26 @@ func TestPluginErrorHandlesNil(t *testing.T) {
 
 			require.NotNil(t, cniErr)
 			require.Equal(t, uint(100), cniErr.Code)
-			require.Equal(t, nilErrorString, cniErr.Msg)
+			require.Equal(t, tt.wantMsg, cniErr.Msg)
 		})
 	}
 }
 
-func TestPluginErrorPreservesWrappedCNIError(t *testing.T) {
+func TestPluginErrorPreservesDirectCNIError(t *testing.T) {
+	plugin := &Plugin{
+		Plugin: &common.Plugin{Name: "test"},
+	}
+	cniErr := &cniTypes.Error{
+		Code: 42,
+		Msg:  "test error",
+	}
+
+	got := plugin.Error(cniErr)
+
+	require.Same(t, cniErr, got)
+}
+
+func TestPluginErrorPreservesWrappedErrorContext(t *testing.T) {
 	plugin := &Plugin{
 		Plugin: &common.Plugin{Name: "test"},
 	}
@@ -54,5 +78,7 @@ func TestPluginErrorPreservesWrappedCNIError(t *testing.T) {
 
 	got := plugin.Error(errors.Wrap(cniErr, "wrapped"))
 
-	require.Same(t, cniErr, got)
+	require.NotSame(t, cniErr, got)
+	require.Equal(t, uint(100), got.Code)
+	require.Equal(t, "wrapped: test error", got.Msg)
 }

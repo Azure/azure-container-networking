@@ -156,13 +156,16 @@ func (plugin *Plugin) DelegateDel(pluginName string, nwCfg *NetworkConfig) error
 // Error creates and logs a structured CNI error.
 func (plugin *Plugin) Error(err error) *cniTypes.Error {
 	var cniErr *cniTypes.Error
+	var ok bool
 
 	// Wrap error if necessary.
 	isNil := isNilError(err)
-	isCNIError := !isNil && errors.As(err, &cniErr)
-	if !isCNIError || cniErr == nil {
+	if !isNil {
+		cniErr, ok = err.(*cniTypes.Error) //nolint:errorlint // Traversal can call Unwrap on a typed-nil error.
+	}
+	if !ok || cniErr == nil {
 		msg := nilErrorString
-		if !isNil && !isCNIError {
+		if !isNil {
 			msg = err.Error()
 		}
 		cniErr = &cniTypes.Error{Code: 100, Msg: msg}
