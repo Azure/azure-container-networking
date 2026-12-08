@@ -19,6 +19,15 @@ steps:
       addSpnToEnvironment: true
       inlineScript: |
         set -e
+        # Pipeline variables are exported as environment variables by Azure Pipelines.
+        # Cap the window at Bash RANDOM's range; unset or zero disables staggering.
+        jitter_window="${CLUSTER_CREATE_JITTER_SECONDS:-0}"
+        if ! [[ "$jitter_window" =~ ^[0-9]{1,5}$ ]] || (( 10#$jitter_window > 32768 )); then
+          echo "##vso[task.logissue type=error]CLUSTER_CREATE_JITTER_SECONDS must be an integer from 0 to 32768."
+          exit 1
+        fi
+        jitter_window=$((10#$jitter_window))
+
         echo "Check az version"
         az version
 
@@ -52,8 +61,19 @@ steps:
           echo "Cluster ${{ parameters.clusterName }} does not exist. Proceeding with creation..."
         fi
 
+        if (( jitter_window > 0 )); then
+          delay=$((RANDOM % jitter_window))
+          echo "Delaying cluster creation by ${delay}s (window: ${jitter_window}s)."
+          sleep "$delay"
+        fi
+
+        cluster_azcli=az
+        if [[ "${CLUSTER_CREATE_RETRY_ON_THROTTLE:-}" == "true" ]]; then
+          cluster_azcli="bash ../scripts/az-with-aks-create-retry.sh"
+        fi
+
         make -C ./hack/aks ${{ parameters.clusterType }} \
-        AZCLI=az REGION=${{ parameters.region }} SUB=$(SUB_AZURE_NETWORK_AGENT_BUILD_VALIDATIONS) \
+        AZCLI="$cluster_azcli" REGION=${{ parameters.region }} SUB=$(SUB_AZURE_NETWORK_AGENT_BUILD_VALIDATIONS) \
         CLUSTER=${{ parameters.clusterName }} \
         VM_SIZE=${{ parameters.vmSize }} VM_SIZE_WIN=${{ parameters.vmSizeWin }} \
         OS_SKU_WIN=${{ parameters.osSkuWin }} OS=${{ parameters.os }} OS_SKU=${{ parameters.osSKU }} \
