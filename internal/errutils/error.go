@@ -3,21 +3,7 @@ package errutils
 import (
 	"errors"
 	"reflect"
-	"strings"
 )
-
-type normalizedWrapper struct {
-	message string
-	err     error
-}
-
-func (e *normalizedWrapper) Error() string {
-	return e.message
-}
-
-func (e *normalizedWrapper) Unwrap() error {
-	return e.err
-}
 
 // IsNil reports whether err is nil or contains a nil concrete value.
 func IsNil(err error) bool {
@@ -43,27 +29,20 @@ func normalize(err error) (bool, error) {
 
 	switch wrapped := err.(type) { //nolint:errorlint // errors.As can call Unwrap on a typed-nil error.
 	case interface{ Unwrap() error }:
-		child := wrapped.Unwrap()
+		ok, child := unwrap(wrapped)
+		if !ok {
+			return true, nil
+		}
 		changed, normalizedChild := normalize(child)
 		if !changed {
 			break
 		}
-		if normalizedChild == nil {
+		return true, normalizedChild
+	case interface{ Unwrap() []error }:
+		children, ok := unwrapMany(wrapped)
+		if !ok {
 			return true, nil
 		}
-
-		message, ok := safeErrorMessage(err)
-		if !ok {
-			return true, normalizedChild
-		}
-		childMessage, childOK := safeErrorMessage(child)
-		normalizedChildMessage, normalizedChildOK := safeErrorMessage(normalizedChild)
-		if childOK && normalizedChildOK && childMessage != "" && strings.HasSuffix(message, childMessage) {
-			message = strings.TrimSuffix(message, childMessage) + normalizedChildMessage
-		}
-		return true, &normalizedWrapper{message: message, err: normalizedChild}
-	case interface{ Unwrap() []error }:
-		children := wrapped.Unwrap()
 		normalized := make([]error, 0, len(children))
 		changed := false
 		for _, child := range children {
@@ -88,14 +67,24 @@ func normalize(err error) (bool, error) {
 	return false, err
 }
 
-func safeErrorMessage(err error) (message string, ok bool) {
+func unwrap(err interface{ Unwrap() error }) (ok bool, child error) {
 	defer func() {
 		if recover() != nil {
-			message = ""
+			ok = false
+			child = nil
+		}
+	}()
+	return true, err.Unwrap() //nolint:wrapcheck // The wrapped error is inspected, not returned from this package.
+}
+
+func unwrapMany(err interface{ Unwrap() []error }) (children []error, ok bool) {
+	defer func() {
+		if recover() != nil {
+			children = nil
 			ok = false
 		}
 	}()
-	return err.Error(), true
+	return err.Unwrap(), true
 }
 
 func isNilable(kind reflect.Kind) bool {

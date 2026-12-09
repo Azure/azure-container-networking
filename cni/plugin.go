@@ -164,11 +164,7 @@ func (plugin *Plugin) Error(err error) *cniTypes.Error {
 		cniErr, ok = err.(*cniTypes.Error) //nolint:errorlint // Traversal can call Unwrap on a typed-nil error.
 	}
 	if !ok || cniErr == nil {
-		msg := nilErrorString
-		if normalized := errutils.Normalize(err); normalized != nil {
-			msg = normalized.Error()
-		}
-		cniErr = &cniTypes.Error{Code: 100, Msg: msg}
+		cniErr = &cniTypes.Error{Code: 100, Msg: normalizedErrorMessage(err)}
 	}
 
 	logger.Error("error",
@@ -185,11 +181,19 @@ func (plugin *Plugin) Errorf(format string, args ...interface{}) *cniTypes.Error
 
 // RetriableError logs and returns a CNI error with the TryAgainLater error code
 func (plugin *Plugin) RetriableError(err error) *cniTypes.Error {
-	tryAgainErr := cniTypes.NewError(cniTypes.ErrTryAgainLater, err.Error(), "")
+	tryAgainErr := cniTypes.NewError(cniTypes.ErrTryAgainLater, normalizedErrorMessage(err), "")
 	logger.Error("retry failed",
 		zap.String("name", plugin.Name),
 		zap.String("error", tryAgainErr.Error()))
 	return tryAgainErr
+}
+
+func normalizedErrorMessage(err error) string {
+	normalized := errutils.Normalize(err)
+	if normalized == nil {
+		return nilErrorString
+	}
+	return normalized.Error()
 }
 
 // Initialize key-value store

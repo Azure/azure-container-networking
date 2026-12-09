@@ -104,3 +104,43 @@ func TestPluginErrorPreservesValidJoinedErrors(t *testing.T) {
 	require.Equal(t, uint(100), got.Code)
 	require.Equal(t, "real error", got.Msg)
 }
+
+func TestPluginErrorDropsUnsafeOpaqueWrapperContext(t *testing.T) {
+	plugin := &Plugin{
+		Plugin: &common.Plugin{Name: testPluginName},
+	}
+	errorCalled := false
+	err := &lazyPluginError{
+		err:         stderrors.Join(errJoinedReal, (*os.PathError)(nil)),
+		errorCalled: &errorCalled,
+	}
+
+	got := plugin.Error(err)
+
+	require.False(t, errorCalled)
+	require.Equal(t, "real error", got.Msg)
+}
+
+func TestPluginRetriableErrorHandlesTypedNil(t *testing.T) {
+	plugin := &Plugin{
+		Plugin: &common.Plugin{Name: testPluginName},
+	}
+
+	got := plugin.RetriableError(errors.Wrap((*os.PathError)(nil), "wrapped"))
+
+	require.Equal(t, nilErrorString, got.Msg)
+}
+
+type lazyPluginError struct {
+	err         error
+	errorCalled *bool
+}
+
+func (e *lazyPluginError) Error() string {
+	*e.errorCalled = true
+	panic("Error must not be called")
+}
+
+func (e *lazyPluginError) Unwrap() error {
+	return e.err
+}

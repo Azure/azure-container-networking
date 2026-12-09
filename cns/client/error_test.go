@@ -14,6 +14,8 @@ import (
 
 var errJoinedReal = stderrors.New("real error")
 
+const cnsClientNilCauseError = "[Azure cnsclient] Code: 0 , Error: <nil>"
+
 func TestNilErrorReceivers(t *testing.T) {
 	tests := []struct {
 		name string
@@ -64,6 +66,43 @@ func TestConnectionFailureErrHandlesTypedNilCause(t *testing.T) {
 
 func TestConnectionFailureErrPreservesValidJoinedErrors(t *testing.T) {
 	require.Equal(t, "real error", NewConnectionFailureErr(stderrors.Join(errJoinedReal, (*os.PathError)(nil))).Error())
+}
+
+func TestCNSClientErrorHandlesTypedNilCause(t *testing.T) {
+	tests := []struct {
+		name    string
+		cause   error
+		wantErr string
+	}{
+		{
+			name:    "typed nil cause",
+			cause:   (*os.PathError)(nil),
+			wantErr: cnsClientNilCauseError,
+		},
+		{
+			name:    "wrapped typed nil cause",
+			cause:   errors.Wrap((*os.PathError)(nil), "wrapped"),
+			wantErr: cnsClientNilCauseError,
+		},
+		{
+			name:    "joined typed nil cause",
+			cause:   stderrors.Join(errJoinedReal, (*os.PathError)(nil)),
+			wantErr: "[Azure cnsclient] Code: 0 , Error: real error",
+		},
+		{
+			name:    "all invalid joined causes",
+			cause:   stderrors.Join((*os.PathError)(nil), (*net.OpError)(nil)),
+			wantErr: cnsClientNilCauseError,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := &CNSClientError{Err: tt.cause}
+
+			require.EqualError(t, err, tt.wantErr)
+		})
+	}
 }
 
 func TestIsNotFound(t *testing.T) {

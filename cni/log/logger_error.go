@@ -1,7 +1,6 @@
 package log
 
 import (
-	"errors"
 	"fmt"
 	"io"
 
@@ -29,9 +28,9 @@ func (l *ErrorWithoutStackTrace) Format(s fmt.State, verb rune) {
 	if v == 'v' {
 		v = 's'
 	}
-	// if the error implements formatter (which it should)
-	var formatter fmt.Formatter
-	if errors.As(l.error, &formatter) {
+	// Only use a formatter implemented by the top-level error. Traversing to a
+	// child formatter can discard the normalized error's outer context.
+	if formatter, ok := l.error.(fmt.Formatter); ok {
 		formatter.Format(s, v)
 	} else {
 		_, _ = io.WriteString(s, l.error.Error())

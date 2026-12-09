@@ -84,3 +84,39 @@ func TestLoggerError(t *testing.T) {
 	require.NotErrorIs(&ErrorWithoutStackTrace{error: nil}, errorNoStack)
 	require.NoError(nilErrorNoStack.Unwrap())
 }
+
+func TestErrorWithoutStackTraceFormatting(t *testing.T) {
+	wrapped := errors.Wrap(errInternal, "wrapped message")
+	err := NewErrorWithoutStackTrace(wrapped)
+
+	require.Equal(t, "wrapped message: internal error", fmt.Sprintf("%s", err))
+	require.Equal(t, "wrapped message: internal error", fmt.Sprintf("%v", err))
+	require.Contains(t, fmt.Sprintf("%+v", err), "wrapped message")
+	require.Contains(t, fmt.Sprintf("%+v", err), "internal error")
+}
+
+func TestErrorWithoutStackTraceDoesNotFormatContaminatedTree(t *testing.T) {
+	errorCalled := false
+	err := NewErrorWithoutStackTrace(&lazyLogError{
+		err:         stderrors.Join(errInternal, (*os.PathError)(nil)),
+		errorCalled: &errorCalled,
+	})
+
+	require.Equal(t, "internal error", fmt.Sprintf("%+v", err))
+	require.False(t, errorCalled)
+	require.ErrorIs(t, err, errInternal)
+}
+
+type lazyLogError struct {
+	err         error
+	errorCalled *bool
+}
+
+func (e *lazyLogError) Error() string {
+	*e.errorCalled = true
+	panic("Error must not be called")
+}
+
+func (e *lazyLogError) Unwrap() error {
+	return e.err
+}

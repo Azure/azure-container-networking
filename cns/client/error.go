@@ -33,7 +33,7 @@ func (e *CNSClientError) Error() string {
 	if e == nil {
 		return nilErrorString
 	}
-	return fmt.Sprintf("[Azure cnsclient] Code: %d , Error: %v", e.Code, e.Err)
+	return fmt.Sprintf("[Azure cnsclient] Code: %d , Error: %v", e.Code, errutils.Normalize(e.Err))
 }
 
 // IsNotFound tests if the provided error is of type CNSClientError and then
