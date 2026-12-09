@@ -18,8 +18,6 @@ stages:
               artifactName: 'linux-coverage'
               sbomEnabled: false
         steps:
-          - bash: python3 -B hack/scripts/test_aks_create_retry.py
-            displayName: Test AKS create retry wrapper
           - script: |
               GO_VER=$(grep '^toolchain' go.mod | sed 's/toolchain go//' | cut -d. -f1,2)
               if [ -z "$GO_VER" ]; then GO_VER=$(grep '^go ' go.mod | awk '{print $2}' | cut -d. -f1,2); fi

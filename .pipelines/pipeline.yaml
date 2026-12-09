@@ -59,7 +59,7 @@ variables:
   # Spread cluster creates across a two-minute window without serializing E2E stages.
   # Set to 0 to disable; the shared template defaults to 0 for other pipelines.
   CLUSTER_CREATE_JITTER_SECONDS: 120
-  CLUSTER_CREATE_RETRY_ON_THROTTLE: "true"
+  CLUSTER_CREATE_RETRY_ON_FAILURE: "true"
 
 resources:
   repositories:
