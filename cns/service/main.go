@@ -820,7 +820,7 @@ func main() {
 	httpRemoteRestService.SetOption(acn.OptManageEndpointState, cnsconfig.ManageEndpointState)
 	httpRemoteRestService.SetOption(acn.OptEnableStaleHNSCleanupOnNCCreate, cnsconfig.EnableStaleHNSCleanupOnNCCreate)
 	httpRemoteRestService.SetOption(acn.OptVFPPendingRetryTimeoutMs, cnsconfig.VFPPendingRetryTimeoutMs)
-	httpRemoteRestService.SetOption(acn.OptDisableHostNCApipaEndpoint, cnsconfig.DisableHostNCApipaEndpoint)
+	httpRemoteRestService.SetOption(acn.OptDisableHostNCApipaEndpointCreate, cnsconfig.DisableHostNCApipaEndpointCreate)
 
 	// Create default ext network if commandline option is set
 	if len(strings.TrimSpace(createDefaultExtNetworkType)) > 0 {

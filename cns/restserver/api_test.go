@@ -2507,7 +2507,7 @@ func TestCreateHostNCApipaEndpointEnabledByDefault(t *testing.T) {
 	)
 
 	// Ensure the kill switch is off for this test, regardless of what other tests set.
-	svc.SetOption(acncommon.OptDisableHostNCApipaEndpoint, false)
+	svc.SetOption(acncommon.OptDisableHostNCApipaEndpointCreate, false)
 
 	json.NewEncoder(&body).Encode(createHostReq)
 	req, err = http.NewRequest(http.MethodPost, cns.CreateHostNCApipaEndpointPath, &body)
@@ -2537,8 +2537,8 @@ func TestCreateHostNCApipaEndpointDisabledViaConfig(t *testing.T) {
 		body          bytes.Buffer
 	)
 
-	svc.SetOption(acncommon.OptDisableHostNCApipaEndpoint, true)
-	defer svc.SetOption(acncommon.OptDisableHostNCApipaEndpoint, false)
+	svc.SetOption(acncommon.OptDisableHostNCApipaEndpointCreate, true)
+	defer svc.SetOption(acncommon.OptDisableHostNCApipaEndpointCreate, false)
 
 	json.NewEncoder(&body).Encode(createHostReq)
 	req, err = http.NewRequest(http.MethodPost, cns.CreateHostNCApipaEndpointPath, &body)
