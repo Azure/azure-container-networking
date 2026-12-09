@@ -6,7 +6,7 @@ This pipeline tests SwiftV2 pod networking in a persistent environment with sche
 
 **Infrastructure (Persistent)**:
 - **2 AKS Clusters**: aks-1, aks-2 (4 nodes each: 2 low-NIC default pool, 2 high-NIC nplinux pool)
-- **Node OS & upgrades**: managed pools run Azure Linux; clusters use the `stable` auto-upgrade channel (stays on a supported minor) and `NodeImage` node OS upgrades. `create_aks.sh` re-applies the channels to existing clusters and warns about pools not on Azure Linux. Linux BYON scale sets use the Ubuntu marketplace image (Networking-Aquarius bicep) with kubelet pinned by `BYON_KUBE_VERSION` in `deploy_linuxbyon.sh`.
+- **Node OS & upgrades**: managed pools run Azure Linux; clusters use the `stable` auto-upgrade channel (stays on a supported minor) and `NodeImage` node OS upgrades. `create_aks.sh` re-applies the channels to existing clusters, enables managed Entra ID (required by tenant policy for any cluster write; local accounts stay enabled for `--admin` credentials) and warns about pools not on Azure Linux. Only the main resource group is locked; the `MC_` node resource groups must stay unlocked or AKS upgrades fail. Linux BYON scale sets use the Ubuntu marketplace image (Networking-Aquarius bicep) with kubelet pinned by `BYON_KUBE_VERSION` in `deploy_linuxbyon.sh`.
 - **4 VNets**: cx_vnet_v1, cx_vnet_v2, cx_vnet_v3 (Customer 1 with PE to storage), cx_vnet_v4 (Customer 2)
 - **VNet Peerings**: vnet mesh.
 - **Storage Account**: With private endpoint from cx_vnet_v1

@@ -120,14 +120,21 @@ check_unreachable_nodes() {
 # converge their upgrade channels here and flag node pools still on another OS SKU.
 ensure_cluster_upgrade_settings() {
   local rg="$1" clusterName="$2"
-  local channel node_channel
+  local channel node_channel aad_managed
   channel=$(az aks show -g "$rg" -n "$clusterName" --query autoUpgradeProfile.upgradeChannel -o tsv)
   node_channel=$(az aks show -g "$rg" -n "$clusterName" --query autoUpgradeProfile.nodeOsUpgradeChannel -o tsv)
-  if [[ "$channel" != "$AUTOUPGRADE_CHANNEL" || "$node_channel" != "$NODE_OS_UPGRADE_CHANNEL" ]]; then
-    echo "Setting upgrade channels on $clusterName (was: ${channel:-none}/${node_channel:-none})"
+  aad_managed=$(az aks show -g "$rg" -n "$clusterName" --query aadProfile.managed -o tsv)
+  # A tenant policy denies any cluster write unless managed Entra ID is enabled,
+  # so enable it in the same update. Local accounts stay on for --admin credentials.
+  local aad_args=()
+  if [[ "$aad_managed" != "true" ]]; then
+    aad_args=(--enable-aad --enable-azure-rbac)
+  fi
+  if [[ "$channel" != "$AUTOUPGRADE_CHANNEL" || "$node_channel" != "$NODE_OS_UPGRADE_CHANNEL" || ${#aad_args[@]} -gt 0 ]]; then
+    echo "Updating $clusterName (channels were: ${channel:-none}/${node_channel:-none}, managed AAD: ${aad_managed:-false})"
     az aks update -g "$rg" -n "$clusterName" \
       --auto-upgrade-channel "$AUTOUPGRADE_CHANNEL" \
-      --node-os-upgrade-channel "$NODE_OS_UPGRADE_CHANNEL" -o none
+      --node-os-upgrade-channel "$NODE_OS_UPGRADE_CHANNEL" "${aad_args[@]+"${aad_args[@]}"}" -o none
   fi
 
   local stale_pools

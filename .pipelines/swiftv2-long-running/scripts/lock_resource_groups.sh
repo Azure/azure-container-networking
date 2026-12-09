@@ -23,7 +23,8 @@ az lock create \
   --notes "Applied by long-running pipeline to prevent accidental deletion" \
   2>/dev/null || echo "  Lock already exists on $RG, skipping."
 
-# Tag and lock each AKS cluster's managed (MC_) resource group
+# Tag each AKS cluster's managed (MC_) resource group. Do not lock it: AKS must
+# delete VMs, NICs and disks there during upgrades and node image reimages.
 for CLUSTER in aks-1 aks-2; do
   MC_RG=$(az aks show \
     -g "$RG" -n "$CLUSTER" \
@@ -37,13 +38,11 @@ for CLUSTER in aks-1 aks-2; do
   echo "==> Tagging managed resource group $MC_RG"
   az group update -n "$MC_RG" --tags $TAGS 2>/dev/null || true
 
-  echo "==> Locking managed resource group $MC_RG (cluster: $CLUSTER)"
-  az lock create \
-    --name "$LOCK_NAME" \
-    --resource-group "$MC_RG" \
-    --lock-type CanNotDelete \
-    --notes "Applied by long-running pipeline for AKS cluster $CLUSTER" \
-    2>/dev/null || echo "  Lock already exists on $MC_RG, skipping."
+  if az lock show --name "$LOCK_NAME" --resource-group "$MC_RG" -o none 2>/dev/null; then
+    echo "==> Removing lock $LOCK_NAME from managed resource group $MC_RG (it blocks AKS upgrades)"
+    az lock delete --name "$LOCK_NAME" --resource-group "$MC_RG" \
+      || echo "##vso[task.logissue type=warning]Could not remove lock $LOCK_NAME from $MC_RG; AKS upgrades may fail."
+  fi
 done
 
 echo "All resource group locks and tags applied."

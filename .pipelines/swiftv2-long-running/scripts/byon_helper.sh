@@ -48,7 +48,8 @@ upload_kubeconfig() {
     --resource-group "$RESOURCE_GROUP" \
     --name "$cluster_name" \
     --file "$kubeconfig_file" \
-    --overwrite-existing
+    --overwrite-existing \
+    --admin
 
   echo "Storing kubeconfig for ${cluster_name} in Azure Key Vault..."
   if [[ -f "$kubeconfig_file" ]]; then
