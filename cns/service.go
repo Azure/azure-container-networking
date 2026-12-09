@@ -105,11 +105,11 @@ func (service *Service) AddListener(config *common.ServiceConfig) error {
 
 	// only use TLS connection for DNC/CNS listener:
 	if config.TLSSettings.TLSPort != "" {
-		// listener.URL.Host will always be hostname:port, passed in to CNS via CNS command
-		// else it will default to localhost
-		// extract hostname and override tls port.
-		hostParts := strings.Split(nodeListener.URL.Host, ":")
-		tlsAddress := net.JoinHostPort(hostParts[0], config.TLSSettings.TLSPort)
+		tlsHost := nodeListener.URL.Hostname()
+		if config.TLSSettings.TLSBindAddress != "" {
+			tlsHost = config.TLSSettings.TLSBindAddress
+		}
+		tlsAddress := net.JoinHostPort(tlsHost, config.TLSSettings.TLSPort)
 
 		// Start the listener and HTTP and HTTPS server.
 		tlsConfig, err := getTLSConfig(config.TLSSettings, config.ErrChan) //nolint

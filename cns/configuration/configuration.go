@@ -60,6 +60,7 @@ type CNSConfig struct {
 	TLSCAFilePath                   string
 	TLSEndpoint                     string
 	TLSPort                         string
+	TLSBindAddress                  string
 	TLSSubjectName                  string
 	TelemetrySettings               TelemetrySettings
 	UseHTTPS                        bool

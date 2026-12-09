@@ -826,6 +826,7 @@ func main() {
 				TLSCAFilePath:                      cnsconfig.TLSCAFilePath,
 				TLSCertificatePath:                 cnsconfig.TLSCertificatePath,
 				TLSPort:                            cnsconfig.TLSPort,
+				TLSBindAddress:                     cnsconfig.TLSBindAddress,
 				KeyVaultURL:                        cnsconfig.KeyVaultSettings.URL,
 				KeyVaultCertificateName:            cnsconfig.KeyVaultSettings.CertificateName,
 				MSIResourceID:                      cnsconfig.MSISettings.ResourceID,

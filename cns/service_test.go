@@ -14,6 +14,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"math/big"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -30,6 +31,80 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 )
+
+const testTLSHostname = "localhost"
+
+func TestTLSBindAddress(t *testing.T) {
+	previousLogger := logger.Log
+	logger.Log = loggerv2.AsV1(zap.NewNop(), func() {})
+	t.Cleanup(func() { logger.Log = previousLogger })
+	certPath := createTestCertificate(t)
+	settings := serverTLS.TlsSettings{TLSCertificatePath: certPath, MinTLSVersion: "TLS 1.3"}
+	serverConfig, err := getTLSConfigFromFile(settings)
+	require.NoError(t, err)
+	roots := x509.NewCertPool()
+	roots.AddCert(serverConfig.Certificates[0].Leaf)
+
+	for _, test := range []struct {
+		name        string
+		bindAddress string
+		wantHost    string
+		wantErr     bool
+	}{
+		{name: "default HTTP host", wantHost: "127.0.0.1"},
+		{name: "independent TLS host", bindAddress: "127.0.0.2", wantHost: "127.0.0.2"},
+		{name: "invalid address with port", bindAddress: "127.0.0.1:443", wantErr: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			listenConfig := net.ListenConfig{}
+			reserved, err := listenConfig.Listen(t.Context(), "tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			_, tlsPort, err := net.SplitHostPort(reserved.Addr().String())
+			require.NoError(t, err)
+			httpReserved, err := listenConfig.Listen(t.Context(), "tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			httpAddress := httpReserved.Addr().String()
+			require.NoError(t, reserved.Close())
+			require.NoError(t, httpReserved.Close())
+			service, err := NewService("test", "test", "", nil)
+			require.NoError(t, err)
+			service.SetOption(acn.OptCnsURL, "tcp://"+httpAddress)
+			service.SetOption(acn.OptCnsPort, "")
+			config := &common.ServiceConfig{TLSSettings: settings, ErrChan: make(chan error, 2)}
+			config.TLSSettings.TLSPort = tlsPort
+			config.TLSSettings.TLSBindAddress = test.bindAddress
+			err = service.AddListener(config)
+			if test.wantErr {
+				require.ErrorContains(t, err, "could not start tls")
+				return
+			}
+			require.NoError(t, err)
+			require.NoError(t, service.StartListener(config))
+			t.Cleanup(service.Listener.Stop)
+			require.False(t, config.Server.EnableLocalServer)
+			require.Equal(t, "127.0.0.1", service.Listener.URL.Hostname())
+			service.Listener.AddHandler("/test", func(response http.ResponseWriter, _ *http.Request) {
+				response.WriteHeader(http.StatusNoContent)
+			})
+			transport := &http.Transport{TLSClientConfig: &tls.Config{
+				RootCAs: roots, ServerName: testTLSHostname, MinVersion: tls.VersionTLS13,
+			}}
+			client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
+			t.Cleanup(client.CloseIdleConnections)
+			for _, endpoint := range []string{
+				"http://" + httpAddress + "/test",
+				"https://" + net.JoinHostPort(test.wantHost, tlsPort) + "/test",
+			} {
+				request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, endpoint, http.NoBody)
+				require.NoError(t, err)
+				response, err := client.Do(request)
+				require.NoError(t, err)
+				require.NoError(t, response.Body.Close())
+				require.Equal(t, http.StatusNoContent, response.StatusCode)
+			}
+		})
+	}
+}
 
 func TestNewService(t *testing.T) {
 	logger.InitLogger("azure-cns.log", 0, 0, "/")
@@ -77,7 +152,7 @@ func TestNewService(t *testing.T) {
 
 		config.TLSSettings = serverTLS.TlsSettings{
 			TLSPort:            "10091",
-			TLSSubjectName:     "localhost",
+			TLSSubjectName:     testTLSHostname,
 			TLSCertificatePath: testCertFilePath,
 			MinTLSVersion:      "TLS 1.2",
 		}
@@ -145,7 +220,7 @@ func TestNewService(t *testing.T) {
 				name: "matching client SANs",
 				tlsSettings: serverTLS.TlsSettings{
 					TLSPort:                   "10091",
-					TLSSubjectName:            "localhost",
+					TLSSubjectName:            testTLSHostname,
 					TLSCertificatePath:        testCertFilePath,
 					UseMTLS:                   true,
 					MinTLSVersion:             "TLS 1.2",
@@ -157,7 +232,7 @@ func TestNewService(t *testing.T) {
 				name: "matching client cert CN",
 				tlsSettings: serverTLS.TlsSettings{
 					TLSPort:                   "10093",
-					TLSSubjectName:            "localhost",
+					TLSSubjectName:            testTLSHostname,
 					TLSCertificatePath:        testCertFilePath,
 					UseMTLS:                   true,
 					MinTLSVersion:             "TLS 1.2",
@@ -169,7 +244,7 @@ func TestNewService(t *testing.T) {
 				name: "failing to match client SANs and CN",
 				tlsSettings: serverTLS.TlsSettings{
 					TLSPort:                   "10092",
-					TLSSubjectName:            "localhost",
+					TLSSubjectName:            testTLSHostname,
 					TLSCertificatePath:        testCertFilePath,
 					UseMTLS:                   true,
 					MinTLSVersion:             "TLS 1.2",
@@ -427,7 +502,7 @@ func createTestCertificate(t *testing.T) string {
 		Subject: pkix.Name{
 			CommonName: "foo.com",
 		},
-		DNSNames:  []string{"localhost", "127.0.0.1", "example.com"},
+		DNSNames:  []string{testTLSHostname, "127.0.0.1", "example.com"},
 		NotBefore: time.Now(),
 		NotAfter:  time.Now().Add(3 * time.Hour),
 

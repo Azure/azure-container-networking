@@ -10,6 +10,7 @@ type TlsSettings struct {
 	TLSCAFilePath                      string
 	TLSCertificatePath                 string
 	TLSPort                            string
+	TLSBindAddress                     string
 	KeyVaultURL                        string
 	KeyVaultCertificateName            string
 	MSIResourceID                      string
