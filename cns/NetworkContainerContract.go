@@ -162,6 +162,15 @@ func (req *CreateNetworkContainerRequest) Validate() error {
 	if req.IPConfiguration.IPSubnet.IPAddress != "" && !isValidIP(req.IPConfiguration.IPSubnet.IPAddress) {
 		return errors.Wrapf(ErrInvalidIP, "PrimaryIPAddress %s is not a valid ip address", req.IPConfiguration.IPSubnet.IPAddress)
 	}
+	// LocalIPConfiguration.GatewayIPAddress is used for the host-NC APIPA endpoint and is passed as a literal
+	// argument to an external command on Windows (see hnsclient.CreateHostNCApipaEndpoint); it must be validated
+	// the same way as IPConfiguration.GatewayIPAddress to prevent command injection via an unvalidated value.
+	if req.LocalIPConfiguration.GatewayIPAddress != "" && !isValidIP(req.LocalIPConfiguration.GatewayIPAddress) {
+		return errors.Wrapf(ErrInvalidIP, "LocalIPConfiguration GatewayIPAddress %s is not a valid ip address", req.LocalIPConfiguration.GatewayIPAddress)
+	}
+	if req.LocalIPConfiguration.IPSubnet.IPAddress != "" && !isValidIP(req.LocalIPConfiguration.IPSubnet.IPAddress) {
+		return errors.Wrapf(ErrInvalidIP, "LocalIPConfiguration PrimaryIPAddress %s is not a valid ip address", req.LocalIPConfiguration.IPSubnet.IPAddress)
+	}
 	return nil
 }
 
