@@ -213,6 +213,36 @@ func TestCreateNetworkContainerRequestValidate(t *testing.T) {
 			},
 			wantErr: true,
 		},
+		{
+			name: "valid local ip configuration gateway",
+			req: CreateNetworkContainerRequest{
+				NetworkContainerid: "f47ac10b-58cc-0372-8567-0e02b2c3d479",
+				LocalIPConfiguration: IPConfiguration{
+					GatewayIPAddress: "169.254.0.1",
+				},
+			},
+			wantErr: false,
+		},
+		{
+			name: "invalid local ip configuration gateway",
+			req: CreateNetworkContainerRequest{
+				NetworkContainerid: "f47ac10b-58cc-0372-8567-0e02b2c3d479",
+				LocalIPConfiguration: IPConfiguration{
+					GatewayIPAddress: "169.254.0.1 & calc.exe",
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "invalid local ip configuration primary ip address",
+			req: CreateNetworkContainerRequest{
+				NetworkContainerid: "f47ac10b-58cc-0372-8567-0e02b2c3d479",
+				LocalIPConfiguration: IPConfiguration{
+					IPSubnet: IPSubnet{IPAddress: "10.0.0"},
+				},
+			},
+			wantErr: true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
