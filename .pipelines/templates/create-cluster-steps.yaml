@@ -66,13 +66,54 @@ steps:
           sleep "$delay"
         fi
 
-        cluster_azcli=az
+        cluster_cli_args=(AZCLI=az)
         if [[ "${CLUSTER_CREATE_RETRY_ON_THROTTLE:-}" == "true" ]]; then
-          cluster_azcli="bash ../scripts/az-with-aks-create-retry.sh"
+          aks_create_with_retry() (
+            if [[ "${1:-}" != "aks" || "${2:-}" != "create" ]]; then
+              exec az "$@"
+            fi
+
+            stderr=$(mktemp) || exit
+            trap 'rm -f -- "$stderr"' EXIT
+            set -o pipefail
+            for attempt in 1 2 3; do
+              statuses=(0 0)
+              # Send only stderr through tee, and wait for capture before parsing it.
+              {
+                az "$@" 2>&1 >&3 | tee "$stderr" >&2
+              } 3>&1 || statuses=("${PIPESTATUS[@]}")
+              status=${statuses[0]}
+              if (( statuses[1] != 0 )); then
+                echo "Could not capture AKS cluster creation diagnostics." >&2
+                if (( status != 0 )); then
+                  exit "$status"
+                fi
+                exit "${statuses[1]}"
+              fi
+              if (( status == 0 )); then
+                exit 0
+              fi
+              if (( attempt == 3 )); then
+                exit "$status"
+              fi
+
+              # Azure CLI renders the AKS PUT throttle message, not the Retry-After header.
+              retry_after=$(sed -nE 's/.*The PutManagedClusterHandler\.PUT request limit has been exceeded for .*please retry again in ([0-9]+) seconds\..*/\1/p' "$stderr" | tail -n 1)
+              if [[ -z "$retry_after" ]]; then
+                exit "$status"
+              fi
+              printf 'AKS cluster creation throttled. Retrying in %s seconds (attempt %s of 3).\n' \
+                "$retry_after" "$((attempt + 1))" >&2
+              sleep "$retry_after" || exit
+            done
+          )
+          export -f aks_create_with_retry
+          # /bin/sh can strip exported Bash functions before az is invoked.
+          cluster_cli_args=(SHELL=/bin/bash AZCLI=aks_create_with_retry)
         fi
 
         make -C ./hack/aks ${{ parameters.clusterType }} \
-        AZCLI="$cluster_azcli" REGION=${{ parameters.region }} SUB=$(SUB_AZURE_NETWORK_AGENT_BUILD_VALIDATIONS) \
+        "${cluster_cli_args[@]}" REGION=${{ parameters.region }} SUB=$(SUB_AZURE_NETWORK_AGENT_BUILD_VALIDATIONS) \
         CLUSTER=${{ parameters.clusterName }} \
         VM_SIZE=${{ parameters.vmSize }} VM_SIZE_WIN=${{ parameters.vmSizeWin }} \
         OS_SKU_WIN=${{ parameters.osSkuWin }} OS=${{ parameters.os }} OS_SKU=${{ parameters.osSKU }}
