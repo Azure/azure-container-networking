@@ -5,6 +5,10 @@ RESOURCE_GROUP=$1
 BUILD_SOURCE_DIR=$2
 SUBSCRIPTION_ID=$3
 BICEP_TEMPLATE_PATH="${BUILD_SOURCE_DIR}/Networking-Aquarius/.pipelines/singularity-runner/byon/linux.bicep"
+# The bicep's built-in kubelet (1.30) is outside the supported skew of the AKS control
+# plane, so pin a kubelet published under nexusstaticsa/public/k8s. Keep it within 3 minors
+# of the cluster version; recreate the VMSS (it is skipped when it exists) after bumping.
+BYON_KUBE_VERSION="${BYON_KUBE_VERSION:-v1.34.2}"
 
 echo "Setting active subscription to $SUBSCRIPTION_ID"
 az account set --subscription "$SUBSCRIPTION_ID"
@@ -51,6 +55,7 @@ create_linux_vmss() {
                 vmsssku="$vmss_sku" \
                 vmsscount=2 \
                 delegatedNicsCount="$nic_count" \
+                kubeVersionOverride="$BYON_KUBE_VERSION" \
     2>&1 | tee "$log_file"
   local deployment_exit_code=$?
   set -e

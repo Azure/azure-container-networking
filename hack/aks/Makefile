@@ -506,6 +506,7 @@ linux-swiftv2-nodepool-up: ## Add linux node pool to swiftv2 cluster
 		--node-vm-size $(VM_SIZE) \
 		--cluster-name $(CLUSTER) \
 		--os-type Linux \
+		--os-sku $(OS_SKU) \
 		--max-pods 250 \
 		--subscription $(SUB) \
 		--tags fastpathenabled=true aks-nic-enable-multi-tenancy=true stampcreatorserviceinfo=true aks-nic-secondary-count=${PODS_PER_NODE} \
