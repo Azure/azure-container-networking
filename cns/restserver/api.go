@@ -1283,7 +1283,16 @@ func (service *HTTPRestService) CreateHostNCApipaEndpoint(w http.ResponseWriter,
 		}
 		networkContainerDetails, found := service.getNetworkContainerDetails(req.NetworkContainerID)
 		if found {
-			if !networkContainerDetails.CreateNetworkContainerRequest.AllowNCToHostCommunication &&
+			// Re-validate the persisted network container request before using it here. It may have
+			// been written to CNS's goal state by a build that predates input validation (or restored
+			// from an on-disk state file that is never re-validated on load), so passing it along
+			// unchecked would let an injected/malformed LocalIPConfiguration reach downstream network
+			// setup even though CreateNetworkContainerRequest.Validate() now rejects it at ingestion.
+			if err = networkContainerDetails.CreateNetworkContainerRequest.Validate(); err != nil {
+				returnMessage = fmt.Sprintf("CreateHostNCApipaEndpoint failed: stored network container "+
+					"configuration failed validation: %v", err)
+				returnCode = types.InvalidRequest
+			} else if !networkContainerDetails.CreateNetworkContainerRequest.AllowNCToHostCommunication &&
 				!networkContainerDetails.CreateNetworkContainerRequest.AllowHostToNCCommunication {
 				returnMessage = fmt.Sprintf("HostNCApipaEndpoint creation is not supported unless " +
 					"AllowNCToHostCommunication or AllowHostToNCCommunication is set to true")
