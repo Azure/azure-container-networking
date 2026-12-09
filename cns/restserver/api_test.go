@@ -2524,6 +2524,54 @@ func TestCreateHostNCApipaEndpoint(t *testing.T) {
 	fmt.Printf("createHostNCApipaEndpoint Responded with %+v\n", createHostNCApipaEndpointResponse)
 }
 
+// TestCreateHostNCApipaEndpointRejectsStoredInvalidLocalIPConfiguration guards against the API trusting
+// an already-persisted CreateNetworkContainerRequest without re-validating it. A network container can
+// end up in CNS's in-memory/on-disk goal state with a malformed LocalIPConfiguration (e.g. written by an
+// older CNS build that predates input validation, or restored from a state file that is never
+// re-validated on load), so CreateHostNCApipaEndpoint must reject it rather than passing it straight to
+// the downstream HNS endpoint setup.
+func TestCreateHostNCApipaEndpointRejectsStoredInvalidLocalIPConfiguration(t *testing.T) {
+	fmt.Println("Test: createHostNCApipaEndpoint rejects stored invalid LocalIPConfiguration")
+
+	const ncID = "11111111-2222-3333-4444-555555555555"
+
+	svc.Lock()
+	if svc.state.ContainerStatus == nil {
+		svc.state.ContainerStatus = make(map[string]containerstatus)
+	}
+	svc.state.ContainerStatus[ncID] = containerstatus{
+		ID: ncID,
+		CreateNetworkContainerRequest: cns.CreateNetworkContainerRequest{
+			NetworkContainerid:         ncID,
+			AllowNCToHostCommunication: true,
+			LocalIPConfiguration: cns.IPConfiguration{
+				GatewayIPAddress: "169.254.0.1; calc.exe",
+			},
+		},
+	}
+	svc.Unlock()
+	defer func() {
+		svc.Lock()
+		delete(svc.state.ContainerStatus, ncID)
+		svc.Unlock()
+	}()
+
+	body := encodeRequestBody(t, cns.CreateHostNCApipaEndpointRequest{NetworkContainerID: ncID})
+	req, err := http.NewRequest(http.MethodPost, cns.CreateHostNCApipaEndpointPath, &body)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	var createHostNCApipaEndpointResponse cns.CreateHostNCApipaEndpointResponse
+
+	err = decodeResponse(w, &createHostNCApipaEndpointResponse)
+	if err != nil || createHostNCApipaEndpointResponse.Response.ReturnCode != types.InvalidRequest {
+		t.Errorf("createHostNCApipaEndpoint should reject a stored invalid LocalIPConfiguration, got response %+v", createHostNCApipaEndpointResponse)
+	}
+}
+
 // TestNCIDCaseInSensitive() tests NCID case insensitive that either uppercase or lowercase NCID should be accepted
 // get the ncVersionList with nc GUID as lower case and when looking up if the ncid is present in ncVersionList,
 // convert it to lowercase and then check if Vfp programming completes
