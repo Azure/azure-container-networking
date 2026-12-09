@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+
+	"github.com/Azure/azure-container-networking/internal/errutils"
 )
 
 type ErrorWithoutStackTrace struct {
@@ -44,5 +46,8 @@ func (l *ErrorWithoutStackTrace) Unwrap() error {
 }
 
 func NewErrorWithoutStackTrace(err error) *ErrorWithoutStackTrace {
+	if errutils.HasTypedNil(err) {
+		err = nil
+	}
 	return &ErrorWithoutStackTrace{err}
 }

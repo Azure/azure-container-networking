@@ -7,12 +7,12 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"reflect"
 	"runtime"
 	"time"
 
 	"github.com/Azure/azure-container-networking/cni/log"
 	"github.com/Azure/azure-container-networking/common"
+	"github.com/Azure/azure-container-networking/internal/errutils"
 	"github.com/Azure/azure-container-networking/platform"
 	"github.com/Azure/azure-container-networking/processlock"
 	"github.com/Azure/azure-container-networking/store"
@@ -159,13 +159,13 @@ func (plugin *Plugin) Error(err error) *cniTypes.Error {
 	var ok bool
 
 	// Wrap error if necessary.
-	isNil := isNilError(err)
+	isNil := errutils.IsNil(err)
 	if !isNil {
 		cniErr, ok = err.(*cniTypes.Error) //nolint:errorlint // Traversal can call Unwrap on a typed-nil error.
 	}
 	if !ok || cniErr == nil {
 		msg := nilErrorString
-		if !isNil {
+		if !isNil && !errutils.HasTypedNil(err) {
 			msg = err.Error()
 		}
 		cniErr = &cniTypes.Error{Code: 100, Msg: msg}
@@ -176,22 +176,6 @@ func (plugin *Plugin) Error(err error) *cniTypes.Error {
 		zap.Error(cniErr))
 
 	return cniErr
-}
-
-func isNilError(err error) bool {
-	if err == nil {
-		return true
-	}
-
-	value := reflect.ValueOf(err)
-	kind := value.Kind()
-	isNilable := kind == reflect.Chan ||
-		kind == reflect.Func ||
-		kind == reflect.Interface ||
-		kind == reflect.Map ||
-		kind == reflect.Pointer ||
-		kind == reflect.Slice
-	return isNilable && value.IsNil()
 }
 
 // Errorf creates and logs a custom CNI error according to a format specifier.

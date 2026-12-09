@@ -13,6 +13,7 @@ import (
 	"github.com/Azure/azure-container-networking/cns"
 	"github.com/Azure/azure-container-networking/cns/restserver"
 	"github.com/Azure/azure-container-networking/cns/types"
+	"github.com/Azure/azure-container-networking/internal/errutils"
 	"github.com/pkg/errors"
 )
 
@@ -90,6 +91,9 @@ func (e *ConnectionFailureErr) Error() string {
 }
 
 func NewConnectionFailureErr(cause error) *ConnectionFailureErr {
+	if errutils.HasTypedNil(cause) {
+		cause = nil
+	}
 	return &ConnectionFailureErr{cause: cause}
 }
 
@@ -410,9 +414,7 @@ func (c *Client) ReleaseIPAddress(ctx context.Context, ipconfig cns.IPConfigRequ
 	req.Header.Set(headerContentType, contentTypeJSON)
 	res, err := c.client.Do(req)
 	if err != nil {
-		return &ConnectionFailureErr{
-			cause: err,
-		}
+		return NewConnectionFailureErr(err)
 	}
 	defer res.Body.Close()
 
@@ -503,9 +505,7 @@ func (c *Client) ReleaseIPs(ctx context.Context, ipconfig cns.IPConfigsRequest) 
 	req.Header.Set(headerContentType, contentTypeJSON)
 	res, err := c.client.Do(req)
 	if err != nil {
-		return &ConnectionFailureErr{
-			cause: err,
-		}
+		return NewConnectionFailureErr(err)
 	}
 	defer res.Body.Close()
 
@@ -1126,7 +1126,7 @@ func (c *Client) GetEndpoint(ctx context.Context, endpointID string) (*restserve
 	res, err := c.client.Do(req)
 	if err != nil {
 		response.Response.ReturnCode = types.ConnectionError
-		return &response, &ConnectionFailureErr{cause: err}
+		return &response, NewConnectionFailureErr(err)
 	}
 
 	defer res.Body.Close()
@@ -1166,7 +1166,7 @@ func (c *Client) UpdateEndpoint(ctx context.Context, endpointID string, ipInfo m
 	req.Header.Set(headerContentType, contentTypeJSON)
 	res, err := c.client.Do(req)
 	if err != nil {
-		return nil, &ConnectionFailureErr{cause: err}
+		return nil, NewConnectionFailureErr(err)
 	}
 
 	defer res.Body.Close()
@@ -1201,7 +1201,7 @@ func (c *Client) DeleteEndpointState(ctx context.Context, endpointID string) (*c
 	req.Header.Set(headerContentType, contentTypeJSON)
 	res, err := c.client.Do(req)
 	if err != nil {
-		return nil, &ConnectionFailureErr{cause: err}
+		return nil, NewConnectionFailureErr(err)
 	}
 
 	defer res.Body.Close()

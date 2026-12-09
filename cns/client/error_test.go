@@ -1,6 +1,9 @@
 package client
 
 import (
+	"fmt"
+	"net"
+	"os"
 	"testing"
 
 	"github.com/Azure/azure-container-networking/cns/types"
@@ -34,6 +37,28 @@ func TestNilErrorReceivers(t *testing.T) {
 	}
 }
 
+func TestConnectionFailureErrHandlesTypedNilCause(t *testing.T) {
+	tests := []struct {
+		name  string
+		cause error
+	}{
+		{
+			name:  "typed nil cause",
+			cause: (*os.PathError)(nil),
+		},
+		{
+			name:  "wrapped typed nil cause",
+			cause: errors.Wrap((*os.PathError)(nil), "wrapped"),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, nilErrorString, NewConnectionFailureErr(tt.cause).Error())
+		})
+	}
+}
+
 func TestIsNotFound(t *testing.T) {
 	tests := []struct {
 		name string
@@ -46,6 +71,14 @@ func TestIsNotFound(t *testing.T) {
 				Code: types.UnknownContainerID,
 				Err:  errors.New("unknown container id"),
 			},
+			want: true,
+		},
+		{
+			name: "is wrapped not found",
+			err: errors.Wrap(&CNSClientError{
+				Code: types.UnknownContainerID,
+				Err:  errors.New("unknown container id"),
+			}, "wrapped"),
 			want: true,
 		},
 		{
@@ -66,6 +99,16 @@ func TestIsNotFound(t *testing.T) {
 			err:  (*CNSClientError)(nil),
 			want: false,
 		},
+		{
+			name: "typed nil net error",
+			err:  (*net.OpError)(nil),
+			want: false,
+		},
+		{
+			name: "wrapped typed nil net error",
+			err:  fmt.Errorf("wrapped: %w", (*net.OpError)(nil)),
+			want: false,
+		},
 	}
 	for _, tt := range tests {
 		tt := tt
@@ -77,6 +120,15 @@ func TestIsNotFound(t *testing.T) {
 	}
 }
 
-func TestIsUnsupportedAPIWithTypedNil(t *testing.T) {
+func TestIsUnsupportedAPI(t *testing.T) {
+	unsupportedAPIError := &CNSClientError{
+		Code: types.UnsupportedAPI,
+		Err:  errors.New("unsupported API"),
+	}
+
+	require.True(t, IsUnsupportedAPI(unsupportedAPIError))
+	require.True(t, IsUnsupportedAPI(errors.Wrap(unsupportedAPIError, "wrapped")))
 	require.False(t, IsUnsupportedAPI((*CNSClientError)(nil)))
+	require.False(t, IsUnsupportedAPI((*net.OpError)(nil)))
+	require.False(t, IsUnsupportedAPI(fmt.Errorf("wrapped: %w", (*net.OpError)(nil))))
 }

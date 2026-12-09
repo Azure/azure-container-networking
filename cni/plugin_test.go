@@ -3,6 +3,7 @@ package cni
 import (
 	"fmt"
 	"net"
+	"os"
 	"testing"
 
 	"github.com/Azure/azure-container-networking/common"
@@ -40,7 +41,12 @@ func TestPluginErrorHandlesNil(t *testing.T) {
 		{
 			name:    "wrapped typed nil net error",
 			err:     fmt.Errorf("wrapped: %w", (*net.OpError)(nil)),
-			wantMsg: "wrapped: <nil>",
+			wantMsg: nilErrorString,
+		},
+		{
+			name:    "lazily wrapped typed nil path error",
+			err:     errors.Wrap((*os.PathError)(nil), "wrapped"),
+			wantMsg: nilErrorString,
 		},
 	}
 

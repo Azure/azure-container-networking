@@ -3,6 +3,7 @@ package log
 import (
 	"bytes"
 	"fmt"
+	"os"
 	"testing"
 
 	"github.com/pkg/errors"
@@ -53,6 +54,20 @@ func TestLoggerError(t *testing.T) {
 	logger.Info("ErrorWithoutStackTrace nil receiver", zap.Error(nilErrorNoStack))
 	require.Contains(buf.String(), "\"error\":\"\"")
 	fmt.Println(buf.String())
+	buf.Reset()
+
+	typedNilError := NewErrorWithoutStackTrace((*os.PathError)(nil))
+	logger.Info("ErrorWithoutStackTrace typed nil error", zap.Error(typedNilError))
+	require.Contains(buf.String(), "\"error\":\"\"")
+	require.Empty(typedNilError.Error())
+	require.NoError(typedNilError.Unwrap())
+	buf.Reset()
+
+	wrappedTypedNilError := NewErrorWithoutStackTrace(errors.Wrap((*os.PathError)(nil), "wrapped"))
+	logger.Info("ErrorWithoutStackTrace wrapped typed nil error", zap.Error(wrappedTypedNilError))
+	require.Contains(buf.String(), "\"error\":\"\"")
+	require.Empty(wrappedTypedNilError.Error())
+	require.NoError(wrappedTypedNilError.Unwrap())
 	buf.Reset()
 
 	// should be able to unwrap the error without a stack trace
