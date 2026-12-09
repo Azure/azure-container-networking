@@ -42,37 +42,41 @@ type CNSConfig struct {
 	EnableStateMigration            bool
 	EnableSubnetScarcity            bool
 	EnableStaleHNSCleanupOnNCCreate bool
-	VFPPendingRetryTimeoutMs        int
-	EnableSwiftV1DualStack          bool
-	EnableSwiftV2                   bool
-	EnableSwiftV2PrefixAllocation   bool
-	IPv6PrefixClamp                 int
-	InitializeFromCNI               bool
-	KeyVaultSettings                KeyVaultSettings
-	Logger                          loggerv2.Config
-	MSISettings                     MSISettings
-	ManageEndpointState             bool
-	ManagedSettings                 ManagedSettings
-	MellanoxMonitorIntervalSecs     int
-	MetricsBindAddress              string
-	ProgramSNATIPTables             bool
-	SyncHostNCTimeoutMs             int
-	SyncHostNCVersionIntervalMs     int
-	TLSCertificatePath              string
-	TLSCAFilePath                   string
-	TLSEndpoint                     string
-	TLSPort                         string
-	TLSBindAddress                  string
-	TLSSubjectName                  string
-	TelemetrySettings               TelemetrySettings
-	UseHTTPS                        bool
-	UseMTLS                         bool
-	WatchPods                       bool `json:"-"`
-	WireserverIP                    string
-	GRPCSettings                    GRPCSettings
-	MinTLSVersion                   string
-	MtlsClientCertSubjectName       string
-	EnableIPAMUnixSocket            bool
+	// EnableHostNCApipaEndpoint controls whether the host-NC APIPA endpoint create API is served.
+	// It is disabled by default; it is only needed for legacy SwiftV1 Windows multitenancy scenarios
+	// that rely on host<->NC communication.
+	EnableHostNCApipaEndpoint     bool
+	VFPPendingRetryTimeoutMs      int
+	EnableSwiftV1DualStack        bool
+	EnableSwiftV2                 bool
+	EnableSwiftV2PrefixAllocation bool
+	IPv6PrefixClamp               int
+	InitializeFromCNI             bool
+	KeyVaultSettings              KeyVaultSettings
+	Logger                        loggerv2.Config
+	MSISettings                   MSISettings
+	ManageEndpointState           bool
+	ManagedSettings               ManagedSettings
+	MellanoxMonitorIntervalSecs   int
+	MetricsBindAddress            string
+	ProgramSNATIPTables           bool
+	SyncHostNCTimeoutMs           int
+	SyncHostNCVersionIntervalMs   int
+	TLSCertificatePath            string
+	TLSCAFilePath                 string
+	TLSEndpoint                   string
+	TLSPort                       string
+	TLSBindAddress                string
+	TLSSubjectName                string
+	TelemetrySettings             TelemetrySettings
+	UseHTTPS                      bool
+	UseMTLS                       bool
+	WatchPods                     bool `json:"-"`
+	WireserverIP                  string
+	GRPCSettings                  GRPCSettings
+	MinTLSVersion                 string
+	MtlsClientCertSubjectName     string
+	EnableIPAMUnixSocket          bool
 }
 
 type TelemetrySettings struct {
