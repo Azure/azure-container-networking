@@ -91,10 +91,7 @@ func (e *ConnectionFailureErr) Error() string {
 }
 
 func NewConnectionFailureErr(cause error) *ConnectionFailureErr {
-	if errutils.HasTypedNil(cause) {
-		cause = nil
-	}
-	return &ConnectionFailureErr{cause: cause}
+	return &ConnectionFailureErr{cause: errutils.Normalize(cause)}
 }
 
 // New returns a new CNS client configured with the passed URL and timeout.

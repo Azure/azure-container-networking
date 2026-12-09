@@ -2,6 +2,7 @@ package log
 
 import (
 	"bytes"
+	stderrors "errors"
 	"fmt"
 	"os"
 	"testing"
@@ -68,6 +69,13 @@ func TestLoggerError(t *testing.T) {
 	require.Contains(buf.String(), "\"error\":\"\"")
 	require.Empty(wrappedTypedNilError.Error())
 	require.NoError(wrappedTypedNilError.Unwrap())
+	buf.Reset()
+
+	joinedTypedNilError := NewErrorWithoutStackTrace(stderrors.Join(errInternal, (*os.PathError)(nil)))
+	logger.Info("ErrorWithoutStackTrace joined typed nil error", zap.Error(joinedTypedNilError))
+	require.Contains(buf.String(), "internal error")
+	require.Equal("internal error", joinedTypedNilError.Error())
+	require.ErrorIs(joinedTypedNilError, errInternal)
 	buf.Reset()
 
 	// should be able to unwrap the error without a stack trace

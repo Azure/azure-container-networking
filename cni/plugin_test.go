@@ -1,6 +1,7 @@
 package cni
 
 import (
+	stderrors "errors"
 	"fmt"
 	"net"
 	"os"
@@ -13,6 +14,8 @@ import (
 )
 
 const testPluginName = "test"
+
+var errJoinedReal = stderrors.New("real error")
 
 func TestPluginErrorHandlesNil(t *testing.T) {
 	plugin := &Plugin{
@@ -89,4 +92,15 @@ func TestPluginErrorPreservesWrappedErrorContext(t *testing.T) {
 	require.NotSame(t, cniErr, got)
 	require.Equal(t, uint(100), got.Code)
 	require.Equal(t, "wrapped: test error", got.Msg)
+}
+
+func TestPluginErrorPreservesValidJoinedErrors(t *testing.T) {
+	plugin := &Plugin{
+		Plugin: &common.Plugin{Name: testPluginName},
+	}
+
+	got := plugin.Error(stderrors.Join(errJoinedReal, (*os.PathError)(nil)))
+
+	require.Equal(t, uint(100), got.Code)
+	require.Equal(t, "real error", got.Msg)
 }

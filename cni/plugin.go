@@ -165,8 +165,8 @@ func (plugin *Plugin) Error(err error) *cniTypes.Error {
 	}
 	if !ok || cniErr == nil {
 		msg := nilErrorString
-		if !isNil && !errutils.HasTypedNil(err) {
-			msg = err.Error()
+		if normalized := errutils.Normalize(err); normalized != nil {
+			msg = normalized.Error()
 		}
 		cniErr = &cniTypes.Error{Code: 100, Msg: msg}
 	}

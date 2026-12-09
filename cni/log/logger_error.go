@@ -46,8 +46,5 @@ func (l *ErrorWithoutStackTrace) Unwrap() error {
 }
 
 func NewErrorWithoutStackTrace(err error) *ErrorWithoutStackTrace {
-	if errutils.HasTypedNil(err) {
-		err = nil
-	}
-	return &ErrorWithoutStackTrace{err}
+	return &ErrorWithoutStackTrace{errutils.Normalize(err)}
 }

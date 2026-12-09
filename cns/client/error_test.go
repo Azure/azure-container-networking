@@ -1,6 +1,7 @@
 package client
 
 import (
+	stderrors "errors"
 	"fmt"
 	"net"
 	"os"
@@ -10,6 +11,8 @@ import (
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/require"
 )
+
+var errJoinedReal = stderrors.New("real error")
 
 func TestNilErrorReceivers(t *testing.T) {
 	tests := []struct {
@@ -57,6 +60,10 @@ func TestConnectionFailureErrHandlesTypedNilCause(t *testing.T) {
 			require.Equal(t, nilErrorString, NewConnectionFailureErr(tt.cause).Error())
 		})
 	}
+}
+
+func TestConnectionFailureErrPreservesValidJoinedErrors(t *testing.T) {
+	require.Equal(t, "real error", NewConnectionFailureErr(stderrors.Join(errJoinedReal, (*os.PathError)(nil))).Error())
 }
 
 func TestIsNotFound(t *testing.T) {
