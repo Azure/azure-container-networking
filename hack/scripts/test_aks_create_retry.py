@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import re
+import select
 import shlex
 import subprocess
 import tempfile
@@ -14,7 +15,7 @@ TEMPLATE = Path(__file__).resolve().parents[2] / ".pipelines/templates/create-cl
 
 
 class AKSCreateRetryTests(unittest.TestCase):
-    def run_pipeline(self, attempts, *args, retry=True, target="all"):
+    def run_pipeline(self, attempts, *args, retry=True, target="all", live=False, capture_failure=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             trace = root / "trace"
@@ -28,6 +29,11 @@ class AKSCreateRetryTests(unittest.TestCase):
                     response=$(sed -n "${number}p" "$RESPONSES")
                     case "$response" in
                         ok) echo 'az output'; exit 0 ;;
+                        live)
+                            echo 'az diagnostic' >&2
+                            while [[ ! -e "$RELEASE" ]]; do /bin/sleep 0.05; done
+                            echo 'az output'
+                            exit 0 ;;
                         denied) echo 'ERROR: Forbidden' >&2; exit 42 ;;
                         throttle:*)
                             echo "ERROR: (Throttled) The PutManagedClusterHandler.PUT request limit has been exceeded for SubID=test, please retry again in ${response#throttle:} seconds." >&2
@@ -37,6 +43,8 @@ class AKSCreateRetryTests(unittest.TestCase):
                 """,
                 "sleep": """printf 'sleep %s\\n' "$1" >> "$TRACE" """,
             }
+            if capture_failure:
+                stubs["tee"] = "cat; exit 44"
             for name, body in stubs.items():
                 stub = root / name
                 stub.write_text("#!/usr/bin/env bash\n" + body)
@@ -44,6 +52,7 @@ class AKSCreateRetryTests(unittest.TestCase):
             env = dict(
                 os.environ, PATH=f"{root}{os.pathsep}{os.environ['PATH']}",
                 TRACE=str(trace), RESPONSES=str(root / "responses"),
+                RELEASE=str(root / "release"),
                 CLUSTER_CREATE_RETRY_ON_THROTTLE=str(retry).lower(),
             )
             # Extract the setup immediately preceding the production make invocation.
@@ -56,12 +65,28 @@ class AKSCreateRetryTests(unittest.TestCase):
                 'provision:\n\t@$(AZCLI) $(ARGS)\n'
                 'substitution:\n\t@printf "%s" "$(shell $(AZCLI) $(ARGS))"\n'
             )
-            result = subprocess.run(
-                ["bash", "-c", textwrap.dedent(setup)
-                 + '\nmake --no-print-directory "${cluster_cli_args[@]}" ARGS="$1" "$2"',
-                 "test", shlex.join(args), target],
-                cwd=root, env=env, text=True, capture_output=True, timeout=10,
-            )
+            command = [
+                "bash", "-c", textwrap.dedent(setup)
+                + '\nmake --no-print-directory "${cluster_cli_args[@]}" ARGS="$1" "$2"',
+                "test", shlex.join(args), target,
+            ]
+            if live:
+                with subprocess.Popen(
+                    command, cwd=root, env=env, stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE, text=True,
+                ) as process:
+                    try:
+                        ready, _, _ = select.select([process.stderr], [], [], 5)
+                        self.assertTrue(ready, "stderr did not arrive while az was running")
+                        self.assertEqual(process.stderr.readline(), "az diagnostic\n")
+                    finally:
+                        (root / "release").touch()
+                        stdout, stderr = process.communicate(timeout=5)
+                    result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+            else:
+                result = subprocess.run(
+                    command, cwd=root, env=env, text=True, capture_output=True, timeout=10,
+                )
             self.assertTrue(trace.exists(), result.stderr)
             return result, trace.read_text().splitlines()
 
@@ -102,6 +127,24 @@ class AKSCreateRetryTests(unittest.TestCase):
         result, trace = self.run_pipeline(["throttle:2", "ok"], "aks", "create", retry=False)
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertEqual(trace, ["az <aks> <create>"])
+
+    def test_streams_stderr_before_az_exits_without_mixing_or_replaying_it(self):
+        result, trace = self.run_pipeline(["live"], "aks", "create", live=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "az output\n")
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(trace, ["az <aks> <create>"])
+
+    def test_capture_failure_stops_without_retrying_and_preserves_az_failure(self):
+        for response, code in (("ok", 44), ("throttle:2", 43)):
+            with self.subTest(response=response):
+                result, trace = self.run_pipeline(
+                    [response, "ok"], "aks", "create", capture_failure=True
+                )
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("Could not capture AKS cluster creation diagnostics.", result.stderr)
+                self.assertIn(f"Error {code}", result.stderr)
+                self.assertEqual(trace, ["az <aks> <create>"])
 
     def test_make_shell_expansion_can_still_query_aks_versions(self):
         result, trace = self.run_pipeline(

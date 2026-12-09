@@ -75,14 +75,24 @@ steps:
 
             stderr=$(mktemp) || exit
             trap 'rm -f -- "$stderr"' EXIT
+            set -o pipefail
             for attempt in 1 2 3; do
-              if az "$@" 2>"$stderr"; then
-                cat "$stderr" >&2
-                exit 0
-              else
-                status=$?
+              statuses=(0 0)
+              # Send only stderr through tee, and wait for capture before parsing it.
+              {
+                az "$@" 2>&1 >&3 | tee "$stderr" >&2
+              } 3>&1 || statuses=("${PIPESTATUS[@]}")
+              status=${statuses[0]}
+              if (( statuses[1] != 0 )); then
+                echo "Could not capture AKS cluster creation diagnostics." >&2
+                if (( status != 0 )); then
+                  exit "$status"
+                fi
+                exit "${statuses[1]}"
               fi
-              cat "$stderr" >&2
+              if (( status == 0 )); then
+                exit 0
+              fi
               if (( attempt == 3 )); then
                 exit "$status"
               fi
