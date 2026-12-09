@@ -42,10 +42,12 @@ type CNSConfig struct {
 	EnableStateMigration            bool
 	EnableSubnetScarcity            bool
 	EnableStaleHNSCleanupOnNCCreate bool
-	// EnableHostNCApipaEndpoint controls whether the host-NC APIPA endpoint create API is served.
-	// It is disabled by default; it is only needed for legacy SwiftV1 Windows multitenancy scenarios
-	// that rely on host<->NC communication.
-	EnableHostNCApipaEndpoint     bool
+	// DisableHostNCApipaEndpoint controls whether the host-NC APIPA endpoint create API is rejected.
+	// It is enabled (i.e. left on) by default to preserve existing behavior for any deployment that
+	// relies on host<->NC communication (e.g. legacy SwiftV1 Windows multitenancy, or other NC types
+	// such as AzureContainerInstance that may still depend on it). Set to true only for deployments
+	// that have confirmed they do not need it, to reduce default attack/exposure surface.
+	DisableHostNCApipaEndpoint    bool
 	VFPPendingRetryTimeoutMs      int
 	EnableSwiftV1DualStack        bool
 	EnableSwiftV2                 bool

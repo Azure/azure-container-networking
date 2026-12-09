@@ -1276,7 +1276,7 @@ func (service *HTTPRestService) CreateHostNCApipaEndpoint(w http.ResponseWriter,
 
 	switch r.Method {
 	case http.MethodPost:
-		if enabled, ok := service.Options[common.OptEnableHostNCApipaEndpoint].(bool); !ok || !enabled {
+		if disabled, _ := service.Options[common.OptDisableHostNCApipaEndpoint].(bool); disabled {
 			returnMessage = "createHostNCApipaEndpoint API is disabled"
 			returnCode = types.InvalidRequest
 			break

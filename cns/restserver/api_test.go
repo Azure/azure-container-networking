@@ -2496,8 +2496,8 @@ func TestGetHomeAz_UnsupportedHttpMethod(t *testing.T) {
 	logger.Printf("GetHomeAz Responded with %+v\n", getHomeAzResponse)
 }
 
-func TestCreateHostNCApipaEndpointDisabledByDefault(t *testing.T) {
-	fmt.Println("Test: createHostNCApipaEndpoint disabled by default")
+func TestCreateHostNCApipaEndpointEnabledByDefault(t *testing.T) {
+	fmt.Println("Test: createHostNCApipaEndpoint enabled by default (preserves existing behavior)")
 
 	var (
 		err           error
@@ -2506,39 +2506,8 @@ func TestCreateHostNCApipaEndpointDisabledByDefault(t *testing.T) {
 		body          bytes.Buffer
 	)
 
-	// Ensure the feature is not enabled for this test, regardless of what other tests set.
-	svc.SetOption(acncommon.OptEnableHostNCApipaEndpoint, false)
-
-	json.NewEncoder(&body).Encode(createHostReq)
-	req, err = http.NewRequest(http.MethodPost, cns.CreateHostNCApipaEndpointPath, &body)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	w := httptest.NewRecorder()
-	mux.ServeHTTP(w, req)
-	var createHostNCApipaEndpointResponse cns.CreateHostNCApipaEndpointResponse
-
-	err = decodeResponse(w, &createHostNCApipaEndpointResponse)
-	if err != nil || createHostNCApipaEndpointResponse.Response.ReturnCode != types.InvalidRequest {
-		t.Errorf("createHostNCApipaEndpoint should be disabled by default, got response %+v", createHostNCApipaEndpointResponse)
-	}
-
-	fmt.Printf("createHostNCApipaEndpoint Responded with %+v\n", createHostNCApipaEndpointResponse)
-}
-
-func TestCreateHostNCApipaEndpointEnabled(t *testing.T) {
-	fmt.Println("Test: createHostNCApipaEndpoint enabled via config")
-
-	var (
-		err           error
-		req           *http.Request
-		createHostReq cns.CreateHostNCApipaEndpointRequest
-		body          bytes.Buffer
-	)
-
-	svc.SetOption(acncommon.OptEnableHostNCApipaEndpoint, true)
-	defer svc.SetOption(acncommon.OptEnableHostNCApipaEndpoint, false)
+	// Ensure the kill switch is off for this test, regardless of what other tests set.
+	svc.SetOption(acncommon.OptDisableHostNCApipaEndpoint, false)
 
 	json.NewEncoder(&body).Encode(createHostReq)
 	req, err = http.NewRequest(http.MethodPost, cns.CreateHostNCApipaEndpointPath, &body)
@@ -2552,7 +2521,38 @@ func TestCreateHostNCApipaEndpointEnabled(t *testing.T) {
 
 	err = decodeResponse(w, &createHostNCApipaEndpointResponse)
 	if err != nil || createHostNCApipaEndpointResponse.Response.ReturnCode != types.UnknownContainerID {
-		t.Errorf("createHostNCApipaEndpoint failed with response %+v", createHostNCApipaEndpointResponse)
+		t.Errorf("createHostNCApipaEndpoint should be enabled by default, got response %+v", createHostNCApipaEndpointResponse)
+	}
+
+	fmt.Printf("createHostNCApipaEndpoint Responded with %+v\n", createHostNCApipaEndpointResponse)
+}
+
+func TestCreateHostNCApipaEndpointDisabledViaConfig(t *testing.T) {
+	fmt.Println("Test: createHostNCApipaEndpoint disabled via explicit config opt-out")
+
+	var (
+		err           error
+		req           *http.Request
+		createHostReq cns.CreateHostNCApipaEndpointRequest
+		body          bytes.Buffer
+	)
+
+	svc.SetOption(acncommon.OptDisableHostNCApipaEndpoint, true)
+	defer svc.SetOption(acncommon.OptDisableHostNCApipaEndpoint, false)
+
+	json.NewEncoder(&body).Encode(createHostReq)
+	req, err = http.NewRequest(http.MethodPost, cns.CreateHostNCApipaEndpointPath, &body)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	var createHostNCApipaEndpointResponse cns.CreateHostNCApipaEndpointResponse
+
+	err = decodeResponse(w, &createHostNCApipaEndpointResponse)
+	if err != nil || createHostNCApipaEndpointResponse.Response.ReturnCode != types.InvalidRequest {
+		t.Errorf("createHostNCApipaEndpoint should be disabled when opted out, got response %+v", createHostNCApipaEndpointResponse)
 	}
 
 	fmt.Printf("createHostNCApipaEndpoint Responded with %+v\n", createHostNCApipaEndpointResponse)
