@@ -44,6 +44,7 @@ for ZONE in $ZONES; do
       --node-vm-size "$VM_SKU" \
       --cluster-name "$CLUSTER" \
       --os-type Linux \
+      --os-sku AzureLinux \
       --max-pods 250 \
       --subscription "$SUBSCRIPTION_ID" \
       --tags fastpathenabled=true aks-nic-enable-multi-tenancy=true stampcreatorserviceinfo=true "aks-nic-secondary-count=${PODS_PER_NODE}" \
@@ -56,6 +57,7 @@ for ZONE in $ZONES; do
       --node-vm-size "$VM_SKU" \
       --cluster-name "$CLUSTER" \
       --os-type Linux \
+      --os-sku AzureLinux \
       --max-pods 250 \
       --zones "$ZONE" \
       --subscription "$SUBSCRIPTION_ID" \

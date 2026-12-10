@@ -48,7 +48,8 @@ upload_kubeconfig() {
     --resource-group "$RESOURCE_GROUP" \
     --name "$cluster_name" \
     --file "$kubeconfig_file" \
-    --overwrite-existing
+    --overwrite-existing \
+    --admin
 
   echo "Storing kubeconfig for ${cluster_name} in Azure Key Vault..."
   if [[ -f "$kubeconfig_file" ]]; then
@@ -187,7 +188,8 @@ copy_podnetwork_labels_to_node() {
 
   for label_key in "${PODNETWORK_LABEL_KEYS[@]}"; do
     local val
-    val=$(kubectl --kubeconfig "$kubeconfig_file" get node "$source_node" -o jsonpath="{.metadata.labels['${label_key}']}")
+    # kubectl jsonpath silently returns empty for bracketed keys containing dots, so read with jq.
+    val=$(kubectl --kubeconfig "$kubeconfig_file" get node "$source_node" -o json | jq -r --arg k "$label_key" '.metadata.labels[$k] // empty')
     if [[ -n "$val" ]]; then
       echo "Labeling node $target_node with $label_key=$val"
       kubectl --kubeconfig "$kubeconfig_file" label node "$target_node" "${label_key}=${val}" --overwrite

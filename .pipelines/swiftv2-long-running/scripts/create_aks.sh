@@ -15,6 +15,11 @@ CLUSTER_COUNT=2
 PODS_PER_NODE=7
 CLUSTER_PREFIX="aks"
 STALE_NODE_THRESHOLD=1800  # seconds a Node may stay unreachable and non-Ready before it is considered unrecoverable
+OS_SKU="AzureLinux"
+# "stable" keeps clusters on a supported minor version; "patch" never leaves its minor,
+# which stranded these persistent clusters on an out-of-support release.
+AUTOUPGRADE_CHANNEL="stable"
+NODE_OS_UPGRADE_CHANNEL="NodeImage"
 
 echo "Setting active subscription to $SUBSCRIPTION_ID"
 az account set --subscription "$SUBSCRIPTION_ID"
@@ -111,6 +116,35 @@ check_unreachable_nodes() {
   return 1
 }
 
+# Clusters created before these settings existed are skipped by the create path, so
+# converge their upgrade channels here and flag node pools still on another OS SKU.
+ensure_cluster_upgrade_settings() {
+  local rg="$1" clusterName="$2"
+  local channel node_channel aad_managed
+  channel=$(az aks show -g "$rg" -n "$clusterName" --query autoUpgradeProfile.upgradeChannel -o tsv)
+  node_channel=$(az aks show -g "$rg" -n "$clusterName" --query autoUpgradeProfile.nodeOsUpgradeChannel -o tsv)
+  aad_managed=$(az aks show -g "$rg" -n "$clusterName" --query aadProfile.managed -o tsv)
+  # A tenant policy denies any cluster write unless managed Entra ID is enabled,
+  # so enable it in the same update. Local accounts stay on for --admin credentials.
+  local aad_args=()
+  if [[ "$aad_managed" != "true" ]]; then
+    aad_args=(--enable-aad --enable-azure-rbac)
+  fi
+  if [[ "$channel" != "$AUTOUPGRADE_CHANNEL" || "$node_channel" != "$NODE_OS_UPGRADE_CHANNEL" || ${#aad_args[@]} -gt 0 ]]; then
+    echo "Updating $clusterName (channels were: ${channel:-none}/${node_channel:-none}, managed AAD: ${aad_managed:-false})"
+    az aks update -g "$rg" -n "$clusterName" \
+      --auto-upgrade-channel "$AUTOUPGRADE_CHANNEL" \
+      --node-os-upgrade-channel "$NODE_OS_UPGRADE_CHANNEL" "${aad_args[@]+"${aad_args[@]}"}" -o none
+  fi
+
+  local stale_pools
+  stale_pools=$(az aks nodepool list -g "$rg" --cluster-name "$clusterName" \
+    --query "[?osType=='Linux' && osSku!='$OS_SKU'].name" -o tsv)
+  if [[ -n "$stale_pools" ]]; then
+    echo "##vso[task.logissue type=warning]Cluster $clusterName has Linux node pools not on $OS_SKU: $(echo $stale_pools). Migrate with: az aks nodepool update --os-sku $OS_SKU"
+  fi
+}
+
 for i in $(seq 1 "$CLUSTER_COUNT"); do
     echo "Creating cluster #$i..."
 
@@ -120,6 +154,7 @@ for i in $(seq 1 "$CLUSTER_COUNT"); do
     EXISTING_STATE=$(az aks show -g "$RG" -n "$CLUSTER_NAME" --query provisioningState -o tsv 2>/dev/null || true)
     if [[ "$EXISTING_STATE" == "Succeeded" ]]; then
       echo "Cluster $CLUSTER_NAME already exists (state: $EXISTING_STATE). Skipping creation."
+      ensure_cluster_upgrade_settings "$RG" "$CLUSTER_NAME"
     else
       make -C ./hack/aks azcfg AZCLI=az REGION=$LOCATION
       make -C ./hack/aks swiftv2-podsubnet-cluster-up \
@@ -127,11 +162,11 @@ for i in $(seq 1 "$CLUSTER_COUNT"); do
         SUB=$SUBSCRIPTION_ID \
         GROUP=$RG \
         CLUSTER=$CLUSTER_NAME \
-        VM_SIZE=$VM_SKU_DEFAULT
+        VM_SIZE=$VM_SKU_DEFAULT \
+        OS_SKU=$OS_SKU \
+        AUTOUPGRADE=$AUTOUPGRADE_CHANNEL \
+        NODEUPGRADE=$NODE_OS_UPGRADE_CHANNEL
       wait_for_provisioning "$RG" "$CLUSTER_NAME"
-
-      vnet_id=$(az network vnet show -g "$RG" --name "$CLUSTER_NAME" --query id -o tsv)
-      stamp_vnet "$vnet_id"
     fi
 
     # Add high-NIC nodepool if it doesn't exist
@@ -139,13 +174,18 @@ for i in $(seq 1 "$CLUSTER_COUNT"); do
     if [[ -n "$NPLINUX_EXISTS" ]]; then
       echo "Nodepool nplinux already exists on $CLUSTER_NAME (state: $NPLINUX_EXISTS). Skipping."
     else
+      # Stamp here rather than right after creation so a run that died between
+      # creating the cluster and adding nplinux still stamps the vnet on retry.
+      vnet_id=$(az network vnet show -g "$RG" --name "$CLUSTER_NAME" --query id -o tsv)
+      stamp_vnet "$vnet_id"
       make -C ./hack/aks linux-swiftv2-nodepool-up \
         AZCLI=az REGION=$LOCATION \
         GROUP=$RG \
         VM_SIZE=$VM_SKU_HIGHNIC \
         PODS_PER_NODE=$PODS_PER_NODE \
         CLUSTER=$CLUSTER_NAME \
-        SUB=$SUBSCRIPTION_ID
+        SUB=$SUBSCRIPTION_ID \
+        OS_SKU=$OS_SKU
     fi
 
     az aks get-credentials -g "$RG" -n "$CLUSTER_NAME" --admin --overwrite-existing \

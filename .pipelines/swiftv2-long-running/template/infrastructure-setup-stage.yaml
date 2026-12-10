@@ -54,6 +54,18 @@ stages:
           - checkout: self
             displayName: "Checkout azure-container-networking"
           - task: AzureCLI@2
+            displayName: "Remove upgrade-blocking managed resource group locks"
+            inputs:
+              azureSubscription: $(AZURE_SERVICE_CONNECTION)
+              scriptType: bash
+              scriptLocation: scriptPath
+              scriptPath: ".pipelines/swiftv2-long-running/scripts/lock_resource_groups.sh"
+              arguments: >
+                ${{ parameters.subscriptionId }}
+                $(rgName)
+                $(Build.DefinitionName)
+                --remove-managed-locks
+          - task: AzureCLI@2
             displayName: "Create AKS clusters"
             inputs:
               azureSubscription: $(AZURE_SERVICE_CONNECTION)
