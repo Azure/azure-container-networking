@@ -1278,12 +1278,17 @@ func (service *HTTPRestService) CreateHostNCApipaEndpoint(w http.ResponseWriter,
 	case http.MethodPost:
 		networkContainerDetails, found := service.getNetworkContainerDetails(req.NetworkContainerID)
 		if found {
-			// Re-validate the persisted network container request before using it here. It may have
-			// been written to CNS's goal state by a build that predates input validation (or restored
-			// from an on-disk state file that is never re-validated on load), so passing it along
-			// unchecked would let an injected/malformed LocalIPConfiguration reach downstream network
-			// setup even though CreateNetworkContainerRequest.Validate() now rejects it at ingestion.
-			if err = networkContainerDetails.CreateNetworkContainerRequest.Validate(); err != nil {
+			// Re-validate the persisted LocalIPConfiguration before using it here. It may have been
+			// written to CNS's goal state by a build that predates input validation (or restored from
+			// an on-disk state file that is never re-validated on load), so passing it along unchecked
+			// would let an injected/malformed value reach downstream network setup even though
+			// CreateNetworkContainerRequest.Validate() now rejects it at ingestion. We deliberately use
+			// the narrower address-only validator here rather than the full Validate(), because
+			// Validate() also enforces NC ID/primary-IP rules that some legitimately-stored requests
+			// (e.g. internally-created NodeSubnet NCs, see internalapi.go validateNetworkContainerRequest)
+			// do not satisfy, and we only need to guard the fields this handler actually consumes.
+			if err = cns.ValidateIPConfigurationAddresses(
+				networkContainerDetails.CreateNetworkContainerRequest.LocalIPConfiguration, "LocalIPConfiguration "); err != nil {
 				returnMessage = fmt.Sprintf("CreateHostNCApipaEndpoint failed: stored network container "+
 					"configuration failed validation: %v", err)
 				returnCode = types.InvalidRequest

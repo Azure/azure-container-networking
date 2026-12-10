@@ -26,6 +26,7 @@ import (
 	"github.com/Azure/azure-container-networking/cns/configuration"
 	"github.com/Azure/azure-container-networking/cns/fakes"
 	"github.com/Azure/azure-container-networking/cns/logger"
+	"github.com/Azure/azure-container-networking/cns/nodesubnet"
 	"github.com/Azure/azure-container-networking/cns/types"
 	acncommon "github.com/Azure/azure-container-networking/common"
 	"github.com/Azure/azure-container-networking/nmagent"
@@ -2557,7 +2558,7 @@ func TestCreateHostNCApipaEndpointRejectsStoredInvalidLocalIPConfiguration(t *te
 	}()
 
 	body := encodeRequestBody(t, cns.CreateHostNCApipaEndpointRequest{NetworkContainerID: ncID})
-	req, err := http.NewRequest(http.MethodPost, cns.CreateHostNCApipaEndpointPath, &body)
+	req, err := http.NewRequestWithContext(context.TODO(), http.MethodPost, cns.CreateHostNCApipaEndpointPath, &body)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2569,6 +2570,57 @@ func TestCreateHostNCApipaEndpointRejectsStoredInvalidLocalIPConfiguration(t *te
 	err = decodeResponse(w, &createHostNCApipaEndpointResponse)
 	if err != nil || createHostNCApipaEndpointResponse.Response.ReturnCode != types.InvalidRequest {
 		t.Errorf("createHostNCApipaEndpoint should reject a stored invalid LocalIPConfiguration, got response %+v", createHostNCApipaEndpointResponse)
+	}
+}
+
+// TestCreateHostNCApipaEndpointAcceptsStoredNonUUIDNetworkContainerID guards against re-introducing a
+// regression where re-validating the stored request with the full CreateNetworkContainerRequest.Validate()
+// (which enforces NC ID UUID formatting) would incorrectly reject legitimately-stored NCs whose ID does
+// not satisfy that stricter rule, such as the internally-created NodeSubnet NC
+// (cns/nodesubnet.NodeSubnetNCID is not a valid UUID). CreateHostNCApipaEndpoint must only validate the
+// LocalIPConfiguration address fields it actually consumes, not the full request.
+func TestCreateHostNCApipaEndpointAcceptsStoredNonUUIDNetworkContainerID(t *testing.T) {
+	fmt.Println("Test: createHostNCApipaEndpoint accepts a stored non-UUID NetworkContainerID")
+
+	ncID := nodesubnet.NodeSubnetNCID
+
+	svc.Lock()
+	if svc.state.ContainerStatus == nil {
+		svc.state.ContainerStatus = make(map[string]containerstatus)
+	}
+	svc.state.ContainerStatus[ncID] = containerstatus{
+		ID: ncID,
+		CreateNetworkContainerRequest: cns.CreateNetworkContainerRequest{
+			NetworkContainerid:         ncID,
+			AllowNCToHostCommunication: true,
+			LocalIPConfiguration: cns.IPConfiguration{
+				GatewayIPAddress: "169.254.0.1",
+			},
+		},
+	}
+	svc.Unlock()
+	defer func() {
+		svc.Lock()
+		delete(svc.state.ContainerStatus, ncID)
+		svc.Unlock()
+	}()
+
+	body := encodeRequestBody(t, cns.CreateHostNCApipaEndpointRequest{NetworkContainerID: ncID})
+	req, err := http.NewRequestWithContext(context.TODO(), http.MethodPost, cns.CreateHostNCApipaEndpointPath, &body)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	var createHostNCApipaEndpointResponse cns.CreateHostNCApipaEndpointResponse
+
+	err = decodeResponse(w, &createHostNCApipaEndpointResponse)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if createHostNCApipaEndpointResponse.Response.ReturnCode == types.InvalidRequest {
+		t.Errorf("createHostNCApipaEndpoint should not reject a stored request solely for having a non-UUID NetworkContainerID, got response %+v", createHostNCApipaEndpointResponse)
 	}
 }
 

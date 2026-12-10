@@ -503,6 +503,52 @@ func TestRestoreState(t *testing.T) {
 	}
 }
 
+func TestRestoreStateSanitizesInvalidLocalIPConfiguration(t *testing.T) {
+	const (
+		invalidNCID = "11111111-2222-3333-4444-555555555555"
+		validNCID   = "66666666-7777-8888-9999-aaaaaaaaaaaa"
+	)
+
+	mainStore := store.NewMockStore("")
+	require.NoError(t, mainStore.Write(storeKey, &httpRestServiceState{
+		ContainerStatus: map[string]containerstatus{
+			invalidNCID: {
+				ID: invalidNCID,
+				CreateNetworkContainerRequest: cns.CreateNetworkContainerRequest{
+					NetworkContainerid: invalidNCID,
+					LocalIPConfiguration: cns.IPConfiguration{
+						GatewayIPAddress: "169.254.0.1; calc.exe",
+					},
+				},
+			},
+			validNCID: {
+				ID: validNCID,
+				CreateNetworkContainerRequest: cns.CreateNetworkContainerRequest{
+					NetworkContainerid: validNCID,
+					LocalIPConfiguration: cns.IPConfiguration{
+						GatewayIPAddress: "169.254.0.1",
+					},
+				},
+			},
+		},
+	}))
+
+	svc := HTTPRestService{
+		Service: &cns.Service{
+			Service: &common.Service{Options: map[string]interface{}{}},
+		},
+		store: mainStore,
+		state: &httpRestServiceState{},
+	}
+
+	require.NoError(t, svc.restoreState())
+
+	assert.Empty(t, svc.state.ContainerStatus[invalidNCID].CreateNetworkContainerRequest.LocalIPConfiguration.GatewayIPAddress,
+		"restoreState should clear a LocalIPConfiguration that fails address validation")
+	assert.Equal(t, "169.254.0.1", svc.state.ContainerStatus[validNCID].CreateNetworkContainerRequest.LocalIPConfiguration.GatewayIPAddress,
+		"restoreState should leave a valid LocalIPConfiguration untouched")
+}
+
 func TestRestoreStateWithoutDncPartitionKey(t *testing.T) {
 	const nodeName = "node1"
 
