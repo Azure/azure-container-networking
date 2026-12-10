@@ -11,7 +11,15 @@ TAGS="deletion_due_time=$DELETION_DUE_TIME gc_scenario=$PIPELINE_NAME gc_skip=tr
 
 az account set --subscription "$SUBSCRIPTION_ID"
 
-if [[ "${4:-}" == "--remove-managed-locks" ]]; then
+remove_managed_locks=false
+for arg in "$@"; do
+  if [[ "$arg" == "--remove-managed-locks" ]]; then
+    remove_managed_locks=true
+    break
+  fi
+done
+
+if [[ "$remove_managed_locks" == true ]]; then
   # List existing clusters before creation, so a failed cluster cannot block cleanup.
   managed_groups=$(az aks list -g "$RG" \
     --query "[?name=='aks-1' || name=='aks-2'].nodeResourceGroup" -o tsv)

@@ -33,6 +33,9 @@ export CASE=normal
 output=$(bash "$script" sub rg pipeline --remove-managed-locks)
 [[ "$output" == *"DELETED MC_one"* && "$output" != *"DELETED MC_two"* ]]
 
+output=$(bash "$script" sub rg "long running pipeline" --remove-managed-locks)
+[[ "$output" == *"DELETED MC_one"* && "$output" != *"DELETED MC_two"* ]]
+
 export CASE=empty
 output=$(bash "$script" sub rg pipeline --remove-managed-locks)
 [[ "$output" != *"DELETED"* ]]
