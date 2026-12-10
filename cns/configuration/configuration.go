@@ -42,45 +42,37 @@ type CNSConfig struct {
 	EnableStateMigration            bool
 	EnableSubnetScarcity            bool
 	EnableStaleHNSCleanupOnNCCreate bool
-	// DisableHostNCApipaEndpointCreate controls whether the host-NC APIPA endpoint *create* API
-	// (CreateHostNCApipaEndpoint) is rejected. It does not affect DeleteHostNCApipaEndpoint, which
-	// remains available so any already-created endpoints can still be cleaned up. It is enabled
-	// (create allowed, i.e. unchanged behavior) by default, for any deployment that relies on
-	// host<->NC communication (e.g. legacy SwiftV1 Windows multitenancy, or other NC types such as
-	// AzureContainerInstance that may still depend on it). Set to true only for deployments that
-	// have confirmed they do not need it, to reduce default attack/exposure surface.
-	DisableHostNCApipaEndpointCreate bool
-	VFPPendingRetryTimeoutMs         int
-	EnableSwiftV1DualStack           bool
-	EnableSwiftV2                    bool
-	EnableSwiftV2PrefixAllocation    bool
-	IPv6PrefixClamp                  int
-	InitializeFromCNI                bool
-	KeyVaultSettings                 KeyVaultSettings
-	Logger                           loggerv2.Config
-	MSISettings                      MSISettings
-	ManageEndpointState              bool
-	ManagedSettings                  ManagedSettings
-	MellanoxMonitorIntervalSecs      int
-	MetricsBindAddress               string
-	ProgramSNATIPTables              bool
-	SyncHostNCTimeoutMs              int
-	SyncHostNCVersionIntervalMs      int
-	TLSCertificatePath               string
-	TLSCAFilePath                    string
-	TLSEndpoint                      string
-	TLSPort                          string
-	TLSBindAddress                   string
-	TLSSubjectName                   string
-	TelemetrySettings                TelemetrySettings
-	UseHTTPS                         bool
-	UseMTLS                          bool
-	WatchPods                        bool `json:"-"`
-	WireserverIP                     string
-	GRPCSettings                     GRPCSettings
-	MinTLSVersion                    string
-	MtlsClientCertSubjectName        string
-	EnableIPAMUnixSocket             bool
+	VFPPendingRetryTimeoutMs        int
+	EnableSwiftV1DualStack          bool
+	EnableSwiftV2                   bool
+	EnableSwiftV2PrefixAllocation   bool
+	IPv6PrefixClamp                 int
+	InitializeFromCNI               bool
+	KeyVaultSettings                KeyVaultSettings
+	Logger                          loggerv2.Config
+	MSISettings                     MSISettings
+	ManageEndpointState             bool
+	ManagedSettings                 ManagedSettings
+	MellanoxMonitorIntervalSecs     int
+	MetricsBindAddress              string
+	ProgramSNATIPTables             bool
+	SyncHostNCTimeoutMs             int
+	SyncHostNCVersionIntervalMs     int
+	TLSCertificatePath              string
+	TLSCAFilePath                   string
+	TLSEndpoint                     string
+	TLSPort                         string
+	TLSBindAddress                  string
+	TLSSubjectName                  string
+	TelemetrySettings               TelemetrySettings
+	UseHTTPS                        bool
+	UseMTLS                         bool
+	WatchPods                       bool `json:"-"`
+	WireserverIP                    string
+	GRPCSettings                    GRPCSettings
+	MinTLSVersion                   string
+	MtlsClientCertSubjectName       string
+	EnableIPAMUnixSocket            bool
 }
 
 type TelemetrySettings struct {

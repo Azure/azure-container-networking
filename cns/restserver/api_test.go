@@ -2527,8 +2527,8 @@ func TestCreateHostNCApipaEndpointEnabledByDefault(t *testing.T) {
 	fmt.Printf("createHostNCApipaEndpoint Responded with %+v\n", createHostNCApipaEndpointResponse)
 }
 
-func TestCreateHostNCApipaEndpointDisabledViaConfig(t *testing.T) {
-	fmt.Println("Test: createHostNCApipaEndpoint disabled via explicit config opt-out")
+func TestCreateHostNCApipaEndpointDisabled(t *testing.T) {
+	fmt.Println("Test: createHostNCApipaEndpoint disabled via option")
 
 	var (
 		err           error

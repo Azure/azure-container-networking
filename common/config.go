@@ -108,9 +108,8 @@ const (
 	OptEnableStaleHNSCleanupOnNCCreate = "enable-stale-hns-cleanup-on-nc-create"
 
 	// Disable only the host-NC APIPA endpoint *create* API (CreateHostNCApipaEndpoint). The delete API
-	// is left unaffected so any already-created endpoints can still be cleaned up. Enabled (create
-	// allowed) by default to preserve existing behavior; set true only once a deployment has confirmed
-	// it does not rely on host<->NC communication.
+	// is left unaffected so any already-created endpoints can still be cleaned up. Not user-configurable;
+	// CNS sets it automatically based on channel mode (disabled in CRD mode).
 	OptDisableHostNCApipaEndpointCreate = "disable-hostnc-apipa-endpoint-create"
 
 	// How long CNS re-checks NMAgent before returning VFP programming pending. 0 value disables this.
