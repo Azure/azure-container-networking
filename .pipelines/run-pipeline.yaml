@@ -20,21 +20,23 @@ stages:
       BUILD_TYPE: $(IMAGE_ACR_TYPE)
     steps:
     - checkout: azure-container-networking
-      fetchDepth: 0
-      fetchTags: true
+      ${{ if or(eq(parameters.isOfficial, true), eq(parameters.buildPodNsgController, true)) }}:
+        fetchDepth: 0
+        fetchTags: true
     - ${{ if eq(parameters.buildPodNsgController, true) }}:
       - checkout: pod-nsg-controller
         fetchDepth: 0
         fetchTags: true
     - template: build/ob-prepare.steps.yaml
-    - bash: bash "$REPO_ROOT/.pipelines/build/scripts/prepare-release-sources.sh"
-      name: ReleaseSources
-      displayName: Prepare release sources
-      env:
-        REPO_ROOT: $(Build.SourcesDirectory)/azure-container-networking
-        OUT_DIR: $(Build.ArtifactStagingDirectory)
-        CONTROLLER_ROOT: $(Build.SourcesDirectory)/pod-nsg-controller
-        BUILD_POD_NSG_CONTROLLER: ${{ parameters.buildPodNsgController }}
+    - ${{ if or(eq(parameters.isOfficial, true), eq(parameters.buildPodNsgController, true)) }}:
+      - bash: bash "$REPO_ROOT/.pipelines/build/scripts/prepare-release-sources.sh"
+        name: ReleaseSources
+        displayName: Prepare release sources
+        env:
+          REPO_ROOT: $(Build.SourcesDirectory)/azure-container-networking
+          OUT_DIR: $(Build.ArtifactStagingDirectory)
+          CONTROLLER_ROOT: $(Build.SourcesDirectory)/pod-nsg-controller
+          BUILD_POD_NSG_CONTROLLER: ${{ parameters.buildPodNsgController }}
 
 - template: templates/run-unit-tests.stages.yaml
 
@@ -345,15 +347,16 @@ stages:
               imageReference: $(CNI_LINUX_ARM64_REF)
             - platform: windows/amd64
               imageReference: $(CNI_WINDOWS_AMD64_REF)
-        - job: azure_cilium_ipam
-          templateContext:
-            name: azure-cilium-ipam
-            image_tag: $(CNI_VERSION)
-            platforms:
-            - platform: linux/amd64
-              imageReference: $(CNI_LINUX_AMD64_REF)
-            - platform: linux/arm64
-              imageReference: $(CNI_LINUX_ARM64_REF)
+        - ${{ if or(eq(parameters.isOfficial, true), eq(parameters.buildPodNsgController, true)) }}:
+          - job: azure_cilium_ipam
+            templateContext:
+              name: azure-cilium-ipam
+              image_tag: $(CNI_VERSION)
+              platforms:
+              - platform: linux/amd64
+                imageReference: $(CNI_LINUX_AMD64_REF)
+              - platform: linux/arm64
+                imageReference: $(CNI_LINUX_ARM64_REF)
         - ${{ if eq(parameters.buildPodNsgController, true) }}:
           - job: pod_nsg_controller
             templateContext:
@@ -397,9 +400,10 @@ stages:
               imageReference: $(NPM_WINDOWS_AMD64_REF)
 
 
-  - template: build/release-archives.stages.yaml
-    parameters:
-      buildPodNsgController: ${{ parameters.buildPodNsgController }}
+  - ${{ if or(eq(parameters.isOfficial, true), eq(parameters.buildPodNsgController, true)) }}:
+    - template: build/release-archives.stages.yaml
+      parameters:
+        buildPodNsgController: ${{ parameters.buildPodNsgController }}
 
   # Cilium Podsubnet E2E tests
   - template: singletenancy/cilium/cilium-e2e.stages.yaml
