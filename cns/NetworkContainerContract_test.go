@@ -243,6 +243,26 @@ func TestCreateNetworkContainerRequestValidate(t *testing.T) {
 			},
 			wantErr: true,
 		},
+		{
+			name: "invalid local ip configuration gateway with cidr prefix",
+			req: CreateNetworkContainerRequest{
+				NetworkContainerid: "f47ac10b-58cc-0372-8567-0e02b2c3d479",
+				LocalIPConfiguration: IPConfiguration{
+					GatewayIPAddress: "169.254.128.7/17",
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "invalid local ip configuration primary ip address with cidr prefix",
+			req: CreateNetworkContainerRequest{
+				NetworkContainerid: "f47ac10b-58cc-0372-8567-0e02b2c3d479",
+				LocalIPConfiguration: IPConfiguration{
+					IPSubnet: IPSubnet{IPAddress: "169.254.128.7/17"},
+				},
+			},
+			wantErr: true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

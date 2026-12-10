@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 
@@ -165,11 +166,8 @@ func (req *CreateNetworkContainerRequest) Validate() error {
 	// LocalIPConfiguration.GatewayIPAddress is used for the host-NC APIPA endpoint and is passed as a literal
 	// argument to an external command on Windows (see hnsclient.CreateHostNCApipaEndpoint); it must be validated
 	// the same way as IPConfiguration.GatewayIPAddress to prevent command injection via an unvalidated value.
-	if req.LocalIPConfiguration.GatewayIPAddress != "" && !isValidIP(req.LocalIPConfiguration.GatewayIPAddress) {
-		return errors.Wrapf(ErrInvalidIP, "LocalIPConfiguration GatewayIPAddress %s is not a valid ip address", req.LocalIPConfiguration.GatewayIPAddress)
-	}
-	if req.LocalIPConfiguration.IPSubnet.IPAddress != "" && !isValidIP(req.LocalIPConfiguration.IPSubnet.IPAddress) {
-		return errors.Wrapf(ErrInvalidIP, "LocalIPConfiguration PrimaryIPAddress %s is not a valid ip address", req.LocalIPConfiguration.IPSubnet.IPAddress)
+	if err := ValidateIPConfigurationAddresses(req.LocalIPConfiguration, "LocalIPConfiguration "); err != nil {
+		return err
 	}
 	return nil
 }
@@ -181,6 +179,38 @@ func isValidIP(ipStr string) bool {
 	}
 	ip := net.ParseIP(ipStr)
 	return ip != nil
+}
+
+// isValidBareIP reports whether ipStr parses as a single IP address with no
+// network prefix. Unlike isValidIP, this rejects CIDR notation (e.g.
+// "169.254.128.7/17"): GatewayIPAddress and IPSubnet.IPAddress are always
+// expected to carry a bare address, and silently accepting a prefixed value
+// here would let it pass validation while still being unusable (or
+// double-prefixed) by downstream consumers that expect a bare address.
+func isValidBareIP(ipStr string) bool {
+	_, err := netip.ParseAddr(ipStr)
+	return err == nil
+}
+
+// ValidateIPConfigurationAddresses validates the GatewayIPAddress and
+// IPSubnet.IPAddress fields of an IPConfiguration, requiring bare IP
+// addresses (no CIDR prefix). msgPrefix is prepended to error messages so
+// callers validating LocalIPConfiguration vs. IPConfiguration can produce
+// distinguishable messages (e.g. "LocalIPConfiguration "). It is shared
+// between CreateNetworkContainerRequest.Validate() (ingestion) and any other
+// code path (e.g. CreateHostNCApipaEndpoint, or the Windows loopback adapter
+// creation in cns/networkcontainers) that consumes a goal-state
+// IPConfiguration without necessarily satisfying the stricter, full request
+// validation (NC ID format, etc.) that some legitimately-stored requests
+// (e.g. NodeSubnet NCs) do not meet.
+func ValidateIPConfigurationAddresses(c IPConfiguration, msgPrefix string) error {
+	if c.GatewayIPAddress != "" && !isValidBareIP(c.GatewayIPAddress) {
+		return errors.Wrapf(ErrInvalidIP, "%sGatewayIPAddress %s is not a valid ip address", msgPrefix, c.GatewayIPAddress)
+	}
+	if c.IPSubnet.IPAddress != "" && !isValidBareIP(c.IPSubnet.IPAddress) {
+		return errors.Wrapf(ErrInvalidIP, "%sPrimaryIPAddress %s is not a valid ip address", msgPrefix, c.IPSubnet.IPAddress)
+	}
+	return nil
 }
 
 // CreateNetworkContainerRequest implements fmt.Stringer for logging

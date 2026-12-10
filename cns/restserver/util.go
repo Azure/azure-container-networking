@@ -119,6 +119,7 @@ func (service *HTTPRestService) restoreState() error {
 			}
 		} else {
 			logger.Printf("[Azure CNS]  Restored state, %+v\n", service.state) //nolint:staticcheck // TODO: migrate to zap
+			service.sanitizeRestoredLocalIPConfigurations()
 		}
 	}
 
@@ -149,6 +150,25 @@ func (service *HTTPRestService) restoreState() error {
 		}
 	}
 	return nil
+}
+
+// sanitizeRestoredLocalIPConfigurations clears any LocalIPConfiguration restored from the on-disk
+// state file that fails address validation. Restored goal state is never re-validated by
+// CreateNetworkContainerRequest.Validate() (it may have been written by an older CNS build that
+// predates that check, or planted directly in the state file), and LocalIPConfiguration is consumed
+// by several readers beyond the host-NC APIPA endpoint handler (e.g. shared response paths returned
+// to clients, and the Windows loopback adapter command boundary). Sanitizing once here, right after
+// restore, protects every such reader instead of relying on each call site to re-validate.
+func (service *HTTPRestService) sanitizeRestoredLocalIPConfigurations() {
+	for ncID := range service.state.ContainerStatus {
+		status := service.state.ContainerStatus[ncID]
+		local := status.CreateNetworkContainerRequest.LocalIPConfiguration
+		if err := cns.ValidateIPConfigurationAddresses(local, "LocalIPConfiguration "); err != nil {
+			logger.Errorf("[Azure CNS] Restored NC %s has invalid LocalIPConfiguration, clearing it: %v", ncID, err) //nolint:staticcheck // TODO: migrate to zap
+			status.CreateNetworkContainerRequest.LocalIPConfiguration = cns.IPConfiguration{}
+			service.state.ContainerStatus[ncID] = status
+		}
+	}
 }
 
 func (service *HTTPRestService) saveNetworkContainerGoalState(req cns.CreateNetworkContainerRequest) (types.ResponseCode, string) { //nolint // legacy
