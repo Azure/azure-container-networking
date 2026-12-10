@@ -2540,8 +2540,10 @@ func TestCreateHostNCApipaEndpointDisabledViaConfig(t *testing.T) {
 	svc.SetOption(acncommon.OptDisableHostNCApipaEndpointCreate, true)
 	defer svc.SetOption(acncommon.OptDisableHostNCApipaEndpointCreate, false)
 
-	json.NewEncoder(&body).Encode(createHostReq)
-	req, err = http.NewRequest(http.MethodPost, cns.CreateHostNCApipaEndpointPath, &body)
+	if err = json.NewEncoder(&body).Encode(createHostReq); err != nil { //nolint:musttag // CreateHostNCApipaEndpointRequest uses its existing Go field name as the JSON key
+		t.Fatal(err)
+	}
+	req, err = http.NewRequestWithContext(context.TODO(), http.MethodPost, cns.CreateHostNCApipaEndpointPath, &body)
 	if err != nil {
 		t.Fatal(err)
 	}
