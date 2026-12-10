@@ -119,7 +119,7 @@ func (service *HTTPRestService) restoreState() error {
 			}
 		} else {
 			logger.Printf("[Azure CNS]  Restored state, %+v\n", service.state) //nolint:staticcheck // TODO: migrate to zap
-			service.sanitizeRestoredLocalIPConfigurations()
+			service.logInvalidRestoredLocalIPConfigurations()
 		}
 	}
 
@@ -152,21 +152,22 @@ func (service *HTTPRestService) restoreState() error {
 	return nil
 }
 
-// sanitizeRestoredLocalIPConfigurations clears any LocalIPConfiguration restored from the on-disk
-// state file that fails address validation. Restored goal state is never re-validated by
-// CreateNetworkContainerRequest.Validate() (it may have been written by an older CNS build that
-// predates that check, or planted directly in the state file), and LocalIPConfiguration is consumed
-// by several readers beyond the host-NC APIPA endpoint handler (e.g. shared response paths returned
-// to clients, and the Windows loopback adapter command boundary). Sanitizing once here, right after
-// restore, protects every such reader instead of relying on each call site to re-validate.
-func (service *HTTPRestService) sanitizeRestoredLocalIPConfigurations() {
+// logInvalidRestoredLocalIPConfigurations logs (without mutating) any LocalIPConfiguration restored
+// from the on-disk state file that fails address validation. Restored goal state is never re-validated
+// by CreateNetworkContainerRequest.Validate() (it may have been written by an older CNS build that
+// predates that check, or planted directly in the state file). We deliberately do not sanitize or clear
+// the stored value here: doing so for just one invalid field (e.g. the gateway) would also destroy an
+// otherwise-valid sibling field (e.g. the subnet), and an all-empty LocalIPConfiguration passes
+// ValidateIPConfigurationAddresses trivially (every check is skipped for empty fields), silently
+// exposing a zeroed-but-"valid" configuration to callers. Rejecting use of an invalid
+// LocalIPConfiguration is instead enforced at each point that actually consumes it (e.g.
+// CreateHostNCApipaEndpoint, and the Windows loopback adapter command boundary in
+// cns/networkcontainers), which re-validate the untouched, original goal state before use.
+func (service *HTTPRestService) logInvalidRestoredLocalIPConfigurations() {
 	for ncID := range service.state.ContainerStatus {
-		status := service.state.ContainerStatus[ncID]
-		local := status.CreateNetworkContainerRequest.LocalIPConfiguration
-		if err := cns.ValidateIPConfigurationAddresses(local, "LocalIPConfiguration "); err != nil {
-			logger.Errorf("[Azure CNS] Restored NC %s has invalid LocalIPConfiguration, clearing it: %v", ncID, err) //nolint:staticcheck // TODO: migrate to zap
-			status.CreateNetworkContainerRequest.LocalIPConfiguration = cns.IPConfiguration{}
-			service.state.ContainerStatus[ncID] = status
+		local := service.state.ContainerStatus[ncID].CreateNetworkContainerRequest.LocalIPConfiguration
+		if err := cns.ValidateIPConfigurationAddresses(local, "LocalIPConfiguration"); err != nil {
+			logger.Errorf("[Azure CNS] Restored NC %s has invalid LocalIPConfiguration: %v", ncID, err) //nolint:staticcheck // TODO: migrate to zap
 		}
 	}
 }
