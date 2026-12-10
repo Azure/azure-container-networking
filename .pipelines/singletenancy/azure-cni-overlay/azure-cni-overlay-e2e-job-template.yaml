@@ -1,7 +1,7 @@
 parameters:
   - name: clusterCreateRetries
     type: number
-    default: 0
+    default: 2
   - name: testBundle
     type: string
     default: full

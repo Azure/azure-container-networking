@@ -1,5 +1,5 @@
 parameters:
-  clusterCreateRetries: 0
+  clusterCreateRetries: 2
   testBundle: full
   use1ESPublishTask: false
   name: ""
