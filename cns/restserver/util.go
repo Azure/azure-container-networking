@@ -720,7 +720,17 @@ func buildNetworkContainerResponses(ncIDs []string, containerStatus map[string]c
 			NetworkInterfaceInfo:       savedReq.NetworkInterfaceInfo,
 		}
 
-		if checkVFPStatus && !status.VfpUpdateComplete {
+		if err := cns.ValidateIPConfigurationAddresses(savedReq.LocalIPConfiguration, "LocalIPConfiguration"); err != nil {
+			// Restored LocalIPConfiguration is never re-validated on load (see
+			// logInvalidRestoredLocalIPConfigurations); surface the failure here instead of
+			// handing a malformed/malicious value to callers (e.g. Linux clients receiving this
+			// response via GetNetworkContainer, or standalone IPAM's host-NC APIPA allocation path)
+			// as if it were a usable configuration.
+			response.Response = cns.Response{
+				ReturnCode: types.InvalidRequest,
+				Message:    fmt.Sprintf("NetworkContainer has an invalid stored LocalIPConfiguration: %v", err),
+			}
+		} else if checkVFPStatus && !status.VfpUpdateComplete {
 			response.Response = cns.Response{
 				ReturnCode: types.NetworkContainerVfpProgramPending,
 				Message:    "NetworkContainer VFP programming is pending",

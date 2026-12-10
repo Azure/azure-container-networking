@@ -2598,7 +2598,7 @@ func TestCreateHostNCApipaEndpointAcceptsStoredNonUUIDNetworkContainerID(t *test
 			// deterministic and independent of whatever shared APIPA network state happens to exist
 			// on the machine running it.
 			LocalIPConfiguration: cns.IPConfiguration{
-				GatewayIPAddress: "169.254.0.1",
+				GatewayIPAddress: validLocalGatewayIP,
 			},
 		},
 	}

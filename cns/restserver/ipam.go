@@ -213,6 +213,20 @@ func (service *HTTPRestService) requestIPConfigHandlerHelperStandalone(ctx conte
 		}
 		podIPInfoList = append(podIPInfoList, podIPInfo)
 		if resp[i].AllowHostToNCCommunication || resp[i].AllowNCToHostCommunication {
+			// Standalone IPAM builds apipaPodIPInfo directly from resp[i].LocalIPConfiguration below.
+			// Restored LocalIPConfiguration is never re-validated on load, so re-validate it here before
+			// trusting it: otherwise an invalid stored value (e.g. one with a CIDR prefix or injected
+			// shell metacharacters) would be returned to the caller as a seemingly successful APIPA
+			// allocation instead of being rejected.
+			if validateErr := cns.ValidateIPConfigurationAddresses(resp[i].LocalIPConfiguration, "LocalIPConfiguration"); validateErr != nil {
+				return &cns.IPConfigsResponse{
+					Response: cns.Response{
+						ReturnCode: types.InvalidRequest,
+						Message: fmt.Sprintf("AllocateIPConfig failed: network container %s has an invalid stored "+
+							"LocalIPConfiguration: %v", resp[i].NetworkContainerID, validateErr),
+					},
+				}, fmt.Errorf("network container %s has invalid LocalIPConfiguration: %w", resp[i].NetworkContainerID, validateErr)
+			}
 			apipaIndex = i
 		}
 	}
