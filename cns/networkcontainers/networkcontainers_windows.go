@@ -141,8 +141,8 @@ func createOrUpdateWithOperation(adapterName string, ipConfig cns.IPConfiguratio
 	// whether the caller already validated it: this guards every current and future caller (e.g.
 	// CreateLoopbackAdapter is reached both from fresh NC creation and from the host-NC APIPA endpoint
 	// path with goal state that may have been restored from disk without re-validation).
-	if err := cns.ValidateIPConfigurationAddresses(ipConfig, ""); err != nil {
-		return fmt.Errorf("[Azure CNS] invalid IPConfiguration for loopback adapter: %w", err)
+	if validateErr := cns.ValidateIPConfigurationAddresses(ipConfig, ""); validateErr != nil {
+		return fmt.Errorf("[Azure CNS] invalid IPConfiguration for loopback adapter: %w", validateErr)
 	}
 
 	ipv4AddrCidr := fmt.Sprintf("%v/%d", ipConfig.IPSubnet.IPAddress, ipConfig.IPSubnet.PrefixLength)
