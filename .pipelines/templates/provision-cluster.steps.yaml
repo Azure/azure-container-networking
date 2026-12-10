@@ -1,4 +1,5 @@
 parameters:
+  clusterCreateRetries: 0
   script: ""
   displayName: ""
   name: ""
@@ -10,8 +11,7 @@ steps:
     displayName: Prepare private AKS provisioning CLI
 
   - task: AzureCLI@2
-    ${{ if and(parameters.staggerAKSCreate, eq(variables['CLUSTER_CREATE_RETRY_ON_FAILURE'], 'true')) }}:
-      retryCountOnTaskFailure: 2
+    retryCountOnTaskFailure: ${{ parameters.clusterCreateRetries }}
     ${{ if ne(parameters.name, '') }}:
       name: ${{ parameters.name }}
     displayName: ${{ parameters.displayName }}
