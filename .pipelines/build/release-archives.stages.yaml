@@ -1,0 +1,57 @@
+parameters:
+- name: buildPodNsgController
+  type: boolean
+  default: false
+
+stages:
+- stage: archives
+  displayName: Package signed release binaries
+  dependsOn:
+  - setup
+  - build
+  variables:
+    CNI_VERSION: $[ stageDependencies.setup.env.outputs['EnvironmentalVariables.cniVersion'] ]
+    POD_NSG_CONTROLLER_VERSION: $[ stageDependencies.setup.env.outputs['ReleaseSources.podNsgControllerVersion'] ]
+  jobs:
+  - job: package
+    pool:
+      type: linux
+    strategy:
+      matrix:
+        cni_amd64:
+          COMPONENT: cni
+          ARCH: amd64
+          VERSION: $(CNI_VERSION)
+        cni_arm64:
+          COMPONENT: cni
+          ARCH: arm64
+          VERSION: $(CNI_VERSION)
+        ${{ if parameters.buildPodNsgController }}:
+          controller_amd64:
+            COMPONENT: pod-nsg-controller
+            ARCH: amd64
+            VERSION: $(POD_NSG_CONTROLLER_VERSION)
+          controller_arm64:
+            COMPONENT: pod-nsg-controller
+            ARCH: arm64
+            VERSION: $(POD_NSG_CONTROLLER_VERSION)
+    variables:
+      ob_outputDirectory: $(Build.ArtifactStagingDirectory)/out
+      ob_artifactSuffix: _$(COMPONENT)_$(ARCH)
+      ob_git_checkout: false
+    steps:
+    - task: DownloadPipelineArtifact@2
+      inputs:
+        artifact: drop_setup_env_source
+        targetPath: $(Pipeline.Workspace)/source
+    - task: DownloadPipelineArtifact@2
+      inputs:
+        artifact: drop_build_pkg_linux_$(ARCH)_$(COMPONENT)
+        targetPath: $(Pipeline.Workspace)/package
+        patterns: bin/*
+    - bash: bash "$(Pipeline.Workspace)/source/.pipelines/build/scripts/package-release-archive.sh"
+      displayName: Archive signed payload without rebuilding
+      env:
+        SOURCE_DIR: $(Pipeline.Workspace)/source
+        PACKAGE_DIR: $(Pipeline.Workspace)/package
+        OUT_DIR: $(ob_outputDirectory)
