@@ -3407,6 +3407,42 @@ func TestIPAMGetStandaloneSWIFTv2SkipsVFPPendingRetry(t *testing.T) {
 	require.Less(t, time.Since(start), vfpPendingRetryInterval, "SwiftV2 IPAM waited on the VFP pending retry")
 }
 
+// TestRequestIPConfigHandlerHelperStandaloneRejectsInvalidLocalIPConfiguration guards against standalone
+// IPAM returning a host-NC APIPA allocation built from a stored LocalIPConfiguration that fails address
+// validation (e.g. restored from an older CNS build, or planted directly in the state file). Without this
+// check, an invalid/malicious value would be handed back to the caller as if it were a usable
+// configuration instead of being rejected.
+func TestRequestIPConfigHandlerHelperStandaloneRejectsInvalidLocalIPConfiguration(t *testing.T) {
+	svc := getTestService(cns.ServiceFabric)
+	setupMockNMAgent(t, svc, &fakes.NMAgentClientFake{
+		GetNCVersionListF: func(_ context.Context) (nma.NCVersionList, error) { return nma.NCVersionList{}, nil },
+	})
+
+	orchestratorContext, err := testPod1Info.OrchestratorContext()
+	require.NoError(t, err)
+	createAndSaveMockNCRequest(t, svc, testNCID, orchestratorContext, testIP1, "10.0.0.1", "00:00:00:00:00:00")
+
+	svc.Lock()
+	status := svc.state.ContainerStatus[testNCID]
+	status.CreateNetworkContainerRequest.AllowHostToNCCommunication = true
+	status.CreateNetworkContainerRequest.LocalIPConfiguration = cns.IPConfiguration{
+		GatewayIPAddress: "169.254.128.7/17",
+	}
+	svc.state.ContainerStatus[testNCID] = status
+	svc.Unlock()
+
+	resp, err := svc.requestIPConfigHandlerHelperStandalone(context.TODO(), cns.IPConfigsRequest{
+		DesiredIPAddresses:  []string{testIP1},
+		OrchestratorContext: orchestratorContext,
+		PodInterfaceID:      testPod1Info.InterfaceID(),
+		InfraContainerID:    testPod1Info.InfraContainerID(),
+	})
+
+	require.Error(t, err)
+	assert.Equal(t, types.InvalidRequest, resp.Response.ReturnCode,
+		"an invalid stored LocalIPConfiguration must not be returned as a successful host-NC APIPA allocation")
+}
+
 func setupMockNMAgent(t *testing.T, svc *HTTPRestService, mockNMAgent *fakes.NMAgentClientFake) {
 	t.Helper()
 	t.Log("Started mock NMAgent")
