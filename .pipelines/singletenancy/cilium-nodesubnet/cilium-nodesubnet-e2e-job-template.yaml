@@ -1,4 +1,7 @@
 parameters:
+  - name: clusterCreateRetries
+    type: number
+    default: 0
   - name: testBundle
     type: string
     default: full
@@ -76,6 +79,7 @@ stages:
         steps:
           - template: ../../templates/create-cluster-steps.yaml
             parameters:
+              clusterCreateRetries: ${{ parameters.clusterCreateRetries }}
               clusterType: ${{ parameters.clusterType }}
               clusterName: ${{ parameters.clusterName }}-$(commitID)
               vmSize: ${{ parameters.vmSize }}

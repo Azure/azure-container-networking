@@ -1,4 +1,5 @@
 parameters:
+  clusterCreateRetries: 0
   testBundle: full
   use1ESPublishTask: false
   name: ""
@@ -43,6 +44,7 @@ stages:
         steps:
           - template: ../../templates/create-cluster-steps.yaml
             parameters:
+              clusterCreateRetries: ${{ parameters.clusterCreateRetries }}
               clusterType: ${{ parameters.clusterType }}
               clusterName: ${{ parameters.clusterName }}-$(commitID)
               vmSize: ${{ parameters.vmSize }}
