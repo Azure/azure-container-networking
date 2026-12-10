@@ -823,8 +823,10 @@ func main() {
 		if cnsconfig.UseHTTPS {
 			config.TLSSettings = localtls.TlsSettings{
 				TLSSubjectName:                     cnsconfig.TLSSubjectName,
+				TLSCAFilePath:                      cnsconfig.TLSCAFilePath,
 				TLSCertificatePath:                 cnsconfig.TLSCertificatePath,
 				TLSPort:                            cnsconfig.TLSPort,
+				TLSBindAddress:                     cnsconfig.TLSBindAddress,
 				KeyVaultURL:                        cnsconfig.KeyVaultSettings.URL,
 				KeyVaultCertificateName:            cnsconfig.KeyVaultSettings.CertificateName,
 				MSIResourceID:                      cnsconfig.MSISettings.ResourceID,

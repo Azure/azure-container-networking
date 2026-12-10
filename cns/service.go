@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 
 	"github.com/Azure/azure-container-networking/cns/common"
@@ -104,11 +105,11 @@ func (service *Service) AddListener(config *common.ServiceConfig) error {
 
 	// only use TLS connection for DNC/CNS listener:
 	if config.TLSSettings.TLSPort != "" {
-		// listener.URL.Host will always be hostname:port, passed in to CNS via CNS command
-		// else it will default to localhost
-		// extract hostname and override tls port.
-		hostParts := strings.Split(nodeListener.URL.Host, ":")
-		tlsAddress := net.JoinHostPort(hostParts[0], config.TLSSettings.TLSPort)
+		tlsHost := nodeListener.URL.Hostname()
+		if config.TLSSettings.TLSBindAddress != "" {
+			tlsHost = config.TLSSettings.TLSBindAddress
+		}
+		tlsAddress := net.JoinHostPort(tlsHost, config.TLSSettings.TLSPort)
 
 		// Start the listener and HTTP and HTTPS server.
 		tlsConfig, err := getTLSConfig(config.TLSSettings, config.ErrChan) //nolint
@@ -243,7 +244,12 @@ func getTLSConfigFromFile(tlsSettings localtls.TlsSettings) (*tls.Config, error)
 	}
 
 	if tlsSettings.UseMTLS {
-		rootCAs, err := mtlsRootCAsFromCertificate(&tlsCert)
+		var rootCAs *x509.CertPool
+		if tlsSettings.TLSCAFilePath != "" {
+			rootCAs, err = mtlsRootCAsFromFile(tlsSettings.TLSCAFilePath)
+		} else {
+			rootCAs, err = mtlsRootCAsFromCertificate(&tlsCert)
+		}
 		if err != nil {
 			return nil, errors.Wrap(err, "failed to get root CAs for configuring mTLS")
 		}
@@ -312,6 +318,18 @@ func getTLSConfigFromKeyVault(tlsSettings localtls.TlsSettings, errChan chan<- e
 	logger.Debugf("TLS configured successfully from KV: %+v", tlsSettings)
 
 	return &tlsConfig, nil
+}
+
+func mtlsRootCAsFromFile(path string) (*x509.CertPool, error) {
+	caPEM, err := os.ReadFile(path)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to read mTLS CA file")
+	}
+	rootCAs := x509.NewCertPool()
+	if !rootCAs.AppendCertsFromPEM(caPEM) {
+		return nil, errors.New("mTLS CA file contains no valid PEM certificates")
+	}
+	return rootCAs, nil
 }
 
 // Given a TLS cert, return the root CAs

@@ -114,6 +114,52 @@ func TestReadConfigFromFile(t *testing.T) {
 	}
 }
 
+func TestReadTLSCAFilePath(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		config string
+		want   string
+	}{
+		{name: "omitted", config: `{}`},
+		{name: "empty", config: `{"TLSCAFilePath": ""}`},
+		{name: "configured", config: `{"TLSCAFilePath": "/test/ca.pem"}`, want: "/test/ca.pem"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), defaultConfigName)
+			require.NoError(t, os.WriteFile(path, []byte(test.config), 0o600))
+			config, err := readConfigFromFile(path)
+			require.NoError(t, err)
+			require.Equal(t, test.want, config.TLSCAFilePath)
+			SetCNSConfigDefaults(config)
+			require.Equal(t, test.want, config.TLSCAFilePath)
+		})
+	}
+}
+
+func TestReadTLSBindAddress(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		config string
+		want   string
+	}{
+		{name: "address absent", config: `{}`},
+		{name: "address empty", config: `{"TLSBindAddress": ""}`},
+		{name: "IPv4 address", config: `{"TLSBindAddress": "10.0.0.4"}`, want: "10.0.0.4"},
+		{name: "IPv6 address", config: `{"TLSBindAddress": "::1"}`, want: "::1"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), defaultConfigName)
+			require.NoError(t, os.WriteFile(path, []byte(test.config), 0o600))
+			config, err := readConfigFromFile(path)
+			require.NoError(t, err)
+			require.Equal(t, test.want, config.TLSBindAddress)
+			SetCNSConfigDefaults(config)
+			require.Equal(t, test.want, config.TLSBindAddress)
+			require.False(t, config.UseHTTPS)
+		})
+	}
+}
+
 func TestSetTelemetrySettingDefaults(t *testing.T) {
 	tests := []struct {
 		name string

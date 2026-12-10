@@ -57,8 +57,10 @@ type CNSConfig struct {
 	SyncHostNCTimeoutMs             int
 	SyncHostNCVersionIntervalMs     int
 	TLSCertificatePath              string
+	TLSCAFilePath                   string
 	TLSEndpoint                     string
 	TLSPort                         string
+	TLSBindAddress                  string
 	TLSSubjectName                  string
 	TelemetrySettings               TelemetrySettings
 	UseHTTPS                        bool

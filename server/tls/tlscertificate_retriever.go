@@ -7,8 +7,10 @@ import "time"
 // TlsSettings - Details related to the TLS certificate.
 type TlsSettings struct {
 	TLSSubjectName                     string
+	TLSCAFilePath                      string
 	TLSCertificatePath                 string
 	TLSPort                            string
+	TLSBindAddress                     string
 	KeyVaultURL                        string
 	KeyVaultCertificateName            string
 	MSIResourceID                      string
