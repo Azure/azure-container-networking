@@ -1,5 +1,5 @@
 parameters:
-  clusterCreateRetries: 0
+  clusterCreateRetries: 2
   use1ESPublishTask: false
   name: ""
   displayName: ""
