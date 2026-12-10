@@ -48,10 +48,7 @@ type CNSConfig struct {
 	// (create allowed, i.e. unchanged behavior) by default, for any deployment that relies on
 	// host<->NC communication (e.g. legacy SwiftV1 Windows multitenancy, or other NC types such as
 	// AzureContainerInstance that may still depend on it). Set to true only for deployments that
-	// have confirmed they do not need it, to reduce default attack/exposure surface. CRD-based
-	// deployments (ChannelMode == CRD, e.g. AKS BYOCNI/overlay) never need host<->NC APIPA
-	// communication, so CNS disables the create API for them automatically regardless of this
-	// setting; this field only matters for other ChannelModes.
+	// have confirmed they do not need it, to reduce default attack/exposure surface.
 	DisableHostNCApipaEndpointCreate bool
 	VFPPendingRetryTimeoutMs         int
 	EnableSwiftV1DualStack           bool

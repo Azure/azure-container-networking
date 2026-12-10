@@ -110,8 +110,7 @@ const (
 	// Disable only the host-NC APIPA endpoint *create* API (CreateHostNCApipaEndpoint). The delete API
 	// is left unaffected so any already-created endpoints can still be cleaned up. Enabled (create
 	// allowed) by default to preserve existing behavior; set true only once a deployment has confirmed
-	// it does not rely on host<->NC communication. CNS additionally sets this true automatically for
-	// CRD-based deployments, regardless of config, since they never rely on host<->NC communication.
+	// it does not rely on host<->NC communication.
 	OptDisableHostNCApipaEndpointCreate = "disable-hostnc-apipa-endpoint-create"
 
 	// How long CNS re-checks NMAgent before returning VFP programming pending. 0 value disables this.
