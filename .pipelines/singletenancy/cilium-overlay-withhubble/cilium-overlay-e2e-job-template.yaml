@@ -1,4 +1,5 @@
 parameters:
+  clusterCreateRetries: 0
   use1ESPublishTask: false
   name: ""
   displayName: ""
@@ -38,6 +39,7 @@ stages:
         steps:
           - template: ../../templates/create-cluster-steps.yaml
             parameters:
+              clusterCreateRetries: ${{ parameters.clusterCreateRetries }}
               clusterType: ${{ parameters.clusterType }}
               clusterName: ${{ parameters.clusterName }}-$(commitID)
               vmSize: ${{ parameters.vmSize }}

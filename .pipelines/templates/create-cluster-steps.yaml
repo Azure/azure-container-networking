@@ -1,4 +1,5 @@
 parameters:
+  clusterCreateRetries: 0
   clusterType: ""
   clusterName: "" # Recommended to pass in unique identifier
   vmSize: ""
@@ -12,8 +13,7 @@ parameters:
 
 steps:
   - task: AzureCLI@2
-    ${{ if eq(variables['CLUSTER_CREATE_RETRY_ON_FAILURE'], 'true') }}:
-      retryCountOnTaskFailure: 2
+    retryCountOnTaskFailure: ${{ parameters.clusterCreateRetries }}
     inputs:
       azureSubscription: $(BUILD_VALIDATIONS_SERVICE_CONNECTION)
       scriptLocation: "inlineScript"
