@@ -288,3 +288,44 @@ func TestBuildAndCreateNodeInfo_MultiTenantCRD(t *testing.T) {
 		})
 	}
 }
+
+func TestShouldDisableHostNCApipaEndpointCreate(t *testing.T) {
+	tests := []struct {
+		name              string
+		configuredDisable bool
+		channelMode       string
+		want              bool
+	}{
+		{
+			name:              "CRD mode auto-disables even when config is false",
+			configuredDisable: false,
+			channelMode:       cns.CRD,
+			want:              true,
+		},
+		{
+			name:              "CRD mode stays disabled when config is also true",
+			configuredDisable: true,
+			channelMode:       cns.CRD,
+			want:              true,
+		},
+		{
+			name:              "non-CRD mode preserves config false",
+			configuredDisable: false,
+			channelMode:       cns.Direct,
+			want:              false,
+		},
+		{
+			name:              "non-CRD mode preserves config true",
+			configuredDisable: true,
+			channelMode:       cns.Direct,
+			want:              true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := shouldDisableHostNCApipaEndpointCreate(tt.configuredDisable, tt.channelMode)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}

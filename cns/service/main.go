@@ -387,6 +387,14 @@ func printVersion() {
 	fmt.Printf("Version %v\n", version)
 }
 
+// shouldDisableHostNCApipaEndpointCreate reports whether the host-NC APIPA endpoint create API
+// (CreateHostNCApipaEndpoint) should be disabled, given the config's explicit setting and the
+// deployment's ChannelMode. CRD-based deployments never rely on host<->NC APIPA communication, so
+// the create API is disabled for them automatically regardless of configuredDisable.
+func shouldDisableHostNCApipaEndpointCreate(configuredDisable bool, channelMode string) bool {
+	return configuredDisable || channelMode == cns.CRD
+}
+
 // NodeInterrogator is functionality necessary to read information about nodes.
 // It is intended to be strictly read-only.
 type NodeInterrogator interface {
@@ -820,7 +828,8 @@ func main() {
 	httpRemoteRestService.SetOption(acn.OptManageEndpointState, cnsconfig.ManageEndpointState)
 	httpRemoteRestService.SetOption(acn.OptEnableStaleHNSCleanupOnNCCreate, cnsconfig.EnableStaleHNSCleanupOnNCCreate)
 	httpRemoteRestService.SetOption(acn.OptVFPPendingRetryTimeoutMs, cnsconfig.VFPPendingRetryTimeoutMs)
-	httpRemoteRestService.SetOption(acn.OptDisableHostNCApipaEndpointCreate, cnsconfig.DisableHostNCApipaEndpointCreate)
+	httpRemoteRestService.SetOption(acn.OptDisableHostNCApipaEndpointCreate,
+		shouldDisableHostNCApipaEndpointCreate(cnsconfig.DisableHostNCApipaEndpointCreate, config.ChannelMode))
 
 	// Create default ext network if commandline option is set
 	if len(strings.TrimSpace(createDefaultExtNetworkType)) > 0 {
