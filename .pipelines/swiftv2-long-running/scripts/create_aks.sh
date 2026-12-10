@@ -167,9 +167,6 @@ for i in $(seq 1 "$CLUSTER_COUNT"); do
         AUTOUPGRADE=$AUTOUPGRADE_CHANNEL \
         NODEUPGRADE=$NODE_OS_UPGRADE_CHANNEL
       wait_for_provisioning "$RG" "$CLUSTER_NAME"
-
-      vnet_id=$(az network vnet show -g "$RG" --name "$CLUSTER_NAME" --query id -o tsv)
-      stamp_vnet "$vnet_id"
     fi
 
     # Add high-NIC nodepool if it doesn't exist
@@ -177,6 +174,10 @@ for i in $(seq 1 "$CLUSTER_COUNT"); do
     if [[ -n "$NPLINUX_EXISTS" ]]; then
       echo "Nodepool nplinux already exists on $CLUSTER_NAME (state: $NPLINUX_EXISTS). Skipping."
     else
+      # Stamp here rather than right after creation so a run that died between
+      # creating the cluster and adding nplinux still stamps the vnet on retry.
+      vnet_id=$(az network vnet show -g "$RG" --name "$CLUSTER_NAME" --query id -o tsv)
+      stamp_vnet "$vnet_id"
       make -C ./hack/aks linux-swiftv2-nodepool-up \
         AZCLI=az REGION=$LOCATION \
         GROUP=$RG \
