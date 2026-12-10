@@ -166,7 +166,7 @@ func (req *CreateNetworkContainerRequest) Validate() error {
 	// LocalIPConfiguration.GatewayIPAddress is used for the host-NC APIPA endpoint and is passed as a literal
 	// argument to an external command on Windows (see hnsclient.CreateHostNCApipaEndpoint); it must be validated
 	// the same way as IPConfiguration.GatewayIPAddress to prevent command injection via an unvalidated value.
-	if err := ValidateIPConfigurationAddresses(req.LocalIPConfiguration, "LocalIPConfiguration "); err != nil {
+	if err := ValidateIPConfigurationAddresses(req.LocalIPConfiguration, "LocalIPConfiguration"); err != nil {
 		return err
 	}
 	return nil
@@ -182,33 +182,42 @@ func isValidIP(ipStr string) bool {
 }
 
 // isValidBareIP reports whether ipStr parses as a single IP address with no
-// network prefix. Unlike isValidIP, this rejects CIDR notation (e.g.
-// "169.254.128.7/17"): GatewayIPAddress and IPSubnet.IPAddress are always
-// expected to carry a bare address, and silently accepting a prefixed value
-// here would let it pass validation while still being unusable (or
-// double-prefixed) by downstream consumers that expect a bare address.
+// network prefix and no zone identifier. Unlike isValidIP, this rejects CIDR
+// notation (e.g. "169.254.128.7/17"): GatewayIPAddress and IPSubnet.IPAddress
+// are always expected to carry a bare address, and silently accepting a
+// prefixed value here would let it pass validation while still being unusable
+// (or double-prefixed) by downstream consumers that expect a bare address.
+// Zone identifiers (e.g. "fe80::1%eth0") are also rejected: net/netip does not
+// restrict the characters allowed in a zone, so a crafted zone string (e.g.
+// "fe80::1%1&calc.exe&rem") would otherwise parse successfully and round-trip
+// unchanged through Addr.String() into a downstream shell command.
 func isValidBareIP(ipStr string) bool {
-	_, err := netip.ParseAddr(ipStr)
-	return err == nil
+	addr, err := netip.ParseAddr(ipStr)
+	return err == nil && addr.Zone() == ""
 }
 
 // ValidateIPConfigurationAddresses validates the GatewayIPAddress and
 // IPSubnet.IPAddress fields of an IPConfiguration, requiring bare IP
-// addresses (no CIDR prefix). msgPrefix is prepended to error messages so
-// callers validating LocalIPConfiguration vs. IPConfiguration can produce
-// distinguishable messages (e.g. "LocalIPConfiguration "). It is shared
-// between CreateNetworkContainerRequest.Validate() (ingestion) and any other
-// code path (e.g. CreateHostNCApipaEndpoint, or the Windows loopback adapter
-// creation in cns/networkcontainers) that consumes a goal-state
-// IPConfiguration without necessarily satisfying the stricter, full request
-// validation (NC ID format, etc.) that some legitimately-stored requests
-// (e.g. NodeSubnet NCs) do not meet.
-func ValidateIPConfigurationAddresses(c IPConfiguration, msgPrefix string) error {
+// addresses (no CIDR prefix, no zone). configName identifies the
+// configuration being validated (e.g. "LocalIPConfiguration") and is used,
+// together with a separating space, to produce distinguishable error
+// messages for callers validating LocalIPConfiguration vs. IPConfiguration.
+// It is shared between CreateNetworkContainerRequest.Validate() (ingestion)
+// and any other code path (e.g. CreateHostNCApipaEndpoint, or the Windows
+// loopback adapter creation in cns/networkcontainers) that consumes a
+// goal-state IPConfiguration without necessarily satisfying the stricter,
+// full request validation (NC ID format, etc.) that some legitimately-stored
+// requests (e.g. NodeSubnet NCs) do not meet.
+func ValidateIPConfigurationAddresses(c IPConfiguration, configName string) error {
+	prefix := configName
+	if prefix != "" {
+		prefix += " "
+	}
 	if c.GatewayIPAddress != "" && !isValidBareIP(c.GatewayIPAddress) {
-		return errors.Wrapf(ErrInvalidIP, "%sGatewayIPAddress %s is not a valid ip address", msgPrefix, c.GatewayIPAddress)
+		return errors.Wrapf(ErrInvalidIP, "%sGatewayIPAddress %s is not a valid ip address", prefix, c.GatewayIPAddress)
 	}
 	if c.IPSubnet.IPAddress != "" && !isValidBareIP(c.IPSubnet.IPAddress) {
-		return errors.Wrapf(ErrInvalidIP, "%sPrimaryIPAddress %s is not a valid ip address", msgPrefix, c.IPSubnet.IPAddress)
+		return errors.Wrapf(ErrInvalidIP, "%sIPSubnet.IPAddress %s is not a valid ip address", prefix, c.IPSubnet.IPAddress)
 	}
 	return nil
 }

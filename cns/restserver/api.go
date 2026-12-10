@@ -1288,7 +1288,7 @@ func (service *HTTPRestService) CreateHostNCApipaEndpoint(w http.ResponseWriter,
 			// (e.g. internally-created NodeSubnet NCs, see internalapi.go validateNetworkContainerRequest)
 			// do not satisfy, and we only need to guard the fields this handler actually consumes.
 			if err = cns.ValidateIPConfigurationAddresses(
-				networkContainerDetails.CreateNetworkContainerRequest.LocalIPConfiguration, "LocalIPConfiguration "); err != nil {
+				networkContainerDetails.CreateNetworkContainerRequest.LocalIPConfiguration, "LocalIPConfiguration"); err != nil {
 				returnMessage = fmt.Sprintf("CreateHostNCApipaEndpoint failed: stored network container "+
 					"configuration failed validation: %v", err)
 				returnCode = types.InvalidRequest

@@ -2591,8 +2591,12 @@ func TestCreateHostNCApipaEndpointAcceptsStoredNonUUIDNetworkContainerID(t *test
 	svc.state.ContainerStatus[ncID] = containerstatus{
 		ID: ncID,
 		CreateNetworkContainerRequest: cns.CreateNetworkContainerRequest{
-			NetworkContainerid:         ncID,
-			AllowNCToHostCommunication: true,
+			NetworkContainerid: ncID,
+			// Both communication flags are left false so a request that gets past validation is
+			// rejected by the "not supported" flag check below, rather than calling into the real
+			// hnsclient.CreateHostNCApipaEndpoint (HNS) implementation. That keeps this test
+			// deterministic and independent of whatever shared APIPA network state happens to exist
+			// on the machine running it.
 			LocalIPConfiguration: cns.IPConfiguration{
 				GatewayIPAddress: "169.254.0.1",
 			},
@@ -2619,7 +2623,12 @@ func TestCreateHostNCApipaEndpointAcceptsStoredNonUUIDNetworkContainerID(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	if createHostNCApipaEndpointResponse.Response.ReturnCode == types.InvalidRequest {
+	// The response code alone (types.InvalidRequest) is ambiguous: both a failed Validate() and the
+	// "not supported" flag check below it return that same code. Assert the specific "not supported"
+	// message instead, which can only be reached once LocalIPConfiguration passed validation.
+	wantMessage := "HostNCApipaEndpoint creation is not supported unless " +
+		"AllowNCToHostCommunication or AllowHostToNCCommunication is set to true"
+	if createHostNCApipaEndpointResponse.Response.Message != wantMessage {
 		t.Errorf("createHostNCApipaEndpoint should not reject a stored request solely for having a non-UUID NetworkContainerID, got response %+v", createHostNCApipaEndpointResponse)
 	}
 }

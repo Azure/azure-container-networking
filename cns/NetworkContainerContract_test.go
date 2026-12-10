@@ -263,6 +263,26 @@ func TestCreateNetworkContainerRequestValidate(t *testing.T) {
 			},
 			wantErr: true,
 		},
+		{
+			name: "invalid local ip configuration gateway with ipv6 zone command injection",
+			req: CreateNetworkContainerRequest{
+				NetworkContainerid: "f47ac10b-58cc-0372-8567-0e02b2c3d479",
+				LocalIPConfiguration: IPConfiguration{
+					GatewayIPAddress: "fe80::1%1&calc.exe&rem",
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "invalid local ip configuration primary ip address with ipv6 zone command injection",
+			req: CreateNetworkContainerRequest{
+				NetworkContainerid: "f47ac10b-58cc-0372-8567-0e02b2c3d479",
+				LocalIPConfiguration: IPConfiguration{
+					IPSubnet: IPSubnet{IPAddress: "fe80::1%1&calc.exe&rem"},
+				},
+			},
+			wantErr: true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
