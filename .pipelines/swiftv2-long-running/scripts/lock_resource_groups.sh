@@ -11,6 +11,24 @@ TAGS="deletion_due_time=$DELETION_DUE_TIME gc_scenario=$PIPELINE_NAME gc_skip=tr
 
 az account set --subscription "$SUBSCRIPTION_ID"
 
+if [[ "${4:-}" == "--remove-managed-locks" ]]; then
+  # List existing clusters before creation, so a failed cluster cannot block cleanup.
+  managed_groups=$(az aks list -g "$RG" \
+    --query "[?name=='aks-1' || name=='aks-2'].nodeResourceGroup" -o tsv)
+  for MC_RG in $managed_groups; do
+    lock_id="/subscriptions/$SUBSCRIPTION_ID/resourceGroups/$MC_RG/providers/Microsoft.Authorization/locks/$LOCK_NAME"
+    lock_ids=$(az lock list --resource-group "$MC_RG" \
+      --query "[?name=='$LOCK_NAME'].id" -o tsv)
+    while IFS= read -r existing_id; do
+      if [[ "${existing_id,,}" == "${lock_id,,}" ]]; then
+        echo "==> Removing lock $LOCK_NAME from managed resource group $MC_RG"
+        az lock delete --name "$LOCK_NAME" --resource-group "$MC_RG"
+      fi
+    done <<< "$lock_ids"
+  done
+  exit 0
+fi
+
 # Tag and lock the main resource group
 echo "==> Tagging resource group $RG"
 az group update -n "$RG" --tags $TAGS 2>/dev/null || true
@@ -37,12 +55,6 @@ for CLUSTER in aks-1 aks-2; do
 
   echo "==> Tagging managed resource group $MC_RG"
   az group update -n "$MC_RG" --tags $TAGS 2>/dev/null || true
-
-  if az lock show --name "$LOCK_NAME" --resource-group "$MC_RG" -o none 2>/dev/null; then
-    echo "==> Removing lock $LOCK_NAME from managed resource group $MC_RG (it blocks AKS upgrades)"
-    az lock delete --name "$LOCK_NAME" --resource-group "$MC_RG" \
-      || echo "##vso[task.logissue type=warning]Could not remove lock $LOCK_NAME from $MC_RG; AKS upgrades may fail."
-  fi
 done
 
 echo "All resource group locks and tags applied."
