@@ -24,6 +24,7 @@ jobs:
         parameters:
           displayName: Cluster - ${{ parameters.clusterType }}
           continueOnError: ${{ contains(parameters.clusterType, 'dualstack') }}
+          staggerAKSCreate: true
           script: |
             if ! [ -z ${K8S_VERSION} ]; then
               echo "Default k8s version, $(make -C ./hack/aks vars | grep K8S | cut -d'=' -f 2), is manually set to ${K8S_VERSION}"

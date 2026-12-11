@@ -1,14 +1,17 @@
 parameters:
+  clusterCreateRetries: 2
   script: ""
   displayName: ""
   name: ""
   continueOnError: false
+  staggerAKSCreate: false
 
 steps:
   - bash: bash .pipelines/templates/install-provisioning-cli.sh
     displayName: Prepare private AKS provisioning CLI
 
   - task: AzureCLI@2
+    retryCountOnTaskFailure: ${{ parameters.clusterCreateRetries }}
     ${{ if ne(parameters.name, '') }}:
       name: ${{ parameters.name }}
     displayName: ${{ parameters.displayName }}
@@ -32,6 +35,19 @@ steps:
         set -e
         test "$(command -v az)" = "$(acnProvisionRoot)/usr/bin/az"
         az account show --output none
+        if ${{ lower(parameters.staggerAKSCreate) }}; then
+          jitter_window="${CLUSTER_CREATE_JITTER_SECONDS:-0}"
+          if ! [[ "$jitter_window" =~ ^[0-9]{1,5}$ ]] || (( 10#$jitter_window > 32768 )); then
+            echo "##vso[task.logissue type=error]CLUSTER_CREATE_JITTER_SECONDS must be an integer from 0 to 32768."
+            exit 1
+          fi
+          jitter_window=$((10#$jitter_window))
+          if (( jitter_window > 0 )); then
+            delay=$((RANDOM % jitter_window))
+            echo "Delaying cluster creation by ${delay}s (window: ${jitter_window}s)."
+            sleep "$delay"
+          fi
+        fi
         ${{ parameters.script }}
 
   - bash: |
