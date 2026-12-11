@@ -100,6 +100,7 @@ func TestReadConfigFromFile(t *testing.T) {
 			path: "testdata/good.json",
 			want: &CNSConfig{
 				ChannelMode:                  "Direct",
+				EnableBoltStateStore:         false,
 				InitializeFromCNI:            true,
 				EnableHomeAZ:                 true,
 				EnableHomeAZMultitenancy:     true,
@@ -504,17 +505,17 @@ func expectedStateStoreValidationError(config CNSConfig) error {
 		if !config.ManageEndpointState || config.InitializeFromCNI || config.EnableStateMigration {
 			return ErrInvalidStateStoreConfig
 		}
-		return ErrStateStoreFeatureUnavailable
+		return nil
 	case config.StateStoreBackend == StateStoreBackendJSON && config.StateStoreMode == StateStoreModeRollbackToJSON:
 		if !config.ManageEndpointState || config.InitializeFromCNI || config.EnableStateMigration || config.EnablePersistentStateDebug {
 			return ErrInvalidStateStoreConfig
 		}
-		return ErrStateStoreFeatureUnavailable
+		return nil
 	case config.StateStoreBackend == StateStoreBackendJSON && config.StateStoreMode == StateStoreModeNormal:
 		if config.EnablePersistentStateDebug {
 			return ErrInvalidStateStoreConfig
 		}
-		return ErrStateStoreFeatureUnavailable
+		return nil
 	default:
 		return ErrInvalidStateStoreConfig
 	}
@@ -536,7 +537,6 @@ func TestCNSConfigValidateStateStoreDefaultsAndInvalidEnums(t *testing.T) {
 				ChannelMode:          cns.CRD,
 				EnableBoltStateStore: true,
 			},
-			wantErr: ErrStateStoreFeatureUnavailable,
 		},
 		{
 			name: "enabled with non-CRD channel mode rejected",
@@ -622,7 +622,7 @@ func TestApplyStateStoreEnvOverrides(t *testing.T) {
 			StateStoreMode:      StateStoreModeNormal,
 		}
 		require.NoError(t, ApplyStateStoreEnvOverrides(&cfg))
-		require.ErrorIs(t, cfg.ValidateStateStore(), ErrStateStoreFeatureUnavailable)
+		require.NoError(t, cfg.ValidateStateStore())
 		assert.True(t, cfg.EnableBoltStateStore)
 		assert.True(t, cfg.EnablePersistentStateDebug)
 		assert.Equal(t, StateStoreBackendBolt, cfg.StateStoreBackend)

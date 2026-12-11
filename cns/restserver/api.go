@@ -461,7 +461,7 @@ func (service *HTTPRestService) setOrchestratorType(w http.ResponseWriter, r *ht
 			service.state.NodeID = req.NodeID
 			service.state.DncPartitionKey = req.DncPartitionKey
 			logger.SetContextDetails(req.OrchestratorType, req.NodeID, req.DncPartitionKey) //nolint:staticcheck // updating to logger v2 is outside scope of current refactor
-			service.saveState()
+			_ = service.saveStateLocked()
 		default:
 			returnMessage = fmt.Sprintf("Invalid Orchestrator type %v", req.OrchestratorType)
 			returnCode = types.UnsupportedOrchestratorType
@@ -762,7 +762,7 @@ func (service *HTTPRestService) deleteNetworkContainer(w http.ResponseWriter, r 
 			}
 		}
 
-		service.saveState()
+		_ = service.saveStateLocked()
 	default:
 		returnMessage = "[Azure CNS] Error. DeleteNetworkContainer did not receive a POST."
 		returnCode = types.InvalidParameter

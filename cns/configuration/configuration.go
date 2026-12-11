@@ -139,7 +139,7 @@ func (cnsconfig CNSConfig) ValidateStateStore() error {
 		if cnsconfig.InitializeFromCNI || cnsconfig.EnableStateMigration {
 			return fmt.Errorf("%w: Bolt state store requires CNI ownership migration to complete on JSON first", ErrInvalidStateStoreConfig)
 		}
-		return fmt.Errorf("%w: backend %q mode %q", ErrStateStoreFeatureUnavailable, backend, mode)
+		return nil
 	case backend == StateStoreBackendJSON && mode == StateStoreModeRollbackToJSON:
 		if !cnsconfig.ManageEndpointState {
 			return fmt.Errorf("%w: Bolt rollback requires CNS-managed endpoint state", ErrInvalidStateStoreConfig)
@@ -150,12 +150,12 @@ func (cnsconfig CNSConfig) ValidateStateStore() error {
 		if cnsconfig.EnablePersistentStateDebug {
 			return fmt.Errorf("%w: persistent state debug requires normal Bolt mode", ErrInvalidStateStoreConfig)
 		}
-		return fmt.Errorf("%w: backend %q mode %q", ErrStateStoreFeatureUnavailable, backend, mode)
+		return nil
 	case backend == StateStoreBackendJSON && mode == StateStoreModeNormal:
 		if cnsconfig.EnablePersistentStateDebug {
 			return fmt.Errorf("%w: persistent state debug requires normal Bolt mode", ErrInvalidStateStoreConfig)
 		}
-		return fmt.Errorf("%w: Bolt state store runtime is not yet wired", ErrStateStoreFeatureUnavailable)
+		return nil
 	default:
 		return fmt.Errorf("%w: backend %q does not support mode %q", ErrInvalidStateStoreConfig, backend, mode)
 	}

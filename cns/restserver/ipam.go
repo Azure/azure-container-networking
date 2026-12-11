@@ -79,23 +79,29 @@ func (service *HTTPRestService) requestIPConfigHandlerHelper(ctx context.Context
 
 	// record a pod requesting an IP
 	service.podsPendingIPAssignment.Push(podInfo.Key())
+	unifiedAdapter := service.selectedUnifiedStateAdapter()
 	var podIPInfo []cns.PodIpInfo
 	var err error
-	if service.Options[common.OptManageEndpointState] == true {
+	switch {
+	case unifiedAdapter != nil:
+		podIPInfo, err = unifiedAdapter.requestIPConfigs(ctx, ipconfigsRequest, podInfo)
+	case service.Options[common.OptManageEndpointState] == true:
 		podIPInfo, err = service.requestIPConfigsWithEndpointState(ctx, ipconfigsRequest, podInfo)
-	} else {
+	default:
 		podIPInfo, err = requestIPConfigsHelper(service, ipconfigsRequest) //nolint:contextcheck // appease linter for revert PR
 	}
 	if err != nil {
 		returnCode := types.FailedToAllocateIPConfig
-		if errors.Is(err, errEndpointStateUpdate) || errors.Is(err, ErrDeleteIntentUpdate) || errors.Is(err, ErrStoreEmpty) {
-			returnCode = types.UnexpectedError
-		}
 		switch {
+		case unifiedAdapter != nil:
+			returnCode = unifiedAddResponseCode(err)
+			service.podsPendingIPAssignment.Pop(podInfo.Key())
 		case errors.Is(err, errEndpointStateUpdate),
-			errors.Is(err, ErrEndpointDeleteIntent),
 			errors.Is(err, ErrDeleteIntentUpdate),
-			errors.Is(err, ErrStoreEmpty),
+			errors.Is(err, ErrStoreEmpty):
+			returnCode = types.UnexpectedError
+			service.podsPendingIPAssignment.Pop(podInfo.Key())
+		case errors.Is(err, ErrEndpointDeleteIntent),
 			errors.Is(err, context.Canceled),
 			errors.Is(err, context.DeadlineExceeded):
 			service.podsPendingIPAssignment.Pop(podInfo.Key())
@@ -467,8 +473,18 @@ func (service *HTTPRestService) ReleaseIPConfigHandlerHelper(ctx context.Context
 			},
 		}, fmt.Errorf("failed to validate ip config request") //nolint:goerr113 // return error
 	}
-	// Check if http rest service managed endpoint state is set
-	if service.Options[common.OptManageEndpointState] == true {
+	unifiedAdapter := service.selectedUnifiedStateAdapter()
+	if unifiedAdapter != nil {
+		if err := unifiedAdapter.releaseIPConfigs(ctx, ipconfigsRequest, podInfo); err != nil {
+			resp := &cns.IPConfigsResponse{
+				Response: cns.Response{
+					ReturnCode: unifiedReleaseResponseCode(err),
+					Message:    err.Error(),
+				},
+			}
+			return resp, fmt.Errorf("releasing unified IP configs: %w", err)
+		}
+	} else if service.Options[common.OptManageEndpointState] == true {
 		if err := service.releaseIPConfigsWithDeleteIntent(podInfo); err != nil {
 			resp := &cns.IPConfigsResponse{
 				Response: cns.Response{
@@ -506,7 +522,17 @@ func (service *HTTPRestService) rollbackIPConfigHandlerHelper(ctx context.Contex
 		}, errInvalidIPConfigRequest
 	}
 
-	if service.Options[common.OptManageEndpointState] == true {
+	unifiedAdapter := service.selectedUnifiedStateAdapter()
+	if unifiedAdapter != nil {
+		if err := unifiedAdapter.rollbackIPConfigs(ctx, podInfo); err != nil {
+			return &cns.IPConfigsResponse{
+				Response: cns.Response{
+					ReturnCode: unifiedReleaseResponseCode(err),
+					Message:    err.Error(),
+				},
+			}, fmt.Errorf("rolling back unified IP configs: %w", err)
+		}
+	} else if service.Options[common.OptManageEndpointState] == true {
 		if err := service.rollbackIPConfigs(podInfo); err != nil {
 			return &cns.IPConfigsResponse{
 				Response: cns.Response{
@@ -1344,6 +1370,12 @@ func (service *HTTPRestService) EndpointHandlerAPI(w http.ResponseWriter, r *htt
 	}
 	switch r.Method {
 	case http.MethodGet:
+		if service.selectedUnifiedStateAdapter() != nil {
+			service.RLock()
+			defer service.RUnlock()
+			service.GetEndpointHandler(w, r)
+			return
+		}
 		service.Lock()
 		defer service.Unlock()
 		service.GetEndpointHandler(w, r)
@@ -1358,11 +1390,19 @@ func (service *HTTPRestService) EndpointHandlerAPI(w http.ResponseWriter, r *htt
 }
 
 func (service *HTTPRestService) DeleteEndpointStateHandler(w http.ResponseWriter, r *http.Request) {
+	service.deleteEndpointStateHandler(w, r, service.selectedUnifiedStateAdapter())
+}
+
+func (service *HTTPRestService) deleteEndpointStateHandler(
+	w http.ResponseWriter,
+	r *http.Request,
+	adapter *durableStateAdapter,
+) {
 	opName := "DeleteEndpointStateHandler"
 	logger.Printf("[DeleteEndpointStateHandler] DeleteEndpointState for %s", r.URL.Path) //nolint:staticcheck // reason: using deprecated call until migration to new API
 	endpointID := strings.TrimPrefix(r.URL.Path, cns.EndpointPath)
 
-	if service.EndpointStateStore == nil {
+	if service.EndpointStateStore == nil && adapter == nil {
 		response := cns.Response{
 			ReturnCode: types.NilEndpointStateStore,
 			Message:    "[DeleteEndpointStateHandler] EndpointStateStore is not initialized",
@@ -1373,7 +1413,7 @@ func (service *HTTPRestService) DeleteEndpointStateHandler(w http.ResponseWriter
 	}
 
 	// Delete the endpoint from state
-	err := service.DeleteEndpointStateHelper(endpointID)
+	err := service.deleteEndpointState(r.Context(), endpointID, adapter)
 	if err != nil {
 		response := cns.Response{
 			ReturnCode: types.UnexpectedError,
@@ -1431,6 +1471,17 @@ func (service *HTTPRestService) deleteEndpointStateUntransacted(endpointID strin
 	return nil
 }
 
+func (service *HTTPRestService) deleteEndpointState(
+	ctx context.Context,
+	endpointID string,
+	adapter *durableStateAdapter,
+) error {
+	if adapter != nil {
+		return adapter.deleteEndpointRecord(ctx, endpointID)
+	}
+	return service.DeleteEndpointStateHelper(endpointID)
+}
+
 // GetEndpointHandler handles the incoming GetEndpoint requests with http Get method
 func (service *HTTPRestService) GetEndpointHandler(w http.ResponseWriter, r *http.Request) {
 	opName := "getEndpointState"
@@ -1474,6 +1525,14 @@ func (service *HTTPRestService) GetEndpointHandler(w http.ResponseWriter, r *htt
 func (service *HTTPRestService) GetEndpointHelper(endpointID string) (*EndpointInfo, error) {
 	logger.Printf("[GetEndpointState] Get endpoint state for infra container %s", endpointID)
 
+	if service.unifiedStateAdapter != nil {
+		if endpointKey, ok := resolveUnifiedEndpointKey(service.EndpointState, endpointID); ok {
+			cloned := cloneEndpointState(map[string]*EndpointInfo{endpointKey: service.EndpointState[endpointKey]})
+			return cloned[endpointKey], nil
+		}
+		return nil, ErrEndpointStateNotFound
+	}
+
 	// Skip if a store is not provided.
 	if service.EndpointStateStore == nil {
 		logger.Printf("[GetEndpointState]  store not initialized.")
@@ -1500,6 +1559,14 @@ func (service *HTTPRestService) GetEndpointHelper(endpointID string) (*EndpointI
 
 // UpdateEndpointHandler handles the incoming UpdateEndpoint requests with http Patch method
 func (service *HTTPRestService) UpdateEndpointHandler(w http.ResponseWriter, r *http.Request) {
+	service.updateEndpointHandler(w, r, service.selectedUnifiedStateAdapter())
+}
+
+func (service *HTTPRestService) updateEndpointHandler(
+	w http.ResponseWriter,
+	r *http.Request,
+	adapter *durableStateAdapter,
+) {
 	opName := "UpdateEndpointHandler"
 	logger.Printf("[updateEndpoint] updateEndpoint for %s", r.URL.Path)
 
@@ -1529,10 +1596,10 @@ func (service *HTTPRestService) UpdateEndpointHandler(w http.ResponseWriter, r *
 		return
 	}
 	// Update the endpoint state
-	err = service.UpdateEndpointHelper(endpointID, req)
+	err = service.updateEndpoint(r.Context(), endpointID, req, adapter)
 	if err != nil {
 		response := cns.Response{
-			ReturnCode: types.UnexpectedError,
+			ReturnCode: unifiedPatchResponseCode(err),
 			Message:    fmt.Sprintf("[updateEndpoint] updateEndpoint failed with error: %s", err.Error()),
 		}
 		w.Header().Set(cnsReturnCode, response.ReturnCode.String())
@@ -1547,6 +1614,18 @@ func (service *HTTPRestService) UpdateEndpointHandler(w http.ResponseWriter, r *
 	w.Header().Set(cnsReturnCode, response.ReturnCode.String())
 	err = common.Encode(w, &response)
 	logger.Response(opName, response, response.ReturnCode, err)
+}
+
+func (service *HTTPRestService) updateEndpoint(
+	ctx context.Context,
+	endpointID string,
+	req map[string]*IPInfo,
+	adapter *durableStateAdapter,
+) error {
+	if adapter != nil {
+		return adapter.patchEndpoint(ctx, endpointID, req)
+	}
+	return service.UpdateEndpointHelper(endpointID, req)
 }
 
 // UpdateEndpointHelper updates the state of the given endpointId with HNSId, VethName or other InterfaceInfo fields
@@ -1641,6 +1720,9 @@ func updateIPInfoMap(iPInfo map[string]*IPInfo, interfaceInfo *IPInfo, ifName, e
 // verifyUpdateEndpointStateRequest verify the CNI request body for the UpdateENdpointState API
 func verifyUpdateEndpointStateRequest(req map[string]*IPInfo) error {
 	for ifName, InterfaceInfo := range req {
+		if InterfaceInfo == nil {
+			return errors.New("[updateEndpoint] Interface info must not be null")
+		}
 		if InterfaceInfo.HostVethName == "" && InterfaceInfo.HnsEndpointID == "" && InterfaceInfo.NICType == "" && InterfaceInfo.MacAddress == "" {
 			return errors.New("[updateEndpoint] No NicType, MacAddress, HnsEndpointID or HostVethName has been provided")
 		}

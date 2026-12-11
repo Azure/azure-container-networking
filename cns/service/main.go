@@ -48,6 +48,7 @@ import (
 	"github.com/Azure/azure-container-networking/cns/multitenantcontroller/multitenantoperator"
 	"github.com/Azure/azure-container-networking/cns/restserver"
 	restserverv2 "github.com/Azure/azure-container-networking/cns/restserver/v2"
+	"github.com/Azure/azure-container-networking/cns/state"
 	cnipodprovider "github.com/Azure/azure-container-networking/cns/stateprovider/cni"
 	cnspodprovider "github.com/Azure/azure-container-networking/cns/stateprovider/cns"
 	cnstypes "github.com/Azure/azure-container-networking/cns/types"
@@ -63,7 +64,6 @@ import (
 	"github.com/Azure/azure-container-networking/log"
 	"github.com/Azure/azure-container-networking/nmagent"
 	"github.com/Azure/azure-container-networking/platform"
-	"github.com/Azure/azure-container-networking/processlock"
 	localtls "github.com/Azure/azure-container-networking/server/tls"
 	"github.com/Azure/azure-container-networking/store"
 	"github.com/Azure/azure-container-networking/telemetry"
@@ -95,8 +95,6 @@ const (
 	name                              = "azure-cns"
 	pluginName                        = "azure-vnet"
 	endpointStoreName                 = "azure-endpoints"
-	endpointStoreLocationLinux        = "/var/run/azure-cns/"
-	endpointStoreLocationWindows      = "/k/azurecns/"
 	defaultCNINetworkConfigFileName   = "10-azure.conflist"
 	dncApiVersion                     = "?api-version=2018-03-01"
 	poolIPAMRefreshRateInMilliseconds = 1000
@@ -363,11 +361,7 @@ func init() {
 
 	// Fill EndpointStatePath based on the platform
 	if endpointStorePath = os.Getenv("CNSStoreFilePath"); endpointStorePath == "" {
-		if runtime.GOOS == "windows" {
-			endpointStorePath = endpointStoreLocationWindows
-		} else {
-			endpointStorePath = endpointStoreLocationLinux
-		}
+		endpointStorePath = defaultEndpointStorePath
 	}
 	go func() {
 		// Wait until receiving a signal.
@@ -494,6 +488,8 @@ func startTelemetryService(ctx context.Context) {
 	tb.PushData(ctx)
 }
 
+// newReadyChecker requires startup completion and, when enabled, successful CNI conflist publication.
+// It does not call conflistGenerated until startup completes.
 func newReadyChecker(started <-chan any, requireConflist bool, conflistGenerated func() bool) healthz.CheckHandler {
 	return healthz.CheckHandler{
 		Checker: func(*http.Request) error {
@@ -550,6 +546,7 @@ func main() {
 		config                common.ServiceConfig
 		endpointStateStore    store.KeyValueStore
 		httpRemoteRestService *restserver.HTTPRestService
+		persistentState       *persistentStateStartup
 	)
 
 	config.Version = version
@@ -725,7 +722,15 @@ func main() {
 		logger.Errorf("unable to initialize a healthz handler: %v", err)
 		return
 	}
-	go healthserver.Start(z, cnsconfig.MetricsBindAddress, healthzHandler, readyChecker)
+	gateHealthServerOnPersistentState := cnsconfig.EnableBoltStateStore &&
+		(cnsconfig.StateStoreBackend == configuration.StateStoreBackendBolt ||
+			cnsconfig.StateStoreMode == configuration.StateStoreModeRollbackToJSON)
+	startHealthServer := func() {
+		go healthserver.Start(z, cnsconfig.MetricsBindAddress, healthzHandler, readyChecker)
+	}
+	if !gateHealthServerOnPersistentState {
+		startHealthServer()
+	}
 
 	nmaConfig, err := nmagent.NewConfig(cnsconfig.WireserverIP)
 	if err != nil {
@@ -766,49 +771,86 @@ func main() {
 	// Log platform information.
 	logger.Printf("Running on %v", platform.GetOSInfo())
 
-	err = platform.CreateDirectory(storeFileLocation)
-	if err != nil {
-		logger.Errorf("Failed to create File Store directory %s, due to Error:%v", storeFileLocation, err.Error())
-		return
-	}
-
-	lockclient, err := processlock.NewFileLock(platform.CNILockPath + name + store.LockExtension)
-	if err != nil {
-		logger.Printf("Error initializing file lock:%v", err)
-		return
-	}
-
-	// Create the key value store.
-	storeFileName := storeFileLocation + name + ".json"
-	config.Store, err = store.NewJsonFileStore(storeFileName, lockclient, nil)
-	if err != nil {
-		logger.Errorf("Failed to create store file: %s, due to error %v\n", storeFileName, err)
-		return
-	}
-
-	// Initialize endpoint state store if cns is managing endpoint state.
 	if cnsconfig.ManageEndpointState {
-		logger.Printf("[Azure CNS] Configured to manage endpoints state")
-		endpointStoreLock, err := processlock.NewFileLock(platform.CNILockPath + endpointStoreName + store.LockExtension) // nolint
-		if err != nil {
-			logger.Printf("Error initializing endpoint state file lock:%v", err)
-			return
-		}
-		defer endpointStoreLock.Unlock() // nolint
+		logger.Printf("[Azure CNS] Configured to manage endpoints state")                           //nolint:staticcheck // main still uses the legacy global logger
+		logger.Printf("EndpointStoreState path is %s", endpointStorePath+endpointStoreName+".json") //nolint:staticcheck // main still uses the legacy global logger
+	}
 
-		err = platform.CreateDirectory(endpointStorePath)
+	statePaths := resolvePersistentStatePaths(storeFileLocation, endpointStorePath)
+	persistentStateProvider := selectEndpointStateProvider(cnsconfig.StateStoreBackend, cnsconfig.StateStoreMode)
+	bootPolicy := state.BootPolicy{
+		ClearEndpoints: runtime.GOOS != "windows",
+		ResetReadiness: config.ChannelMode == cns.CRD,
+	}
+	persistentStateMetrics, metricsErr := getProductionPersistentStateMetrics()
+	if metricsErr != nil {
+		config.Logger.Error("failed to register persistent state metrics", zap.Error(metricsErr))
+		return
+	}
+	persistentStateOptions := state.Options{
+		Metrics: persistentStateMetrics,
+		Logger:  config.Logger,
+	}
+	if persistentStateProvider == endpointStateProviderJSON {
+		if cnsconfig.StateStoreMode == configuration.StateStoreModeNormal {
+			if fenceErr := checkJSONStartupFence(rootCtx, statePaths.databaseFile, persistentStateOptions); fenceErr != nil {
+				config.Logger.Error("refusing JSON startup while Bolt database remains authoritative", zap.Error(fenceErr))
+				return
+			}
+		}
+		persistentState, err = newEndpointStateStartup(
+			persistentStateProvider,
+			func() (*persistentStateStartup, error) {
+				if cnsconfig.StateStoreMode == configuration.StateStoreModeRollbackToJSON {
+					return newBoltPersistentStateStartup(
+						rootCtx,
+						boltPersistentStateConfig{
+							paths:               statePaths,
+							mode:                boltStartupRollback,
+							manageEndpointState: cnsconfig.ManageEndpointState,
+							bootPolicy:          bootPolicy,
+							options:             persistentStateOptions,
+						},
+						func(context.Context) error {
+							return httpRemoteRestService.Start(&config)
+						},
+						productionBoltPersistentStateDependencies(
+							nil,
+							func(context.Context, store.KeyValueStore, store.KeyValueStore) error { return nil },
+						),
+					)
+				}
+				return newJSONPersistentStateStartup(
+					statePaths,
+					cnsconfig.ManageEndpointState,
+					func(context.Context) error {
+						return httpRemoteRestService.Start(&config)
+					},
+				)
+			},
+			nil,
+		)
 		if err != nil {
-			logger.Errorf("Failed to create File Store directory %s, due to Error:%v", storeFileLocation, err.Error())
+			config.Logger.Error("failed to initialize persistent state", zap.Error(err))
 			return
 		}
-		// Create the key value store.
-		storeFileName := endpointStorePath + endpointStoreName + ".json"
-		logger.Printf("EndpointStoreState path is %s", storeFileName)
-		endpointStateStore, err = store.NewJsonFileStore(storeFileName, endpointStoreLock, nil)
-		if err != nil {
-			logger.Errorf("Failed to create endpoint state store file: %s, due to error %v\n", storeFileName, err)
-			return
+		if cnsconfig.StateStoreMode == configuration.StateStoreModeNormal &&
+			config.ChannelMode == cns.CRD &&
+			cnsconfig.ManageEndpointState &&
+			!cnsconfig.InitializeFromCNI &&
+			!cnsconfig.EnableStateMigration {
+			if shadowErr := runShadowImportCheck(
+				rootCtx,
+				statePaths,
+				cnsconfig.ManageEndpointState,
+				bootPolicy.ClearEndpoints,
+				persistentStateMetrics,
+			); shadowErr != nil {
+				config.Logger.Warn("legacy JSON state failed shadow Bolt import validation", zap.Error(shadowErr))
+			}
 		}
+		config.Store = persistentState.stateStore
+		endpointStateStore = persistentState.endpointStateStore
 	}
 
 	wsProxy := wireserver.Proxy{
@@ -829,6 +871,41 @@ func main() {
 		logger.Errorf("Failed to create CNS object, err:%v.\n", err)
 		return
 	}
+	if persistentStateProvider == endpointStateProviderUnified {
+		persistentState, err = newEndpointStateStartup(
+			persistentStateProvider,
+			nil,
+			func() (*persistentStateStartup, error) {
+				return newBoltPersistentStateStartup(
+					rootCtx,
+					boltPersistentStateConfig{
+						paths:               statePaths,
+						mode:                boltStartupNormal,
+						manageEndpointState: cnsconfig.ManageEndpointState,
+						bootPolicy:          bootPolicy,
+						options:             persistentStateOptions,
+					},
+					func(context.Context) error {
+						return httpRemoteRestService.Start(&config)
+					},
+					productionBoltPersistentStateDependencies(
+						httpRemoteRestService,
+						func(context.Context, store.KeyValueStore, store.KeyValueStore) error { return nil },
+					),
+				)
+			},
+		)
+		if err != nil {
+			config.Logger.Error("failed to initialize persistent state", zap.Error(err))
+			return
+		}
+	}
+	persistentStateCloseHandled := false
+	defer func() {
+		if closeErr := persistentState.Close(); closeErr != nil && !persistentStateCloseHandled {
+			config.Logger.Error("failed to close persistent state", zap.Error(closeErr))
+		}
+	}()
 
 	// Set CNS options.
 	httpRemoteRestService.SetOption(acn.OptCnsURL, cnsURL)
@@ -840,6 +917,7 @@ func main() {
 	httpRemoteRestService.SetOption(acn.OptHttpResponseHeaderTimeout, httpResponseHeaderTimeout)
 	httpRemoteRestService.SetOption(acn.OptProgramSNATIPTables, cnsconfig.ProgramSNATIPTables)
 	httpRemoteRestService.SetOption(acn.OptManageEndpointState, cnsconfig.ManageEndpointState)
+	httpRemoteRestService.SetOption(acn.OptRestoreStateFromJSON, persistentStateProvider.restoresStateFromJSON())
 	httpRemoteRestService.SetOption(acn.OptEnableStaleHNSCleanupOnNCCreate, cnsconfig.EnableStaleHNSCleanupOnNCCreate)
 	httpRemoteRestService.SetOption(acn.OptVFPPendingRetryTimeoutMs, cnsconfig.VFPPendingRetryTimeoutMs)
 
@@ -877,6 +955,27 @@ func main() {
 			logger.Errorf("Failed to init HTTPService, err:%v.\n", err)
 			return
 		}
+	}
+	if persistentStateProvider == endpointStateProviderUnified {
+		if routeErr := httpRemoteRestService.RegisterPersistentStateRoutes(
+			persistentState.status,
+			persistentState.snapshot,
+			cnsconfig.EnablePersistentStateDebug,
+		); routeErr != nil {
+			config.Logger.Error("failed to register persistent state routes", zap.Error(routeErr))
+			return
+		}
+	}
+	if restoreErr := persistentState.Restore(rootCtx); restoreErr != nil {
+		persistentStateCloseHandled = true
+		config.Logger.Error("failed to restore persistent state", zap.Error(restoreErr))
+		return
+	}
+	if httpRemoteRestService != nil {
+		httpRemoteRestService.SyncLoggerContextDetails()
+	}
+	if gateHealthServerOnPersistentState {
+		startHealthServer()
 	}
 
 	// Setting the remote ARP MAC address to 12-34-56-78-9a-bc on windows for external traffic if HNS is enabled
@@ -1076,8 +1175,9 @@ func main() {
 			httpRemoteRestService.RegisterPProfEndpoints()
 		}
 
-		err = httpRemoteRestService.Start(&config)
+		err = persistentState.Start(rootCtx)
 		if err != nil {
+			persistentStateCloseHandled = true
 			logger.Errorf("Failed to start CNS, err:%v.\n", err)
 			return
 		}
@@ -1210,8 +1310,8 @@ func main() {
 		httpRemoteRestService.Stop()
 	}
 
-	if err = lockclient.Unlock(); err != nil {
-		logger.Errorf("lockclient cns unlock error:%v", err)
+	if err = persistentState.Close(); err != nil {
+		logger.Errorf("persistent state close error: %v", err) //nolint:staticcheck // main still uses the legacy global logger
 	}
 
 	logger.Printf("CNS exited")
@@ -1485,7 +1585,9 @@ func InitializeCRDState(ctx context.Context, z *zap.Logger, httpRestService cns.
 	}
 
 	// perform state migration from CNI in case CNS is set to manage the endpoint state and has emty state
-	if cnsconfig.EnableStateMigration && !httpRestServiceImplementation.EndpointStateStore.Exists() {
+	if cnsconfig.EnableStateMigration &&
+		cnsconfig.StateStoreBackend != configuration.StateStoreBackendBolt &&
+		!httpRestServiceImplementation.EndpointStateStore.Exists() {
 		if err = PopulateCNSEndpointState(httpRestServiceImplementation.EndpointStateStore); err != nil {
 			return errors.Wrap(err, "failed to create CNS EndpointState From CNI")
 		}
@@ -1738,6 +1840,9 @@ func getPodInfoByIPProvider(
 	nodeName string,
 ) (podInfoByIPProvider cns.PodInfoByIPProvider, err error) {
 	switch {
+	case cnsconfig.StateStoreBackend == configuration.StateStoreBackendBolt:
+		logger.Printf("Initializing from unified endpoint state") //nolint:staticcheck // This function still uses the legacy package logger.
+		podInfoByIPProvider = httpRestServiceImplementation.UnifiedPodInfoByIPProvider()
 	case cnsconfig.ManageEndpointState:
 		logger.Printf("Initializing from self managed endpoint store")
 		podInfoByIPProvider, err = cnspodprovider.New(httpRestServiceImplementation.EndpointStateStore) // get reference to endpoint state store from rest server
