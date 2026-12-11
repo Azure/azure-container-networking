@@ -12,6 +12,7 @@ import (
 
 	"github.com/Azure/azure-container-networking/cni/log"
 	"github.com/Azure/azure-container-networking/common"
+	"github.com/Azure/azure-container-networking/internal/errutils"
 	"github.com/Azure/azure-container-networking/platform"
 	"github.com/Azure/azure-container-networking/processlock"
 	"github.com/Azure/azure-container-networking/store"
@@ -28,6 +29,8 @@ var (
 	logger      = log.CNILogger.With(zap.String("component", "cni-plugin"))
 	storeLogger = log.CNILogger.With(zap.String("component", "cni-store"))
 )
+
+const nilErrorString = "<nil>"
 
 var errEmptyContent = errors.New("read content is zero bytes")
 
@@ -156,8 +159,12 @@ func (plugin *Plugin) Error(err error) *cniTypes.Error {
 	var ok bool
 
 	// Wrap error if necessary.
-	if cniErr, ok = err.(*cniTypes.Error); !ok {
-		cniErr = &cniTypes.Error{Code: 100, Msg: err.Error()}
+	isNil := errutils.IsNil(err)
+	if !isNil {
+		cniErr, ok = err.(*cniTypes.Error) //nolint:errorlint // Traversal can call Unwrap on a typed-nil error.
+	}
+	if !ok || cniErr == nil {
+		cniErr = &cniTypes.Error{Code: 100, Msg: normalizedErrorMessage(err)}
 	}
 
 	logger.Error("error",
@@ -174,11 +181,19 @@ func (plugin *Plugin) Errorf(format string, args ...interface{}) *cniTypes.Error
 
 // RetriableError logs and returns a CNI error with the TryAgainLater error code
 func (plugin *Plugin) RetriableError(err error) *cniTypes.Error {
-	tryAgainErr := cniTypes.NewError(cniTypes.ErrTryAgainLater, err.Error(), "")
+	tryAgainErr := cniTypes.NewError(cniTypes.ErrTryAgainLater, normalizedErrorMessage(err), "")
 	logger.Error("retry failed",
 		zap.String("name", plugin.Name),
 		zap.String("error", tryAgainErr.Error()))
 	return tryAgainErr
+}
+
+func normalizedErrorMessage(err error) string {
+	normalized := errutils.Normalize(err)
+	if normalized == nil {
+		return nilErrorString
+	}
+	return normalized.Error()
 }
 
 // Initialize key-value store

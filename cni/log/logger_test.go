@@ -2,7 +2,9 @@ package log
 
 import (
 	"bytes"
+	stderrors "errors"
 	"fmt"
+	"os"
 	"testing"
 
 	"github.com/pkg/errors"
@@ -48,8 +50,73 @@ func TestLoggerError(t *testing.T) {
 	fmt.Println(buf.String())
 	buf.Reset()
 
+	// A typed nil wrapper should also remain safe when passed through an error interface.
+	var nilErrorNoStack *ErrorWithoutStackTrace
+	logger.Info("ErrorWithoutStackTrace nil receiver", zap.Error(nilErrorNoStack))
+	require.Contains(buf.String(), "\"error\":\"\"")
+	fmt.Println(buf.String())
+	buf.Reset()
+
+	typedNilError := NewErrorWithoutStackTrace((*os.PathError)(nil))
+	logger.Info("ErrorWithoutStackTrace typed nil error", zap.Error(typedNilError))
+	require.Contains(buf.String(), "\"error\":\"\"")
+	require.Empty(typedNilError.Error())
+	require.NoError(typedNilError.Unwrap())
+	buf.Reset()
+
+	wrappedTypedNilError := NewErrorWithoutStackTrace(errors.Wrap((*os.PathError)(nil), "wrapped"))
+	logger.Info("ErrorWithoutStackTrace wrapped typed nil error", zap.Error(wrappedTypedNilError))
+	require.Contains(buf.String(), "\"error\":\"\"")
+	require.Empty(wrappedTypedNilError.Error())
+	require.NoError(wrappedTypedNilError.Unwrap())
+	buf.Reset()
+
+	joinedTypedNilError := NewErrorWithoutStackTrace(stderrors.Join(errInternal, (*os.PathError)(nil)))
+	logger.Info("ErrorWithoutStackTrace joined typed nil error", zap.Error(joinedTypedNilError))
+	require.Contains(buf.String(), "internal error")
+	require.Equal("internal error", joinedTypedNilError.Error())
+	require.ErrorIs(joinedTypedNilError, errInternal)
+	buf.Reset()
+
 	// should be able to unwrap the error without a stack trace
 	require.ErrorIs(errorNoStack, errInternal)
 	// Even if the embedded error is nil, should function properly
 	require.NotErrorIs(&ErrorWithoutStackTrace{error: nil}, errorNoStack)
+	require.NoError(nilErrorNoStack.Unwrap())
+}
+
+func TestErrorWithoutStackTraceFormatting(t *testing.T) {
+	wrapped := errors.Wrap(errInternal, "wrapped message")
+	err := NewErrorWithoutStackTrace(wrapped)
+
+	require.Equal(t, "wrapped message: internal error", fmt.Sprintf("%s", err))
+	require.Equal(t, "wrapped message: internal error", fmt.Sprintf("%v", err))
+	require.Contains(t, fmt.Sprintf("%+v", err), "wrapped message")
+	require.Contains(t, fmt.Sprintf("%+v", err), "internal error")
+}
+
+func TestErrorWithoutStackTraceDoesNotFormatContaminatedTree(t *testing.T) {
+	errorCalled := false
+	err := NewErrorWithoutStackTrace(&lazyLogError{
+		err:         stderrors.Join(errInternal, (*os.PathError)(nil)),
+		errorCalled: &errorCalled,
+	})
+
+	require.Equal(t, "internal error", fmt.Sprintf("%+v", err))
+	require.False(t, errorCalled)
+	require.ErrorIs(t, err, errInternal)
+}
+
+type lazyLogError struct {
+	err         error
+	errorCalled *bool
+}
+
+func (e *lazyLogError) Error() string {
+	*e.errorCalled = true
+	panic("Error must not be called")
+}
+
+func (e *lazyLogError) Unwrap() error {
+	return e.err
 }
