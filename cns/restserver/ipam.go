@@ -24,17 +24,18 @@ import (
 )
 
 var (
-	ErrStoreEmpty                = errors.New("empty endpoint state store")
-	ErrParsePodIPFailed          = errors.New("failed to parse pod's ip")
-	ErrNoNCs                     = errors.New("no NCs found in the CNS internal state")
-	ErrOptManageEndpointState    = errors.New("CNS is not set to manage the endpoint state")
-	ErrEndpointStateNotFound     = errors.New("endpoint state could not be found in the statefile")
-	ErrGetAllNCResponseEmpty     = errors.New("failed to get NC responses from statefile")
-	ErrEndpointDeleteIntent      = errors.New("endpoint delete intent exists")
-	ErrDeleteIntentUpdate        = errors.New("endpoint delete intent update failed")
-	errEndpointStateUpdate       = errors.New("endpoint state update failed")
-	errInvalidIPConfigRequest    = errors.New("failed to validate ip config request")
-	errInconsistentIPConfigState = errors.New("restserver: inconsistent ip config state")
+	ErrStoreEmpty                    = errors.New("empty endpoint state store")
+	ErrParsePodIPFailed              = errors.New("failed to parse pod's ip")
+	ErrNoNCs                         = errors.New("no NCs found in the CNS internal state")
+	ErrOptManageEndpointState        = errors.New("CNS is not set to manage the endpoint state")
+	ErrEndpointStateNotFound         = errors.New("endpoint state could not be found in the statefile")
+	ErrGetAllNCResponseEmpty         = errors.New("failed to get NC responses from statefile")
+	ErrEndpointDeleteIntent          = errors.New("endpoint delete intent exists")
+	ErrDeleteIntentUpdate            = errors.New("endpoint delete intent update failed")
+	errEndpointStateUpdate           = errors.New("endpoint state update failed")
+	errInvalidIPConfigRequest        = errors.New("failed to validate ip config request")
+	errInconsistentIPConfigState     = errors.New("restserver: inconsistent ip config state")
+	errInvalidStoredNetworkContainer = errors.New("network container has invalid stored configuration")
 )
 
 const (
@@ -202,6 +203,20 @@ func (service *HTTPRestService) requestIPConfigHandlerHelperStandalone(ctx conte
 	podIPInfoList := make([]cns.PodIpInfo, 0, len(resp))
 	apipaIndex := -1
 	for i := range resp {
+		// buildNetworkContainerResponses marks an NC whose stored LocalIPConfiguration fails address
+		// validation as InvalidRequest. Reject it for every NC, not only those requesting host-NC
+		// communication, so standalone IPAM never allocates from an NC that other response paths
+		// reject. Other statuses (e.g. the expected SwiftV2 VFP-pending status) are still allowed.
+		if resp[i].Response.ReturnCode == types.InvalidRequest {
+			return &cns.IPConfigsResponse{
+					Response: cns.Response{
+						ReturnCode: types.InvalidRequest,
+						Message: fmt.Sprintf("AllocateIPConfig failed: network container %s: %s",
+							resp[i].NetworkContainerID, resp[i].Response.Message),
+					},
+				}, fmt.Errorf("%w: network container %s: %s", errInvalidStoredNetworkContainer,
+					resp[i].NetworkContainerID, resp[i].Response.Message)
+		}
 		podIPInfo := cns.PodIpInfo{
 			PodIPConfig:                     resp[i].IPConfiguration.IPSubnet,
 			MacAddress:                      resp[i].NetworkInterfaceInfo.MACAddress,

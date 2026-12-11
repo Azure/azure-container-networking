@@ -136,6 +136,15 @@ func createOrUpdateWithOperation(adapterName string, ipConfig cns.IPConfiguratio
 		return fmt.Errorf("[Azure CNS] IPAddress in IPConfiguration is nil")
 	}
 
+	// GatewayIPAddress is passed as a literal argument to "cmd /C" below, so it must be a bare IP
+	// address with no shell metacharacters. Validate it here, at the command boundary, regardless of
+	// whether the caller already validated it: this guards every current and future caller (e.g.
+	// CreateLoopbackAdapter is reached both from fresh NC creation and from the host-NC APIPA endpoint
+	// path with goal state that may have been restored from disk without re-validation).
+	if validateErr := cns.ValidateIPConfigurationAddresses(ipConfig, ""); validateErr != nil {
+		return fmt.Errorf("[Azure CNS] invalid IPConfiguration for loopback adapter: %w", validateErr)
+	}
+
 	ipv4AddrCidr := fmt.Sprintf("%v/%d", ipConfig.IPSubnet.IPAddress, ipConfig.IPSubnet.PrefixLength)
 	logger.Printf("[Azure CNS] Created ipv4Cidr as %v", ipv4AddrCidr)
 	ipv4Addr, _, err := net.ParseCIDR(ipv4AddrCidr)

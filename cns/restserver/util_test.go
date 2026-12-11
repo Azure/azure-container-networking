@@ -31,6 +31,9 @@ const (
 	ncResponseGatewayIP   = "10.0.0.1"
 )
 
+// validLocalGatewayIP is a bare IP used across LocalIPConfiguration validation tests.
+const validLocalGatewayIP = "169.254.0.1"
+
 func TestGetAllNetworkContainerResponsesNMAgentVersionList(t *testing.T) {
 	const ncID = cns.SwiftPrefix + ncResponsePrimaryID
 	tests := []struct {
@@ -501,6 +504,101 @@ func TestRestoreState(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRestoreStatePreservesLocalIPConfiguration(t *testing.T) {
+	const (
+		invalidGatewayNCID = "11111111-2222-3333-4444-555555555555"
+		validNCID          = "66666666-7777-8888-9999-aaaaaaaaaaaa"
+	)
+
+	mainStore := store.NewMockStore("")
+	require.NoError(t, mainStore.Write(storeKey, &httpRestServiceState{
+		ContainerStatus: map[string]containerstatus{
+			invalidGatewayNCID: {
+				ID: invalidGatewayNCID,
+				CreateNetworkContainerRequest: cns.CreateNetworkContainerRequest{
+					NetworkContainerid: invalidGatewayNCID,
+					LocalIPConfiguration: cns.IPConfiguration{
+						GatewayIPAddress: "169.254.0.1; calc.exe",
+						IPSubnet:         cns.IPSubnet{IPAddress: "169.254.0.2"},
+					},
+				},
+			},
+			validNCID: {
+				ID: validNCID,
+				CreateNetworkContainerRequest: cns.CreateNetworkContainerRequest{
+					NetworkContainerid: validNCID,
+					LocalIPConfiguration: cns.IPConfiguration{
+						GatewayIPAddress: validLocalGatewayIP,
+					},
+				},
+			},
+		},
+	}))
+
+	svc := HTTPRestService{
+		Service: &cns.Service{
+			Service: &common.Service{Options: map[string]interface{}{}},
+		},
+		store: mainStore,
+		state: &httpRestServiceState{},
+	}
+
+	require.NoError(t, svc.restoreState())
+
+	// restoreState must not mutate restored goal state, even when it fails address validation: zeroing
+	// just the invalid gateway would also destroy the sibling, otherwise-valid subnet IP, and an
+	// all-empty LocalIPConfiguration would trivially pass ValidateIPConfigurationAddresses. Rejecting
+	// use of the invalid value is enforced at each actual consumer instead (see api.go and
+	// networkcontainers_windows.go).
+	invalidLocal := svc.state.ContainerStatus[invalidGatewayNCID].CreateNetworkContainerRequest.LocalIPConfiguration
+	assert.Equal(t, "169.254.0.1; calc.exe", invalidLocal.GatewayIPAddress,
+		"restoreState must preserve the original (invalid) gateway rather than silently clearing it")
+	assert.Equal(t, "169.254.0.2", invalidLocal.IPSubnet.IPAddress,
+		"restoreState must not destroy a valid sibling field alongside an invalid one")
+	assert.Equal(t, validLocalGatewayIP, svc.state.ContainerStatus[validNCID].CreateNetworkContainerRequest.LocalIPConfiguration.GatewayIPAddress,
+		"restoreState should leave a valid LocalIPConfiguration untouched")
+}
+
+func TestBuildNetworkContainerResponsesRejectsInvalidLocalIPConfiguration(t *testing.T) {
+	const (
+		invalidNCID = "11111111-2222-3333-4444-555555555555"
+		validNCID   = "66666666-7777-8888-9999-aaaaaaaaaaaa"
+	)
+
+	containerStatus := map[string]containerstatus{
+		invalidNCID: {
+			ID: invalidNCID,
+			CreateNetworkContainerRequest: cns.CreateNetworkContainerRequest{
+				NetworkContainerid: invalidNCID,
+				LocalIPConfiguration: cns.IPConfiguration{
+					GatewayIPAddress: testCIDRGatewayIP,
+				},
+			},
+		},
+		validNCID: {
+			ID: validNCID,
+			CreateNetworkContainerRequest: cns.CreateNetworkContainerRequest{
+				NetworkContainerid: validNCID,
+				LocalIPConfiguration: cns.IPConfiguration{
+					GatewayIPAddress: validLocalGatewayIP,
+				},
+			},
+		},
+	}
+
+	responses := buildNetworkContainerResponses([]string{invalidNCID, validNCID}, containerStatus, false)
+	require.Len(t, responses, 2)
+
+	// A stored LocalIPConfiguration that fails address validation (e.g. restored from an older CNS
+	// build, or planted directly in the state file) must not be surfaced as a successful response:
+	// every reader of this response (GetNetworkContainer clients, and standalone IPAM's host-NC APIPA
+	// allocation path) would otherwise treat the invalid, unusable value as valid goal state.
+	assert.Equal(t, types.InvalidRequest, responses[0].Response.ReturnCode,
+		"a response for an NC with an invalid stored LocalIPConfiguration must not report success")
+	assert.Equal(t, types.Success, responses[1].Response.ReturnCode,
+		"a response for an NC with a valid LocalIPConfiguration should report success")
 }
 
 func TestRestoreStateWithoutDncPartitionKey(t *testing.T) {

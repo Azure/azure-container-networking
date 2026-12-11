@@ -119,6 +119,7 @@ func (service *HTTPRestService) restoreState() error {
 			}
 		} else {
 			logger.Printf("[Azure CNS]  Restored state, %+v\n", service.state) //nolint:staticcheck // TODO: migrate to zap
+			service.logInvalidRestoredLocalIPConfigurations()
 		}
 	}
 
@@ -149,6 +150,26 @@ func (service *HTTPRestService) restoreState() error {
 		}
 	}
 	return nil
+}
+
+// logInvalidRestoredLocalIPConfigurations logs (without mutating) any LocalIPConfiguration restored
+// from the on-disk state file that fails address validation. Restored goal state is never re-validated
+// by CreateNetworkContainerRequest.Validate() (it may have been written by an older CNS build that
+// predates that check, or planted directly in the state file). We deliberately do not sanitize or clear
+// the stored value here: doing so for just one invalid field (e.g. the gateway) would also destroy an
+// otherwise-valid sibling field (e.g. the subnet), and an all-empty LocalIPConfiguration passes
+// ValidateIPConfigurationAddresses trivially (every check is skipped for empty fields), silently
+// exposing a zeroed-but-"valid" configuration to callers. Rejecting use of an invalid
+// LocalIPConfiguration is instead enforced at each point that actually consumes it (e.g.
+// CreateHostNCApipaEndpoint, and the Windows loopback adapter command boundary in
+// cns/networkcontainers), which re-validate the untouched, original goal state before use.
+func (service *HTTPRestService) logInvalidRestoredLocalIPConfigurations() {
+	for ncID := range service.state.ContainerStatus {
+		local := service.state.ContainerStatus[ncID].CreateNetworkContainerRequest.LocalIPConfiguration
+		if err := cns.ValidateIPConfigurationAddresses(local, "LocalIPConfiguration"); err != nil {
+			logger.Errorf("[Azure CNS] Restored NC %s has invalid LocalIPConfiguration: %v", ncID, err) //nolint:staticcheck // TODO: migrate to zap
+		}
+	}
 }
 
 func (service *HTTPRestService) saveNetworkContainerGoalState(req cns.CreateNetworkContainerRequest) (types.ResponseCode, string) { //nolint // legacy
@@ -699,7 +720,17 @@ func buildNetworkContainerResponses(ncIDs []string, containerStatus map[string]c
 			NetworkInterfaceInfo:       savedReq.NetworkInterfaceInfo,
 		}
 
-		if checkVFPStatus && !status.VfpUpdateComplete {
+		if err := cns.ValidateIPConfigurationAddresses(savedReq.LocalIPConfiguration, "LocalIPConfiguration"); err != nil {
+			// Restored LocalIPConfiguration is never re-validated on load (see
+			// logInvalidRestoredLocalIPConfigurations); surface the failure here instead of
+			// handing a malformed/malicious value to callers (e.g. Linux clients receiving this
+			// response via GetNetworkContainer, or standalone IPAM's host-NC APIPA allocation path)
+			// as if it were a usable configuration.
+			response.Response = cns.Response{
+				ReturnCode: types.InvalidRequest,
+				Message:    fmt.Sprintf("NetworkContainer has an invalid stored LocalIPConfiguration: %v", err),
+			}
+		} else if checkVFPStatus && !status.VfpUpdateComplete {
 			response.Response = cns.Response{
 				ReturnCode: types.NetworkContainerVfpProgramPending,
 				Message:    "NetworkContainer VFP programming is pending",
