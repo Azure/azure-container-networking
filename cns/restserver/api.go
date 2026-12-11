@@ -1276,6 +1276,11 @@ func (service *HTTPRestService) CreateHostNCApipaEndpoint(w http.ResponseWriter,
 
 	switch r.Method {
 	case http.MethodPost:
+		if disabled, _ := service.Options[common.OptDisableHostNCApipaEndpointAPIs].(bool); disabled {
+			returnMessage = "createHostNCApipaEndpoint API is disabled"
+			returnCode = types.InvalidRequest
+			break
+		}
 		networkContainerDetails, found := service.getNetworkContainerDetails(req.NetworkContainerID)
 		if found {
 			if !networkContainerDetails.CreateNetworkContainerRequest.AllowNCToHostCommunication &&
@@ -1334,6 +1339,11 @@ func (service *HTTPRestService) DeleteHostNCApipaEndpoint(w http.ResponseWriter,
 
 	switch r.Method {
 	case http.MethodPost:
+		if disabled, _ := service.Options[common.OptDisableHostNCApipaEndpointAPIs].(bool); disabled {
+			returnMessage = "deleteHostNCApipaEndpoint API is disabled"
+			returnCode = types.InvalidRequest
+			break
+		}
 		if err = hnsclient.DeleteHostNCApipaEndpoint(req.NetworkContainerID); err != nil {
 			returnMessage = fmt.Sprintf("Failed to delete endpoint for Network Container: %s "+
 				"due to error: %v", req.NetworkContainerID, err)
