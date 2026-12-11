@@ -214,10 +214,10 @@ func ValidateIPConfigurationAddresses(c IPConfiguration, configName string) erro
 		prefix += " "
 	}
 	if c.GatewayIPAddress != "" && !isValidBareIP(c.GatewayIPAddress) {
-		return errors.Wrapf(ErrInvalidIP, "%sGatewayIPAddress %s is not a valid ip address", prefix, c.GatewayIPAddress)
+		return errors.Wrapf(ErrInvalidIP, "%sGatewayIPAddress %q must be a bare IP address (no CIDR prefix or zone)", prefix, c.GatewayIPAddress)
 	}
 	if c.IPSubnet.IPAddress != "" && !isValidBareIP(c.IPSubnet.IPAddress) {
-		return errors.Wrapf(ErrInvalidIP, "%sIPSubnet.IPAddress %s is not a valid ip address", prefix, c.IPSubnet.IPAddress)
+		return errors.Wrapf(ErrInvalidIP, "%sIPSubnet.IPAddress %q must be a bare IP address (no CIDR prefix or zone)", prefix, c.IPSubnet.IPAddress)
 	}
 	return nil
 }
