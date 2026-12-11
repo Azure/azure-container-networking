@@ -14,7 +14,7 @@ func (r *Reconciler) configurePlatformSink(enabled bool) {
 		return
 	}
 
-	r.platformSink = newPlatformSink(netlink.RouteAdd)
+	r.WithPrefixSink(newPlatformSink(netlink.RouteAdd))
 }
 
 func newPlatformSink(routeAdd func(*netlink.Route) error) func([]string) error {
