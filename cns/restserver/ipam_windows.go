@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Azure/azure-container-networking/aitelemetry"
 	"github.com/Azure/azure-container-networking/cns"
@@ -15,6 +16,7 @@ import (
 	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/common"
 	"github.com/Microsoft/hcsshim/hcn"
+	"github.com/avast/retry-go/v4"
 )
 
 type HNSClient interface {
@@ -26,8 +28,15 @@ type HNSClient interface {
 
 type hnsClientImpl struct{}
 
+// retryHNSList retries an HNS list that fails because CNI deleted an endpoint or network
+// while it ran. hcn gets all the IDs first and then looks up each one, so a deleted ID
+// fails the whole list. A retry gets a fresh ID list without the deleted one.
+func retryHNSList[T any](list func() ([]T, error)) ([]T, error) {
+	return retry.DoWithData(list, retry.Attempts(3), retry.Delay(10*time.Millisecond), retry.DelayType(retry.FixedDelay), retry.LastErrorOnly(true)) //nolint:wrapcheck // callers wrap
+}
+
 func (hnsClientImpl) ListEndpoints() ([]hcn.HostComputeEndpoint, error) {
-	endpoints, err := hcn.ListEndpoints()
+	endpoints, err := retryHNSList(hcn.ListEndpoints)
 	if err != nil {
 		return nil, fmt.Errorf("list HNS endpoints: %w", err)
 	}
@@ -35,7 +44,7 @@ func (hnsClientImpl) ListEndpoints() ([]hcn.HostComputeEndpoint, error) {
 }
 
 func (hnsClientImpl) ListNetworks() ([]hcn.HostComputeNetwork, error) {
-	networks, err := hcn.ListNetworks()
+	networks, err := retryHNSList(hcn.ListNetworks)
 	if err != nil {
 		return nil, fmt.Errorf("list HNS networks: %w", err)
 	}
