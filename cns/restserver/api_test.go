@@ -2428,8 +2428,8 @@ func TestGetHomeAz_UnsupportedHttpMethod(t *testing.T) {
 	logger.Printf("GetHomeAz Responded with %+v\n", getHomeAzResponse)
 }
 
-func TestCreateHostNCApipaEndpoint(t *testing.T) {
-	fmt.Println("Test: createHostNCApipaEndpoint")
+func TestCreateHostNCApipaEndpointEnabledByDefault(t *testing.T) {
+	fmt.Println("Test: createHostNCApipaEndpoint enabled by default (preserves existing behavior)")
 
 	var (
 		err           error
@@ -2437,6 +2437,9 @@ func TestCreateHostNCApipaEndpoint(t *testing.T) {
 		createHostReq cns.CreateHostNCApipaEndpointRequest
 		body          bytes.Buffer
 	)
+
+	// Ensure the kill switch is off for this test, regardless of what other tests set.
+	svc.SetOption(acncommon.OptDisableHostNCApipaEndpointAPIs, false)
 
 	json.NewEncoder(&body).Encode(createHostReq)
 	req, err = http.NewRequest(http.MethodPost, cns.CreateHostNCApipaEndpointPath, &body)
@@ -2450,10 +2453,58 @@ func TestCreateHostNCApipaEndpoint(t *testing.T) {
 
 	err = decodeResponse(w, &createHostNCApipaEndpointResponse)
 	if err != nil || createHostNCApipaEndpointResponse.Response.ReturnCode != types.UnknownContainerID {
-		t.Errorf("createHostNCApipaEndpoint failed with response %+v", createHostNCApipaEndpointResponse)
+		t.Errorf("createHostNCApipaEndpoint should be enabled by default, got response %+v", createHostNCApipaEndpointResponse)
 	}
 
 	fmt.Printf("createHostNCApipaEndpoint Responded with %+v\n", createHostNCApipaEndpointResponse)
+}
+
+func TestHostNCApipaEndpointAPIsDisabled(t *testing.T) {
+	svc.SetOption(acncommon.OptDisableHostNCApipaEndpointAPIs, true)
+	defer svc.SetOption(acncommon.OptDisableHostNCApipaEndpointAPIs, false)
+
+	tests := []struct {
+		name    string
+		path    string
+		request any
+		wantMsg string
+	}{
+		{
+			name:    "create",
+			path:    cns.CreateHostNCApipaEndpointPath,
+			request: cns.CreateHostNCApipaEndpointRequest{NetworkContainerID: "nc"},
+			wantMsg: "createHostNCApipaEndpoint API is disabled",
+		},
+		{
+			name:    "delete",
+			path:    cns.DeleteHostNCApipaEndpointPath,
+			request: cns.DeleteHostNCApipaEndpointRequest{NetworkContainerID: "nc"},
+			wantMsg: "deleteHostNCApipaEndpoint API is disabled",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var body bytes.Buffer
+			if err := json.NewEncoder(&body).Encode(tt.request); err != nil { //nolint:musttag // request types use their existing Go field names as JSON keys
+				t.Fatal(err)
+			}
+			req, err := http.NewRequestWithContext(context.TODO(), http.MethodPost, tt.path, &body)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, req)
+
+			var resp struct{ Response cns.Response }
+			if err := decodeResponse(w, &resp); err != nil {
+				t.Fatal(err)
+			}
+			if resp.Response.ReturnCode != types.InvalidRequest || resp.Response.Message != tt.wantMsg {
+				t.Errorf("expected %s to be disabled, got response %+v", tt.path, resp.Response)
+			}
+		})
+	}
 }
 
 // TestNCIDCaseInSensitive() tests NCID case insensitive that either uppercase or lowercase NCID should be accepted

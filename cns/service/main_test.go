@@ -288,3 +288,22 @@ func TestBuildAndCreateNodeInfo_MultiTenantCRD(t *testing.T) {
 		})
 	}
 }
+
+func TestShouldDisableHostNCApipaEndpointAPIs(t *testing.T) {
+	tests := []struct {
+		channelMode string
+		want        bool
+	}{
+		{channelMode: cns.CRD, want: true},
+		{channelMode: cns.Direct, want: false},
+		{channelMode: cns.Managed, want: false},
+		{channelMode: cns.AzureHost, want: false},
+		{channelMode: cns.MultiTenantCRD, want: false},
+		{channelMode: "", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.channelMode, func(t *testing.T) {
+			assert.Equal(t, tt.want, shouldDisableHostNCApipaEndpointAPIs(tt.channelMode))
+		})
+	}
+}
