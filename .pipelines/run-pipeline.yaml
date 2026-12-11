@@ -1,5 +1,6 @@
 parameters:
   officialAksPool: acn-ado-azure-linux-3-amd64-pt-pool
+  buildPodNsgController: false
 
 stages:
 - stage: setup
@@ -19,7 +20,23 @@ stages:
       BUILD_TYPE: $(IMAGE_ACR_TYPE)
     steps:
     - checkout: azure-container-networking
+      ${{ if or(eq(parameters.isOfficial, true), eq(parameters.buildPodNsgController, true)) }}:
+        fetchDepth: 0
+        fetchTags: true
+    - ${{ if eq(parameters.buildPodNsgController, true) }}:
+      - checkout: pod-nsg-controller
+        fetchDepth: 0
+        fetchTags: true
     - template: build/ob-prepare.steps.yaml
+    - ${{ if or(eq(parameters.isOfficial, true), eq(parameters.buildPodNsgController, true)) }}:
+      - bash: bash "$REPO_ROOT/.pipelines/build/scripts/prepare-release-sources.sh"
+        name: ReleaseSources
+        displayName: Prepare release sources
+        env:
+          REPO_ROOT: $(Build.SourcesDirectory)/azure-container-networking
+          OUT_DIR: $(Build.ArtifactStagingDirectory)
+          CONTROLLER_ROOT: $(Build.SourcesDirectory)/pod-nsg-controller
+          BUILD_POD_NSG_CONTROLLER: ${{ parameters.buildPodNsgController }}
 
 - template: templates/run-unit-tests.stages.yaml
 
@@ -45,6 +62,8 @@ stages:
     AZURE_BLOCK_IPTABLES_VERSION: $[ stageDependencies.setup.env.outputs['EnvironmentalVariables.azureBlockIptablesVersion'] ]
     CILIUM_LOG_COLLECTOR_VERSION: $[ stageDependencies.setup.env.outputs['EnvironmentalVariables.ciliumLogCollectorVersion'] ]
     CNI_VERSION: $[ stageDependencies.setup.env.outputs['EnvironmentalVariables.cniVersion'] ]
+    POD_NSG_CONTROLLER_VERSION: $[ stageDependencies.setup.env.outputs['ReleaseSources.podNsgControllerVersion'] ]
+    POD_NSG_CONTROLLER_GO_IMAGE: $[ stageDependencies.setup.env.outputs['ReleaseSources.podNsgControllerGoImage'] ]
     CNS_VERSION: $[ stageDependencies.setup.env.outputs['EnvironmentalVariables.cnsVersion'] ]
     IPV6_HP_BPF_VERSION: $[ stageDependencies.setup.env.outputs['EnvironmentalVariables.ipv6HpBpfVersion'] ]
     NPM_VERSION: $[ stageDependencies.setup.env.outputs['EnvironmentalVariables.npmVersion'] ]
@@ -86,6 +105,15 @@ stages:
               archiveName: cilium-log-collector
               archiveVersion: $(CILIUM_LOG_COLLECTOR_VERSION)
               imageTag: $(Build.BuildNumber)
+            ${{ if eq(parameters.buildPodNsgController, true) }}:
+              pod_nsg_controller:
+                name: pod-nsg-controller
+                extraArgs: ''
+                archiveName: pod-nsg-controller
+                archiveVersion: $(POD_NSG_CONTROLLER_VERSION)
+                imageTag: $(Build.BuildNumber)
+                MSFT_GO_IMAGE: $(POD_NSG_CONTROLLER_GO_IMAGE)
+                packageWithDropGZ: False
             cni:
               name: cni
               extraArgs: '--build-arg CNI_AI_PATH=$(CNI_AI_PATH) --build-arg CNI_AI_ID=$(CNI_AI_ID)'
@@ -182,6 +210,15 @@ stages:
               archiveName: cilium-log-collector
               archiveVersion: $(CILIUM_LOG_COLLECTOR_VERSION)
               imageTag: $(Build.BuildNumber)
+            ${{ if eq(parameters.buildPodNsgController, true) }}:
+              pod_nsg_controller:
+                name: pod-nsg-controller
+                extraArgs: ''
+                archiveName: pod-nsg-controller
+                archiveVersion: $(POD_NSG_CONTROLLER_VERSION)
+                imageTag: $(Build.BuildNumber)
+                MSFT_GO_IMAGE: $(POD_NSG_CONTROLLER_GO_IMAGE)
+                packageWithDropGZ: False
             cni:
               name: cni
               extraArgs: '--build-arg CNI_AI_PATH=$(CNI_AI_PATH) --build-arg CNI_AI_ID=$(CNI_AI_ID)'
@@ -224,6 +261,7 @@ stages:
       AZURE_BLOCK_IPTABLES_VERSION: $[ stageDependencies.setup.env.outputs['EnvironmentalVariables.azureBlockIptablesVersion'] ]
       CILIUM_LOG_COLLECTOR_VERSION: $[ stageDependencies.setup.env.outputs['EnvironmentalVariables.ciliumLogCollectorVersion'] ]
       CNI_VERSION: $[ stageDependencies.setup.env.outputs['EnvironmentalVariables.cniVersion'] ]
+      POD_NSG_CONTROLLER_VERSION: $[ stageDependencies.setup.env.outputs['ReleaseSources.podNsgControllerVersion'] ]
       CNS_VERSION: $[ stageDependencies.setup.env.outputs['EnvironmentalVariables.cnsVersion'] ]
       IPV6_HP_BPF_VERSION: $[ stageDependencies.setup.env.outputs['EnvironmentalVariables.ipv6HpBpfVersion'] ]
       NPM_VERSION: $[ stageDependencies.setup.env.outputs['EnvironmentalVariables.npmVersion'] ]
@@ -309,6 +347,26 @@ stages:
               imageReference: $(CNI_LINUX_ARM64_REF)
             - platform: windows/amd64
               imageReference: $(CNI_WINDOWS_AMD64_REF)
+        - ${{ if or(eq(parameters.isOfficial, true), eq(parameters.buildPodNsgController, true)) }}:
+          - job: azure_cilium_ipam
+            templateContext:
+              name: azure-cilium-ipam
+              image_tag: $(CNI_VERSION)
+              platforms:
+              - platform: linux/amd64
+                imageReference: $(CNI_LINUX_AMD64_REF)
+              - platform: linux/arm64
+                imageReference: $(CNI_LINUX_ARM64_REF)
+        - ${{ if eq(parameters.buildPodNsgController, true) }}:
+          - job: pod_nsg_controller
+            templateContext:
+              name: pod-nsg-controller
+              image_tag: $(POD_NSG_CONTROLLER_VERSION)
+              platforms:
+              - platform: linux/amd64
+                imageReference: $(IMAGE_REPO_PATH)/linux-amd64/pod-nsg-controller:$(Build.BuildNumber)
+              - platform: linux/arm64
+                imageReference: $(IMAGE_REPO_PATH)/linux-arm64/pod-nsg-controller:$(Build.BuildNumber)
         - job: cns
           templateContext:
             name: cns
@@ -341,6 +399,11 @@ stages:
             - platform: windows/amd64
               imageReference: $(NPM_WINDOWS_AMD64_REF)
 
+
+  - ${{ if or(eq(parameters.isOfficial, true), eq(parameters.buildPodNsgController, true)) }}:
+    - template: build/release-archives.stages.yaml
+      parameters:
+        buildPodNsgController: ${{ parameters.buildPodNsgController }}
 
   # Cilium Podsubnet E2E tests
   - template: singletenancy/cilium/cilium-e2e.stages.yaml
