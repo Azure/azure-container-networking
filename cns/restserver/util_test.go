@@ -573,7 +573,7 @@ func TestBuildNetworkContainerResponsesRejectsInvalidLocalIPConfiguration(t *tes
 			CreateNetworkContainerRequest: cns.CreateNetworkContainerRequest{
 				NetworkContainerid: invalidNCID,
 				LocalIPConfiguration: cns.IPConfiguration{
-					GatewayIPAddress: "169.254.128.7/17",
+					GatewayIPAddress: testCIDRGatewayIP,
 				},
 			},
 		},
