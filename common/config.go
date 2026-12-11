@@ -104,6 +104,9 @@ const (
 	// Enable CNS to manage endpoint state
 	OptManageEndpointState = "manage-endpoint-state"
 
+	// Disable the host-NC APIPA endpoint APIs (CreateHostNCApipaEndpoint and DeleteHostNCApipaEndpoint).
+	// Not user-configurable; CNS sets it automatically based on channel mode (disabled in CRD mode).
+	OptDisableHostNCApipaEndpointAPIs = "disable-hostnc-apipa-endpoint-apis"
 	// Store file location
 	OptStoreFileLocation      = "store-file-path"
 	OptStoreFileLocationAlias = "storefilepath"
