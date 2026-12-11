@@ -2507,7 +2507,7 @@ func TestCreateHostNCApipaEndpointEnabledByDefault(t *testing.T) {
 	)
 
 	// Ensure the kill switch is off for this test, regardless of what other tests set.
-	svc.SetOption(acncommon.OptDisableHostNCApipaEndpointCreate, false)
+	svc.SetOption(acncommon.OptDisableHostNCApipaEndpointAPIs, false)
 
 	json.NewEncoder(&body).Encode(createHostReq)
 	req, err = http.NewRequest(http.MethodPost, cns.CreateHostNCApipaEndpointPath, &body)
@@ -2527,37 +2527,52 @@ func TestCreateHostNCApipaEndpointEnabledByDefault(t *testing.T) {
 	fmt.Printf("createHostNCApipaEndpoint Responded with %+v\n", createHostNCApipaEndpointResponse)
 }
 
-func TestCreateHostNCApipaEndpointDisabled(t *testing.T) {
-	fmt.Println("Test: createHostNCApipaEndpoint disabled via option")
+func TestHostNCApipaEndpointAPIsDisabled(t *testing.T) {
+	svc.SetOption(acncommon.OptDisableHostNCApipaEndpointAPIs, true)
+	defer svc.SetOption(acncommon.OptDisableHostNCApipaEndpointAPIs, false)
 
-	var (
-		err           error
-		req           *http.Request
-		createHostReq cns.CreateHostNCApipaEndpointRequest
-		body          bytes.Buffer
-	)
-
-	svc.SetOption(acncommon.OptDisableHostNCApipaEndpointCreate, true)
-	defer svc.SetOption(acncommon.OptDisableHostNCApipaEndpointCreate, false)
-
-	if err = json.NewEncoder(&body).Encode(createHostReq); err != nil { //nolint:musttag // CreateHostNCApipaEndpointRequest uses its existing Go field name as the JSON key
-		t.Fatal(err)
+	tests := []struct {
+		name    string
+		path    string
+		request any
+		wantMsg string
+	}{
+		{
+			name:    "create",
+			path:    cns.CreateHostNCApipaEndpointPath,
+			request: cns.CreateHostNCApipaEndpointRequest{NetworkContainerID: "nc"},
+			wantMsg: "createHostNCApipaEndpoint API is disabled",
+		},
+		{
+			name:    "delete",
+			path:    cns.DeleteHostNCApipaEndpointPath,
+			request: cns.DeleteHostNCApipaEndpointRequest{NetworkContainerID: "nc"},
+			wantMsg: "deleteHostNCApipaEndpoint API is disabled",
+		},
 	}
-	req, err = http.NewRequestWithContext(context.TODO(), http.MethodPost, cns.CreateHostNCApipaEndpointPath, &body)
-	if err != nil {
-		t.Fatal(err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var body bytes.Buffer
+			if err := json.NewEncoder(&body).Encode(tt.request); err != nil { //nolint:musttag // request types use their existing Go field names as JSON keys
+				t.Fatal(err)
+			}
+			req, err := http.NewRequestWithContext(context.TODO(), http.MethodPost, tt.path, &body)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, req)
+
+			var resp struct{ Response cns.Response }
+			if err := decodeResponse(w, &resp); err != nil {
+				t.Fatal(err)
+			}
+			if resp.Response.ReturnCode != types.InvalidRequest || resp.Response.Message != tt.wantMsg {
+				t.Errorf("expected %s to be disabled, got response %+v", tt.path, resp.Response)
+			}
+		})
 	}
-
-	w := httptest.NewRecorder()
-	mux.ServeHTTP(w, req)
-	var createHostNCApipaEndpointResponse cns.CreateHostNCApipaEndpointResponse
-
-	err = decodeResponse(w, &createHostNCApipaEndpointResponse)
-	if err != nil || createHostNCApipaEndpointResponse.Response.ReturnCode != types.InvalidRequest {
-		t.Errorf("createHostNCApipaEndpoint should be disabled when opted out, got response %+v", createHostNCApipaEndpointResponse)
-	}
-
-	fmt.Printf("createHostNCApipaEndpoint Responded with %+v\n", createHostNCApipaEndpointResponse)
 }
 
 // TestNCIDCaseInSensitive() tests NCID case insensitive that either uppercase or lowercase NCID should be accepted
