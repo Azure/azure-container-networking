@@ -183,6 +183,11 @@ func (kvs *jsonFileStore) flush() error {
 		return fmt.Errorf("Temp file write failed with: %v", err)
 	}
 
+	// An unclean shutdown can persist the rename before the data, leaving the state file full of NUL bytes.
+	if err = f.Sync(); err != nil {
+		return fmt.Errorf("temp file sync failed with: %w", err)
+	}
+
 	if err = f.Close(); err != nil {
 		return fmt.Errorf("temp file close failed with: %v", err)
 	}
