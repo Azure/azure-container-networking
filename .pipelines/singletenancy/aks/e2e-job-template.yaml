@@ -1,5 +1,4 @@
 parameters:
-  clusterCreateRetries: 2
   use1ESPublishTask: false
   name: ""
   displayName: ""
@@ -26,7 +25,6 @@ stages:
     jobs:
       - template: ../../templates/create-cluster.yaml
         parameters:
-          clusterCreateRetries: ${{ parameters.clusterCreateRetries }}
           name: ${{ parameters.name }}
           displayName: ${{ parameters.displayName }}
           clusterType: ${{ parameters.clusterType }}
