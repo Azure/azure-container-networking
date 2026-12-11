@@ -22,7 +22,11 @@ data:
           "NodeSyncIntervalInSeconds": 30
       },
       "ChannelMode": "CRD",
+      "EnableBoltStateStore": false,
+      "EnablePersistentStateDebug": false,
       "InitializeFromCNI": false,
+      "StateStoreBackend": "json",
+      "StateStoreMode": "normal",
       "ManageEndpointState": true,
       "ProgramSNATIPTables": false,
       "EnableCNIConflistGeneration": true,

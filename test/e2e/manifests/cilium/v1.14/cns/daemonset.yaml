@@ -70,6 +70,12 @@ spec:
               mountPath: /etc/cni/net.d
           ports:
             - containerPort: 10090
+            - containerPort: 9090
+              name: metrics
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: metrics
           env:
             - name: CNSIpAddress
               value: "127.0.0.1"

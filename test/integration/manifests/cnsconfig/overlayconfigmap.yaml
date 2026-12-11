@@ -26,12 +26,16 @@ data:
       "CNIConflistFilepath": "/etc/cni/net.d/05-cilium.conflist",
       "CNIConflistScenario": "cilium",
       "EnableAsyncPodDelete": true,
+      "EnableBoltStateStore": false,
       "EnableCNIConflistGeneration": true,
       "EnableIPAMv2": true,
       "EnableOverlayBlackholeRoutes": true,
+      "EnablePersistentStateDebug": false,
       "EnableStateMigration": false,
       "EnableSubnetScarcity": false,
       "InitializeFromCNI": false,
       "ManageEndpointState": true,
-      "ProgramSNATIPTables": false
+      "ProgramSNATIPTables": false,
+      "StateStoreBackend": "json",
+      "StateStoreMode": "normal"
     }

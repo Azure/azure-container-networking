@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/pprof"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Azure/azure-container-networking/cns"
@@ -116,6 +117,7 @@ type HTTPRestService struct {
 	EndpointDeleteIntents      map[string]EndpointDeleteIntent // key : container id
 	cniConflistGenerator       CNIConflistGenerator
 	generateCNIConflistOnce    sync.Once
+	cniConflistGenerated       atomic.Bool
 	IPConfigsHandlerMiddleware cns.IPConfigsHandlerMiddleware
 	PnpIDByMacAddress          map[string]string
 	imdsClient                 imdsClient
@@ -416,6 +418,9 @@ func (service *HTTPRestService) Start(config *common.ServiceConfig) error {
 	if config.IPAMSocket {
 		ipamServer, err := startIPAMServer(IPAMUnixSocketPath, service, config.ErrChan)
 		if err != nil {
+			if service.Listener != nil {
+				service.Listener.Stop()
+			}
 			return err
 		}
 		service.ipamServer = ipamServer
@@ -450,7 +455,13 @@ func (service *HTTPRestService) MustGenerateCNIConflistOnce() {
 		if err := service.cniConflistGenerator.Close(); err != nil {
 			panic("unable to close the cni conflist output stream: " + err.Error())
 		}
+		service.cniConflistGenerated.Store(true)
 	})
+}
+
+// CNIConflistGenerated reports whether MustGenerateCNIConflistOnce has completed.
+func (service *HTTPRestService) CNIConflistGenerated() bool {
+	return service != nil && service.cniConflistGenerated.Load()
 }
 
 func (service *HTTPRestService) AttachIPConfigsHandlerMiddleware(middleware cns.IPConfigsHandlerMiddleware) {

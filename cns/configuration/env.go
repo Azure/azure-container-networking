@@ -1,8 +1,10 @@
 package configuration
 
 import (
+	"fmt"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/pkg/errors"
 )
@@ -27,7 +29,51 @@ const (
 	EnvInfraVNETCIDRs   = "INFRA_VNET_CIDRs"
 	// EnvIPAMUnixSocket overrides the file setting for a specific CNS pod.
 	EnvIPAMUnixSocket = "CNS_IPAM_UNIX_SOCKET_ENABLED"
+	// EnvEnableBoltStateStore overrides EnableBoltStateStore for one CNS pod during online rollout.
+	EnvEnableBoltStateStore = "CNS_ENABLE_BOLT_STATE_STORE"
+	// EnvStateStoreBackend overrides StateStoreBackend for one CNS pod during online rollout.
+	EnvStateStoreBackend = "CNS_STATE_STORE_BACKEND"
+	// EnvStateStoreMode overrides StateStoreMode for one CNS pod during online rollout.
+	EnvStateStoreMode = "CNS_STATE_STORE_MODE"
+	// EnvPersistentStateDebug overrides EnablePersistentStateDebug for one CNS pod.
+	EnvPersistentStateDebug = "CNS_PERSISTENT_STATE_DEBUG_ENABLED"
 )
+
+// ApplyStateStoreEnvOverrides applies pod-scoped environment overrides for persistent state rollout.
+func ApplyStateStoreEnvOverrides(config *CNSConfig) error {
+	if config == nil {
+		return nil
+	}
+	if value, ok := os.LookupEnv(EnvEnableBoltStateStore); ok {
+		enabled, err := strconv.ParseBool(strings.TrimSpace(value))
+		if err != nil {
+			return fmt.Errorf("%w: invalid %s %q: %w", ErrInvalidStateStoreConfig, EnvEnableBoltStateStore, value, err)
+		}
+		config.EnableBoltStateStore = enabled
+	}
+	if value, ok := os.LookupEnv(EnvStateStoreBackend); ok {
+		trimmed := strings.TrimSpace(value)
+		if trimmed == "" {
+			return fmt.Errorf("%w: %s is empty", ErrInvalidStateStoreConfig, EnvStateStoreBackend)
+		}
+		config.StateStoreBackend = StateStoreBackend(trimmed)
+	}
+	if value, ok := os.LookupEnv(EnvStateStoreMode); ok {
+		trimmed := strings.TrimSpace(value)
+		if trimmed == "" {
+			return fmt.Errorf("%w: %s is empty", ErrInvalidStateStoreConfig, EnvStateStoreMode)
+		}
+		config.StateStoreMode = StateStoreMode(trimmed)
+	}
+	if value, ok := os.LookupEnv(EnvPersistentStateDebug); ok {
+		enabled, err := strconv.ParseBool(strings.TrimSpace(value))
+		if err != nil {
+			return fmt.Errorf("%w: invalid %s %q: %w", ErrInvalidStateStoreConfig, EnvPersistentStateDebug, value, err)
+		}
+		config.EnablePersistentStateDebug = enabled
+	}
+	return nil
+}
 
 // IPAMUnixSocketEnabled returns the pod override, or the file setting when the override is absent.
 func IPAMUnixSocketEnabled(configured bool) (bool, error) {

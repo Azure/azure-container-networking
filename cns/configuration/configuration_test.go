@@ -1,14 +1,60 @@
 package configuration
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/Azure/azure-container-networking/cns"
 	"github.com/Azure/azure-container-networking/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestPersistentStateManifestDefaultsRemainDark(t *testing.T) {
+	repositoryRoot := filepath.Clean(filepath.Join("..", ".."))
+	root, err := os.OpenRoot(repositoryRoot)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, root.Close()) })
+	required := []string{
+		`"EnableBoltStateStore": false`,
+		`"EnablePersistentStateDebug": false`,
+		`"StateStoreBackend": "json"`,
+		`"StateStoreMode": "normal"`,
+	}
+	found := 0
+	err = filepath.WalkDir(repositoryRoot, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return fmt.Errorf("walking persistent state manifests: %w", walkErr)
+		}
+		if entry.IsDir() || (filepath.Ext(path) != ".json" && filepath.Ext(path) != ".yaml" && filepath.Ext(path) != ".yml") {
+			return nil
+		}
+		relativePath, relativeErr := filepath.Rel(repositoryRoot, path)
+		if relativeErr != nil {
+			return fmt.Errorf("resolving persistent state manifest path: %w", relativeErr)
+		}
+		contents, readErr := root.ReadFile(relativePath)
+		if readErr != nil {
+			return fmt.Errorf("reading persistent state manifest %q: %w", relativePath, readErr)
+		}
+		text := string(contents)
+		if !strings.Contains(text, `"EnableBoltStateStore"`) {
+			return nil
+		}
+		found++
+		for _, value := range required {
+			assert.Contains(t, text, value, "%s must explicitly preserve dark persistent-state defaults", path)
+		}
+		assert.NotContains(t, text, `"EnableBoltStateStore": true`, path)
+		assert.NotContains(t, text, `"StateStoreBackend": "bolt"`, path)
+		return nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, 18, found)
+}
 
 func TestGetConfigFilePath(t *testing.T) {
 	execpath, _ := common.GetExecutableDirectory()
@@ -62,6 +108,8 @@ func TestReadConfigFromFile(t *testing.T) {
 				EnablePprof:                  true,
 				EnableSubnetScarcity:         true,
 				EnableSwiftV1DualStack:       true,
+				StateStoreBackend:            StateStoreBackendJSON,
+				StateStoreMode:               StateStoreModeNormal,
 				ManagedSettings: ManagedSettings{
 					PrivateEndpoint:           "abc",
 					InfrastructureNetworkID:   "abc",
@@ -269,7 +317,9 @@ func TestSetCNSConfigDefaults(t *testing.T) {
 			name: "unset defaults",
 			in:   CNSConfig{},
 			want: CNSConfig{
-				ChannelMode: "Direct",
+				ChannelMode:       "Direct",
+				StateStoreBackend: StateStoreBackendJSON,
+				StateStoreMode:    StateStoreModeNormal,
 				ManagedSettings: ManagedSettings{
 					NodeSyncIntervalInSeconds: 30,
 				},
@@ -305,7 +355,10 @@ func TestSetCNSConfigDefaults(t *testing.T) {
 			name: "don't overwrite set values",
 			in: CNSConfig{
 				ChannelMode:                  "Other",
+				EnableBoltStateStore:         true,
 				EnableOverlayBlackholeRoutes: true,
+				StateStoreBackend:            StateStoreBackendBolt,
+				StateStoreMode:               StateStoreModeRollbackToJSON,
 				ManagedSettings: ManagedSettings{
 					NodeSyncIntervalInSeconds: 1,
 				},
@@ -336,7 +389,10 @@ func TestSetCNSConfigDefaults(t *testing.T) {
 			},
 			want: CNSConfig{
 				ChannelMode:                  "Other",
+				EnableBoltStateStore:         true,
 				EnableOverlayBlackholeRoutes: true,
+				StateStoreBackend:            StateStoreBackendBolt,
+				StateStoreMode:               StateStoreModeRollbackToJSON,
 				ManagedSettings: ManagedSettings{
 					NodeSyncIntervalInSeconds: 1,
 				},
@@ -376,4 +432,219 @@ func TestSetCNSConfigDefaults(t *testing.T) {
 			assert.Equal(t, tt.want, tt.in)
 		})
 	}
+}
+
+func TestCNSConfigValidateStateStore(t *testing.T) {
+	boolValues := []bool{false, true}
+	channels := []string{cns.CRD, cns.Direct}
+	backends := []StateStoreBackend{StateStoreBackendJSON, StateStoreBackendBolt}
+	modes := []StateStoreMode{StateStoreModeNormal, StateStoreModeRollbackToJSON}
+	for _, channel := range channels {
+		for _, enable := range boolValues {
+			for _, backend := range backends {
+				for _, mode := range modes {
+					for _, manage := range boolValues {
+						for _, debug := range boolValues {
+							for _, migrate := range boolValues {
+								for _, initializeFromCNI := range boolValues {
+									config := CNSConfig{
+										ChannelMode:                channel,
+										EnableBoltStateStore:       enable,
+										EnablePersistentStateDebug: debug,
+										EnableStateMigration:       migrate,
+										InitializeFromCNI:          initializeFromCNI,
+										ManageEndpointState:        manage,
+										StateStoreBackend:          backend,
+										StateStoreMode:             mode,
+									}
+									name := fmt.Sprintf(
+										"channel=%s/enable=%t/backend=%s/mode=%s/manage=%t/debug=%t/migrate=%t/from-cni=%t",
+										channel,
+										enable,
+										backend,
+										mode,
+										manage,
+										debug,
+										migrate,
+										initializeFromCNI,
+									)
+									t.Run(name, func(t *testing.T) {
+										wantErr := expectedStateStoreValidationError(config)
+										err := config.ValidateStateStore()
+										if wantErr == nil {
+											require.NoError(t, err)
+											return
+										}
+										require.ErrorIs(t, err, wantErr)
+									})
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+func expectedStateStoreValidationError(config CNSConfig) error {
+	if !config.EnableBoltStateStore {
+		if config.StateStoreBackend != StateStoreBackendJSON ||
+			config.StateStoreMode != StateStoreModeNormal ||
+			config.EnablePersistentStateDebug {
+			return ErrInvalidStateStoreConfig
+		}
+		return nil
+	}
+	if config.ChannelMode != cns.CRD {
+		return ErrInvalidStateStoreConfig
+	}
+	switch {
+	case config.StateStoreBackend == StateStoreBackendBolt && config.StateStoreMode == StateStoreModeNormal:
+		if !config.ManageEndpointState || config.InitializeFromCNI || config.EnableStateMigration {
+			return ErrInvalidStateStoreConfig
+		}
+		return ErrStateStoreFeatureUnavailable
+	case config.StateStoreBackend == StateStoreBackendJSON && config.StateStoreMode == StateStoreModeRollbackToJSON:
+		if !config.ManageEndpointState || config.InitializeFromCNI || config.EnableStateMigration || config.EnablePersistentStateDebug {
+			return ErrInvalidStateStoreConfig
+		}
+		return ErrStateStoreFeatureUnavailable
+	case config.StateStoreBackend == StateStoreBackendJSON && config.StateStoreMode == StateStoreModeNormal:
+		if config.EnablePersistentStateDebug {
+			return ErrInvalidStateStoreConfig
+		}
+		return ErrStateStoreFeatureUnavailable
+	default:
+		return ErrInvalidStateStoreConfig
+	}
+}
+
+func TestCNSConfigValidateStateStoreDefaultsAndInvalidEnums(t *testing.T) {
+	tests := []struct {
+		name    string
+		config  CNSConfig
+		wantErr error
+	}{
+		{
+			name:   "zero value uses JSON normal",
+			config: CNSConfig{},
+		},
+		{
+			name: "enabled with default backend and mode",
+			config: CNSConfig{
+				ChannelMode:          cns.CRD,
+				EnableBoltStateStore: true,
+			},
+			wantErr: ErrStateStoreFeatureUnavailable,
+		},
+		{
+			name: "enabled with non-CRD channel mode rejected",
+			config: CNSConfig{
+				ChannelMode:          cns.Direct,
+				EnableBoltStateStore: true,
+			},
+			wantErr: ErrInvalidStateStoreConfig,
+		},
+		{
+			name: "bolt with default mode",
+			config: CNSConfig{
+				StateStoreBackend: StateStoreBackendBolt,
+			},
+			wantErr: ErrInvalidStateStoreConfig,
+		},
+		{
+			name: "rollback with default backend",
+			config: CNSConfig{
+				StateStoreMode: StateStoreModeRollbackToJSON,
+			},
+			wantErr: ErrInvalidStateStoreConfig,
+		},
+		{
+			name: "invalid backend",
+			config: CNSConfig{
+				StateStoreBackend: "sqlite",
+				StateStoreMode:    StateStoreModeNormal,
+			},
+			wantErr: ErrInvalidStateStoreConfig,
+		},
+		{
+			name: "invalid mode",
+			config: CNSConfig{
+				StateStoreBackend: StateStoreBackendJSON,
+				StateStoreMode:    "restore",
+			},
+			wantErr: ErrInvalidStateStoreConfig,
+		},
+		{
+			name: "invalid backend and mode",
+			config: CNSConfig{
+				StateStoreBackend: "sqlite",
+				StateStoreMode:    "restore",
+			},
+			wantErr: ErrInvalidStateStoreConfig,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.config.ValidateStateStore()
+			if tt.wantErr == nil {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, tt.wantErr)
+		})
+	}
+}
+
+func TestApplyStateStoreEnvOverrides(t *testing.T) {
+	t.Run("no overrides keeps config unchanged", func(t *testing.T) {
+		cfg := CNSConfig{
+			StateStoreBackend: StateStoreBackendJSON,
+			StateStoreMode:    StateStoreModeNormal,
+		}
+		require.NoError(t, ApplyStateStoreEnvOverrides(&cfg))
+		assert.False(t, cfg.EnableBoltStateStore)
+		assert.Equal(t, StateStoreBackendJSON, cfg.StateStoreBackend)
+		assert.Equal(t, StateStoreModeNormal, cfg.StateStoreMode)
+	})
+
+	t.Run("valid pod overrides enable Bolt and debug", func(t *testing.T) {
+		t.Setenv(EnvEnableBoltStateStore, "true")
+		t.Setenv(EnvStateStoreBackend, "bolt")
+		t.Setenv(EnvStateStoreMode, "normal")
+		t.Setenv(EnvPersistentStateDebug, "true")
+		cfg := CNSConfig{
+			ChannelMode:         cns.CRD,
+			ManageEndpointState: true,
+			StateStoreBackend:   StateStoreBackendJSON,
+			StateStoreMode:      StateStoreModeNormal,
+		}
+		require.NoError(t, ApplyStateStoreEnvOverrides(&cfg))
+		require.ErrorIs(t, cfg.ValidateStateStore(), ErrStateStoreFeatureUnavailable)
+		assert.True(t, cfg.EnableBoltStateStore)
+		assert.True(t, cfg.EnablePersistentStateDebug)
+		assert.Equal(t, StateStoreBackendBolt, cfg.StateStoreBackend)
+		assert.Equal(t, StateStoreModeNormal, cfg.StateStoreMode)
+	})
+
+	t.Run("invalid boolean or empty enum fails closed", func(t *testing.T) {
+		for _, tt := range []struct {
+			key   string
+			value string
+		}{
+			{key: EnvEnableBoltStateStore, value: "not-a-bool"},
+			{key: EnvStateStoreBackend, value: "   "},
+			{key: EnvStateStoreMode, value: ""},
+			{key: EnvPersistentStateDebug, value: "invalid"},
+		} {
+			t.Run(tt.key, func(t *testing.T) {
+				t.Setenv(tt.key, tt.value)
+				cfg := CNSConfig{}
+				err := ApplyStateStoreEnvOverrides(&cfg)
+				require.ErrorIs(t, err, ErrInvalidStateStoreConfig)
+			})
+		}
+	})
 }

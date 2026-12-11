@@ -3,6 +3,7 @@ package configuration
 
 import (
 	"encoding/json"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -22,6 +23,25 @@ const (
 	defaultConfigName = "cns_config.json"
 )
 
+type StateStoreBackend string
+
+const (
+	StateStoreBackendJSON StateStoreBackend = "json"
+	StateStoreBackendBolt StateStoreBackend = "bolt"
+)
+
+type StateStoreMode string
+
+const (
+	StateStoreModeNormal         StateStoreMode = "normal"
+	StateStoreModeRollbackToJSON StateStoreMode = "rollback-to-json"
+)
+
+var (
+	ErrInvalidStateStoreConfig      = errors.New("configuration: invalid state store configuration")
+	ErrStateStoreFeatureUnavailable = errors.New("configuration: state store feature selection unavailable")
+)
+
 type CNSConfig struct {
 	AZRSettings                     AZRSettings
 	AsyncPodDeletePath              string
@@ -30,6 +50,7 @@ type CNSConfig struct {
 	ChannelMode                     string
 	EnableAPIServerHealthPing       bool
 	EnableAsyncPodDelete            bool
+	EnableBoltStateStore            bool
 	EnableCNIConflistGeneration     bool
 	EnableHomeAZ                    bool
 	EnableHomeAZMultitenancy        bool
@@ -38,6 +59,7 @@ type CNSConfig struct {
 	EnableK8sDevicePlugin           bool
 	EnableLoggerV2                  bool
 	EnableOverlayBlackholeRoutes    bool
+	EnablePersistentStateDebug      bool
 	EnablePprof                     bool
 	EnableStateMigration            bool
 	EnableSubnetScarcity            bool
@@ -56,6 +78,8 @@ type CNSConfig struct {
 	MellanoxMonitorIntervalSecs     int
 	MetricsBindAddress              string
 	ProgramSNATIPTables             bool
+	StateStoreBackend               StateStoreBackend
+	StateStoreMode                  StateStoreMode
 	SyncHostNCTimeoutMs             int
 	SyncHostNCVersionIntervalMs     int
 	TLSCertificatePath              string
@@ -73,6 +97,68 @@ type CNSConfig struct {
 	MinTLSVersion                   string
 	MtlsClientCertSubjectName       string
 	EnableIPAMUnixSocket            bool
+}
+
+func (cnsconfig CNSConfig) ValidateStateStore() error {
+	backend := cnsconfig.StateStoreBackend
+	if backend == "" {
+		backend = StateStoreBackendJSON
+	}
+	switch backend {
+	case StateStoreBackendJSON, StateStoreBackendBolt:
+	default:
+		return fmt.Errorf("%w: backend %q", ErrInvalidStateStoreConfig, backend)
+	}
+
+	mode := cnsconfig.StateStoreMode
+	if mode == "" {
+		mode = StateStoreModeNormal
+	}
+	switch mode {
+	case StateStoreModeNormal, StateStoreModeRollbackToJSON:
+	default:
+		return fmt.Errorf("%w: mode %q", ErrInvalidStateStoreConfig, mode)
+	}
+
+	if !cnsconfig.EnableBoltStateStore {
+		if backend != StateStoreBackendJSON || mode != StateStoreModeNormal || cnsconfig.EnablePersistentStateDebug {
+			return fmt.Errorf("%w: Bolt state store master flag is disabled", ErrInvalidStateStoreConfig)
+		}
+		return nil
+	}
+
+	if cnsconfig.ChannelMode != cns.CRD {
+		return fmt.Errorf("%w: Bolt state store requires CRD channel mode, got %q", ErrInvalidStateStoreConfig, cnsconfig.ChannelMode)
+	}
+
+	switch {
+	case backend == StateStoreBackendBolt && mode == StateStoreModeNormal:
+		if !cnsconfig.ManageEndpointState {
+			return fmt.Errorf("%w: Bolt state store requires CNS-managed endpoint state", ErrInvalidStateStoreConfig)
+		}
+		if cnsconfig.InitializeFromCNI || cnsconfig.EnableStateMigration {
+			return fmt.Errorf("%w: Bolt state store requires CNI ownership migration to complete on JSON first", ErrInvalidStateStoreConfig)
+		}
+		return fmt.Errorf("%w: backend %q mode %q", ErrStateStoreFeatureUnavailable, backend, mode)
+	case backend == StateStoreBackendJSON && mode == StateStoreModeRollbackToJSON:
+		if !cnsconfig.ManageEndpointState {
+			return fmt.Errorf("%w: Bolt rollback requires CNS-managed endpoint state", ErrInvalidStateStoreConfig)
+		}
+		if cnsconfig.InitializeFromCNI || cnsconfig.EnableStateMigration {
+			return fmt.Errorf("%w: Bolt rollback requires CNI ownership migration to remain disabled", ErrInvalidStateStoreConfig)
+		}
+		if cnsconfig.EnablePersistentStateDebug {
+			return fmt.Errorf("%w: persistent state debug requires normal Bolt mode", ErrInvalidStateStoreConfig)
+		}
+		return fmt.Errorf("%w: backend %q mode %q", ErrStateStoreFeatureUnavailable, backend, mode)
+	case backend == StateStoreBackendJSON && mode == StateStoreModeNormal:
+		if cnsconfig.EnablePersistentStateDebug {
+			return fmt.Errorf("%w: persistent state debug requires normal Bolt mode", ErrInvalidStateStoreConfig)
+		}
+		return fmt.Errorf("%w: Bolt state store runtime is not yet wired", ErrStateStoreFeatureUnavailable)
+	default:
+		return fmt.Errorf("%w: backend %q does not support mode %q", ErrInvalidStateStoreConfig, backend, mode)
+	}
 }
 
 type TelemetrySettings struct {
@@ -231,6 +317,12 @@ func SetCNSConfigDefaults(config *CNSConfig) {
 
 	if config.ChannelMode == "" {
 		config.ChannelMode = cns.Direct
+	}
+	if config.StateStoreBackend == "" {
+		config.StateStoreBackend = StateStoreBackendJSON
+	}
+	if config.StateStoreMode == "" {
+		config.StateStoreMode = StateStoreModeNormal
 	}
 	if config.MetricsBindAddress == "" {
 		config.MetricsBindAddress = ":9090"
