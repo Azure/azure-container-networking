@@ -77,6 +77,9 @@ variables:
   BUILD_POOL_NAME_DEFAULT: $(BUILD_POOL_1ESPT_AMD)
   BUILD_POOL_NAME_LINUX_AMD64: $(BUILD_POOL_1ESPT_AMD)
   BUILD_POOL_NAME_LINUX_ARM64: $(BUILD_POOL_1ESPT_ARM)
+  # Spread cluster creates across a two-minute window without serializing E2E stages.
+  # Set to 0 to disable; the shared template defaults to 0 for other pipelines.
+  CLUSTER_CREATE_JITTER_SECONDS: 120
 
 resources:
   repositories:
