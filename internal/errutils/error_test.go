@@ -41,6 +41,16 @@ func (*panickingUnwrapper) Unwrap() error {
 	panic("unwrap failed")
 }
 
+type panickingMultiUnwrapper struct{}
+
+func (*panickingMultiUnwrapper) Error() string {
+	return "panicking multi unwrapper"
+}
+
+func (*panickingMultiUnwrapper) Unwrap() []error {
+	panic("unwrap failed")
+}
+
 func TestIsNil(t *testing.T) {
 	require.True(t, IsNil(nil))
 	require.True(t, IsNil((*net.OpError)(nil)))
@@ -86,7 +96,36 @@ func TestNormalizeDoesNotFormatContaminatedTree(t *testing.T) {
 }
 
 func TestNormalizeHandlesPanickingUnwrap(t *testing.T) {
-	require.NotPanics(t, func() {
-		require.NoError(t, Normalize(&panickingUnwrapper{}))
-	})
+	tests := []struct {
+		name    string
+		err     error
+		wantErr string
+	}{
+		{
+			name:    "single error",
+			err:     &panickingUnwrapper{},
+			wantErr: "error cannot be inspected because Unwrap panicked: *errutils.panickingUnwrapper",
+		},
+		{
+			name:    "multiple errors",
+			err:     &panickingMultiUnwrapper{},
+			wantErr: "error cannot be inspected because Unwrap panicked: *errutils.panickingMultiUnwrapper",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			normalized := Normalize(tt.err)
+
+			require.EqualError(t, normalized, tt.wantErr)
+		})
+	}
+}
+
+func TestNormalizePreservesPanickingUnwrapInJoin(t *testing.T) {
+	normalized := Normalize(errors.Join(errTest, &panickingUnwrapper{}))
+
+	require.ErrorIs(t, normalized, errTest)
+	require.ErrorContains(t, normalized, "test error")
+	require.ErrorContains(t, normalized, "error cannot be inspected because Unwrap panicked")
 }

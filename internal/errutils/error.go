@@ -5,6 +5,14 @@ import (
 	"reflect"
 )
 
+type uninspectableError struct {
+	typeName string
+}
+
+func (e *uninspectableError) Error() string {
+	return "error cannot be inspected because Unwrap panicked: " + e.typeName
+}
+
 // IsNil reports whether err is nil or contains a nil concrete value.
 func IsNil(err error) bool {
 	if err == nil {
@@ -31,7 +39,7 @@ func normalize(err error) (bool, error) {
 	case interface{ Unwrap() error }:
 		ok, child := unwrap(wrapped)
 		if !ok {
-			return true, nil
+			return true, newUninspectableError(wrapped)
 		}
 		changed, normalizedChild := normalize(child)
 		if !changed {
@@ -41,7 +49,7 @@ func normalize(err error) (bool, error) {
 	case interface{ Unwrap() []error }:
 		children, ok := unwrapMany(wrapped)
 		if !ok {
-			return true, nil
+			return true, newUninspectableError(wrapped)
 		}
 		normalized := make([]error, 0, len(children))
 		changed := false
@@ -65,6 +73,10 @@ func normalize(err error) (bool, error) {
 	}
 
 	return false, err
+}
+
+func newUninspectableError(err any) error {
+	return &uninspectableError{typeName: reflect.TypeOf(err).String()}
 }
 
 func unwrap(err interface{ Unwrap() error }) (ok bool, child error) {

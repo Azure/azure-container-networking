@@ -131,6 +131,17 @@ func TestPluginRetriableErrorHandlesTypedNil(t *testing.T) {
 	require.Equal(t, nilErrorString, got.Msg)
 }
 
+func TestPluginErrorPreservesPanickingUnwrap(t *testing.T) {
+	plugin := &Plugin{
+		Plugin: &common.Plugin{Name: testPluginName},
+	}
+
+	got := plugin.Error(&panickingPluginUnwrapper{})
+
+	require.Contains(t, got.Msg, "error cannot be inspected because Unwrap panicked")
+	require.NotEqual(t, nilErrorString, got.Msg)
+}
+
 type lazyPluginError struct {
 	err         error
 	errorCalled *bool
@@ -143,4 +154,14 @@ func (e *lazyPluginError) Error() string {
 
 func (e *lazyPluginError) Unwrap() error {
 	return e.err
+}
+
+type panickingPluginUnwrapper struct{}
+
+func (*panickingPluginUnwrapper) Error() string {
+	return "panicking plugin unwrapper"
+}
+
+func (*panickingPluginUnwrapper) Unwrap() error {
+	panic("unwrap failed")
 }
