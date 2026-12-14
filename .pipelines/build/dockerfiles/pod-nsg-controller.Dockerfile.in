@@ -1,0 +1,9 @@
+ARG ARCH
+
+# Rendered from the source-matched ACN CNI runtime image.
+FROM --platform=linux/${ARCH} __ACN_CNI_RUNTIME_IMAGE__ AS linux
+ARG ARTIFACT_DIR .
+
+COPY --chmod=0555 ${ARTIFACT_DIR}/bin/pod-nsg-controller /manager
+USER 65532:65532
+ENTRYPOINT ["/manager"]
