@@ -48,8 +48,8 @@ These are the runtime dependencies used by the managed Dalec NPM image, includin
 both nft and legacy iptables tools, GNU grep's `-P` support, and the system CA
 bundle.
 
-The container builds retain `CGO_ENABLED=0` and use Microsoft Go 1.26's
-`GOEXPERIMENT=ms_nocgo_opensslcrypto` backend. The signed Linux binary build uses
+The container builds retain `CGO_ENABLED=0` and use Microsoft Go 1.27's
+default cgo-less OpenSSL backend. The signed Linux binary build uses
 the same setting and compiler version as the unsigned image. Windows retains its
 existing crypto configuration. Standalone host archives are not changed by the
 container migration.
@@ -264,14 +264,12 @@ authenticate to registries, or redeploy NPM. Select the Windows DaemonSet
 explicitly; its selector and single container are discovered and verified, with
 no fallback to the Linux DaemonSet.
 
-Build and run from the chosen immutable source checkout. Microsoft Go 1.26's
-default system crypto backend requires cgo, so the `GOEXPERIMENT` setting
-selects its cgo-free OpenSSL backend for this `CGO_ENABLED=0` build. The binary
-then loads the host's OpenSSL and glibc at run time. Omit the setting when
-building with upstream Go.
+Build and run from the chosen immutable source checkout. Microsoft Go 1.27
+automatically selects its cgo-less OpenSSL backend for this `CGO_ENABLED=0`
+build. The binary loads the host's OpenSSL and glibc at run time.
 
 ```bash
-GOEXPERIMENT=ms_nocgo_opensslcrypto CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
   go build -mod=readonly -trimpath -o windows-npm-lite ./test/npm/windows-lite
 ./windows-npm-lite \
   --kubeconfig "$KUBECONFIG" \

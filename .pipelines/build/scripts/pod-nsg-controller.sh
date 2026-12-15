@@ -9,6 +9,6 @@ fi
 
 mkdir -p "$OUT_DIR/bin"
 cd "$REPO_ROOT/pod-nsg-controller"
-CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" GOEXPERIMENT=ms_nocgo_opensslcrypto \
+CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" \
     go build -trimpath -ldflags "-s -w -X main.version=$POD_NSG_CONTROLLER_VERSION" \
     -o "$OUT_DIR/bin/pod-nsg-controller" ./cmd

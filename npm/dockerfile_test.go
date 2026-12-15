@@ -20,7 +20,7 @@ const (
 	// CVE remediation. Asserting it — not just that both Dockerfiles match — makes
 	// a synchronized rollback of both files to an older, vulnerable Go tag fail the
 	// test. Raise this when a newer toolchain is required to clear a CVE.
-	minGoBuilderVersion = "1.26.9"
+	minGoBuilderVersion = "1.27.5"
 )
 
 var requiredLinuxPackages = []string{
@@ -166,10 +166,11 @@ func TestNPMDockerfileLinuxRuntime(t *testing.T) {
 
 func TestNPMDockerfileLinuxCrypto(t *testing.T) {
 	content := readDockerfile(t, unsignedLinuxDockerfile)
-	for _, setting := range []string{"GOEXPERIMENT=ms_nocgo_opensslcrypto", "CGO_ENABLED=0"} {
-		if !strings.Contains(content, setting) {
-			t.Errorf("%s: missing %s", unsignedLinuxDockerfile, setting)
-		}
+	if !strings.Contains(content, "CGO_ENABLED=0") {
+		t.Errorf("%s: missing CGO_ENABLED=0", unsignedLinuxDockerfile)
+	}
+	if strings.Contains(content, "GOEXPERIMENT=") {
+		t.Errorf("%s: Linux container build must use the default system crypto", unsignedLinuxDockerfile)
 	}
 	if strings.Contains(content, "MS_GO_NOSYSTEMCRYPTO") {
 		t.Errorf("%s: Linux container build must use system crypto", unsignedLinuxDockerfile)
