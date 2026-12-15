@@ -219,11 +219,6 @@ func (f PodInfoByIPProviderFunc) PodInfoByIP() (map[string]PodInfo, error) {
 	return f()
 }
 
-type podInfoScheme int
-
-// Keep the serialized version of pod information keyed by infra container ID.
-const InfraIDPodInfoScheme podInfoScheme = 2
-
 // PodInfo represents the object that we are providing network for.
 type PodInfo interface {
 	// InfraContainerID the CRI infra container for the pod namespace.
@@ -258,7 +253,6 @@ type podInfo struct {
 	KubernetesPodInfo
 	PodInfraContainerID   string
 	PodInterfaceID        string
-	Version               podInfoScheme
 	SecondaryInterfaceSet bool
 }
 
@@ -309,21 +303,6 @@ func (p *podInfo) SecondaryInterfacesExist() bool {
 	return p.SecondaryInterfaceSet
 }
 
-func (p *podInfo) UnmarshalJSON(b []byte) error {
-	type alias podInfo
-	// Unmarshal into a temporary struct to avoid infinite recursion
-	a := &struct {
-		*alias
-	}{
-		alias: (*alias)(p),
-	}
-	if err := json.Unmarshal(b, a); err != nil {
-		return errors.Wrap(err, "failed to unmarshal podInfo")
-	}
-	p.Version = InfraIDPodInfoScheme
-	return nil
-}
-
 // NewPodInfo returns an implementation of PodInfo that returns the passed
 // configuration for their namesake functions.
 func NewPodInfo(infraContainerID, interfaceID, name, namespace string) PodInfo {
@@ -334,7 +313,6 @@ func NewPodInfo(infraContainerID, interfaceID, name, namespace string) PodInfo {
 		},
 		PodInfraContainerID: infraContainerID,
 		PodInterfaceID:      interfaceID,
-		Version:             InfraIDPodInfoScheme,
 	}
 }
 

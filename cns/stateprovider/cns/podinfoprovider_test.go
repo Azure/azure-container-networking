@@ -2,6 +2,7 @@ package cns
 
 import (
 	"net"
+	"path/filepath"
 	"testing"
 
 	"github.com/Azure/azure-container-networking/cns"
@@ -62,16 +63,15 @@ func TestEndpointStateToPodInfoByIP_LegacyEmptyNICType(t *testing.T) {
 }
 
 func TestNewCNSPodInfoProvider(t *testing.T) {
+	firstBoot, err := store.NewJsonFileStore(filepath.Join(t.TempDir(), "azure-endpoints.json"), nil, nil)
+	require.NoError(t, err)
 	goodStore := store.NewMockStore("")
 	goodEndpointState := make(map[string]*restserver.EndpointInfo)
 	endpointInfo := &restserver.EndpointInfo{PodName: "goldpinger-deploy-bbbf9fd7c-z8v4l", PodNamespace: testDefaultNamespace, IfnameToIPMap: make(map[string]*restserver.IPInfo)}
 	endpointInfo.IfnameToIPMap["eth0"] = &restserver.IPInfo{IPv4: []net.IPNet{{IP: net.IPv4(10, 241, 0, 65), Mask: net.IPv4Mask(255, 255, 255, 0)}}}
 
 	goodEndpointState["0a4917617e15d24dc495e407d8eb5c88e4406e58fa209e4eb75a2c2fb7045eea"] = endpointInfo
-	err := goodStore.Write(restserver.EndpointStoreKey, goodEndpointState)
-	if err != nil {
-		t.Fatalf("Error writing to store: %v", err)
-	}
+	require.NoError(t, goodStore.Write(restserver.EndpointStoreKey, goodEndpointState))
 	tests := []struct {
 		name    string
 		store   store.KeyValueStore
@@ -86,7 +86,12 @@ func TestNewCNSPodInfoProvider(t *testing.T) {
 			wantErr: false,
 		},
 		{
-			name:    "empty store",
+			name:  "first boot without an endpoint file",
+			store: firstBoot,
+			want:  map[string]cns.PodInfo{},
+		},
+		{
+			name:    "store read error",
 			store:   store.NewMockStore(""),
 			want:    map[string]cns.PodInfo{},
 			wantErr: true,
@@ -95,13 +100,14 @@ func TestNewCNSPodInfoProvider(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := podInfoProvider(tt.store)
+			got, err := New(tt.store)
 			if tt.wantErr {
-				require.Error(t, err)
+				require.ErrorIs(t, err, store.ErrStoreEmpty)
 				return
 			}
 			require.NoError(t, err)
-			podInfoByIP, _ := got.PodInfoByIP()
+			podInfoByIP, err := got.PodInfoByIP()
+			require.NoError(t, err)
 			assert.Equal(t, tt.want, podInfoByIP)
 		})
 	}

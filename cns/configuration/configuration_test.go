@@ -30,6 +30,15 @@ func TestGetConfigFilePath(t *testing.T) {
 	assert.Equal(t, "/var/lib/cns_config.json", f)
 }
 
+func TestReadConfigIgnoresRetiredEndpointSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cns_config.json")
+	const oldConfig = `{"ChannelMode":"CRD","ManageEndpointState":false,"InitializeFromCNI":true,"EnableStateMigration":true}`
+	require.NoError(t, os.WriteFile(path, []byte(oldConfig), 0o600))
+	got, err := readConfigFromFile(path)
+	require.NoError(t, err)
+	require.Equal(t, &CNSConfig{ChannelMode: "CRD"}, got)
+}
+
 func TestReadConfigFromFile(t *testing.T) {
 	tests := []struct {
 		name    string

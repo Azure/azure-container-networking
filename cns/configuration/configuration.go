@@ -39,7 +39,6 @@ type CNSConfig struct {
 	EnableLoggerV2                  bool
 	EnableOverlayBlackholeRoutes    bool
 	EnablePprof                     bool
-	EnableStateMigration            bool
 	EnableSubnetScarcity            bool
 	EnableStaleHNSCleanupOnNCCreate bool
 	VFPPendingRetryTimeoutMs        int

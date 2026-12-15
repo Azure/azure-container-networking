@@ -28,7 +28,6 @@ data:
       "EnableAsyncPodDelete": true,
       "EnableCNIConflistGeneration": false,
       "EnableIPAMv2": true,
-      "EnableStateMigration": false,
       "EnableSubnetScarcity": false,
       "MetricsBindAddress": ":10092",
       "ProgramSNATIPTables": false

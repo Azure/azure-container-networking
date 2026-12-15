@@ -23,7 +23,7 @@ import (
 	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/middlewares"
 	"github.com/Azure/azure-container-networking/cns/restserver"
-	cnipodprovider "github.com/Azure/azure-container-networking/cns/stateprovider/cni"
+	cnspodprovider "github.com/Azure/azure-container-networking/cns/stateprovider/cns"
 	cnstypes "github.com/Azure/azure-container-networking/cns/types"
 	"github.com/Azure/azure-container-networking/crd/clustersubnetstate"
 	cssv1alpha1 "github.com/Azure/azure-container-networking/crd/clustersubnetstate/api/v1alpha1"
@@ -57,10 +57,6 @@ const (
 func initializeCRD(ctx context.Context, z *zap.Logger, service *restserver.HTTPRestService, cnsconfig *configuration.CNSConfig) error {
 	logger.Log.SetAPIServer(os.Getenv("KUBERNETES_SERVICE_HOST"))
 	ctrllog.SetLogger(zapr.NewLogger(z))
-
-	if err := cnipodprovider.WriteObjectToCNIStatefile(); err != nil {
-		return errors.Wrap(err, "Failed to write empty object to CNI state")
-	}
 
 	if err := InitializeCRDState(ctx, z, service, cnsconfig); err != nil {
 		return fmt.Errorf("Failed to start CRD Controller, err:%w.\n", err) //nolint:revive,staticcheck // Preserve the startup log message.
@@ -183,18 +179,7 @@ func InitializeCRDState(ctx context.Context, z *zap.Logger, httpRestService *res
 		}
 	}
 
-	// Migrate CNI state before the provider reads the CNS endpoint store.
-	if cnsconfig.EnableStateMigration && !httpRestService.EndpointStateStore.Exists() {
-		if err = PopulateCNSEndpointState(httpRestService.EndpointStateStore); err != nil {
-			return errors.Wrap(err, "failed to create CNS EndpointState From CNI")
-		}
-		// endpoint state needs to be loaded in memory so the subsequent Delete calls remove the state and release the IPs.
-		if err = httpRestService.EndpointStateStore.Read(restserver.EndpointStoreKey, &httpRestService.EndpointState); err != nil {
-			return errors.Wrap(err, "failed to restore endpoint state")
-		}
-	}
-
-	podInfoByIPProvider, err := getPodInfoByIPProvider(httpRestService.EndpointStateStore)
+	podInfoByIPProvider, err := cnspodprovider.New(httpRestService.EndpointStateStore)
 	if err != nil {
 		return errors.Wrap(err, "failed to initialize ip state")
 	}

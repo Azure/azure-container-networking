@@ -874,15 +874,6 @@ func volumesForAzureCNIOverlayLinux() []corev1.Volume {
 			},
 		},
 		{
-			Name: "legacy-cni-state",
-			VolumeSource: corev1.VolumeSource{
-				HostPath: &corev1.HostPathVolumeSource{
-					Path: "/var/run/azure-vnet.json",
-					Type: hostPathTypePtr(corev1.HostPathFileOrCreate),
-				},
-			},
-		},
-		{
 			Name: "cni-conflist",
 			VolumeSource: corev1.VolumeSource{
 				HostPath: &corev1.HostPathVolumeSource{
@@ -1002,10 +993,6 @@ func cnsVolumeMountsForAzureCNIOverlayLinux() []corev1.VolumeMount {
 		{
 			Name:      "cni-lock",
 			MountPath: "/var/lock/azure-vnet",
-		},
-		{
-			Name:      "legacy-cni-state",
-			MountPath: "/var/run/azure-vnet.json",
 		},
 		{
 			Name:      "cni-conflist",

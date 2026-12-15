@@ -10,6 +10,7 @@ import (
 	"github.com/Azure/azure-container-networking/cns/configuration"
 	"github.com/Azure/azure-container-networking/cns/middlewares"
 	"github.com/Azure/azure-container-networking/cns/restserver"
+	cnspodprovider "github.com/Azure/azure-container-networking/cns/stateprovider/cns"
 	"github.com/Azure/azure-container-networking/platform"
 	"github.com/pkg/errors"
 )
@@ -42,7 +43,7 @@ func initializeDirect(ctx context.Context, service cns.HTTPService, monitorInter
 }
 
 func initializeAzureHost(ctx context.Context, service *restserver.HTTPRestService) error {
-	provider, err := getPodInfoByIPProvider(service.EndpointStateStore)
+	provider, err := cnspodprovider.New(service.EndpointStateStore)
 	if err != nil {
 		return errors.Wrap(err, "[Azure CNS] Failed to get PodInfoByIPProvider")
 	}

@@ -23,7 +23,6 @@ func TestUnmarshalPodInfo(t *testing.T) {
 					PodName:      "pod",
 					PodNamespace: "namespace",
 				},
-				Version: InfraIDPodInfoScheme,
 			},
 		},
 		{
@@ -34,8 +33,12 @@ func TestUnmarshalPodInfo(t *testing.T) {
 					PodName:      "pod",
 					PodNamespace: "namespace",
 				},
-				Version: InfraIDPodInfoScheme,
 			},
+		},
+		{
+			name: "CNS 1.9 pod with version",
+			b:    []byte(`{"PodInfraContainerID":"abcdef","PodInterfaceID":"abcdef-eth0","Version":2}`),
+			want: &podInfo{PodInfraContainerID: "abcdef", PodInterfaceID: "abcdef-eth0"},
 		},
 		{
 			name:    "malformed",
@@ -118,7 +121,6 @@ func TestNewPodInfoFromIPConfigsRequest(t *testing.T) {
 				},
 				PodInterfaceID:      "abcdef-eth0",
 				PodInfraContainerID: "abcdef",
-				Version:             InfraIDPodInfoScheme,
 			},
 		},
 		{
