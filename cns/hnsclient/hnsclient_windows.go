@@ -8,13 +8,13 @@ import (
 	"strings"
 
 	"github.com/Azure/azure-container-networking/cns"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/networkcontainers"
 	"github.com/Azure/azure-container-networking/common"
 	"github.com/Azure/azure-container-networking/network/policy"
 	"github.com/Microsoft/hcsshim"
 	"github.com/Microsoft/hcsshim/hcn"
 	"github.com/pkg/errors"
+	"go.uber.org/zap"
 )
 
 // TODO redesign hnsclient on windows
@@ -92,7 +92,7 @@ var namedLock = common.InitNamedLock()
 
 // CreateHnsNetwork creates the HNS network with the provided configuration
 func CreateHnsNetwork(nwConfig cns.CreateHnsNetworkRequest) error {
-	logger.Printf("[Azure CNS] CreateHnsNetwork")
+	zap.L().Info("[Azure CNS] CreateHnsNetwork")
 	// Initialize HNS network.
 	hnsNetwork := &hcsshim.HNSNetwork{
 		Name:                 nwConfig.NetworkName,
@@ -132,7 +132,7 @@ func CreateHnsNetwork(nwConfig cns.CreateHnsNetworkRequest) error {
 
 // DeleteHnsNetwork deletes the HNS network with the provided name
 func DeleteHnsNetwork(networkName string) error {
-	logger.Printf("[Azure CNS] DeleteHnsNetwork")
+	zap.L().Info("[Azure CNS] DeleteHnsNetwork")
 
 	return deleteHnsNetwork(networkName)
 }
@@ -151,11 +151,11 @@ func CreateDefaultExtNetwork(networkType string) error {
 		return fmt.Errorf("Invalid hns network type %s", networkType)
 	}
 
-	logger.Printf("[Azure CNS] CreateDefaultExtNetwork")
+	zap.L().Info("[Azure CNS] CreateDefaultExtNetwork")
 	extHnsNetwork, _ := hcsshim.GetHNSNetworkByName(ExtHnsNetworkName)
 
 	if extHnsNetwork != nil {
-		logger.Printf("[Azure CNS] Found existing DefaultExtNetwork with type: %s", extHnsNetwork.Type)
+		zap.S().Infof("[Azure CNS] Found existing DefaultExtNetwork with type: %s", extHnsNetwork.Type)
 		if !strings.EqualFold(networkType, extHnsNetwork.Type) {
 			return fmt.Errorf("Network type mismatch with existing network: %s", extHnsNetwork.Type)
 		}
@@ -164,7 +164,7 @@ func CreateDefaultExtNetwork(networkType string) error {
 	}
 
 	// create new hns network
-	logger.Printf("[Azure CNS] Creating DefaultExtNetwork with type %s", networkType)
+	zap.S().Infof("[Azure CNS] Creating DefaultExtNetwork with type %s", networkType)
 
 	hnsNetwork := &hcsshim.HNSNetwork{
 		Name: ExtHnsNetworkName,
@@ -183,7 +183,7 @@ func CreateDefaultExtNetwork(networkType string) error {
 
 // DeleteDefaultExtNetwork deletes the default HNS network
 func DeleteDefaultExtNetwork() error {
-	logger.Printf("[Azure CNS] DeleteDefaultExtNetwork")
+	zap.L().Info("[Azure CNS] DeleteDefaultExtNetwork")
 
 	return deleteHnsNetwork(ExtHnsNetworkName)
 }
@@ -198,9 +198,9 @@ func createHnsNetwork(hnsNetwork *hcsshim.HNSNetwork) error {
 	hnsRequest := string(buffer)
 
 	// Create the HNS network.
-	logger.Printf("[Azure CNS] HNSNetworkRequest POST request:%+v", hnsRequest)
+	zap.S().Infof("[Azure CNS] HNSNetworkRequest POST request:%+v", hnsRequest)
 	hnsResponse, err := hcsshim.HNSNetworkRequest("POST", "", hnsRequest)
-	logger.Printf("[Azure CNS] HNSNetworkRequest POST response:%+v err:%v.", hnsResponse, err)
+	zap.S().Infof("[Azure CNS] HNSNetworkRequest POST response:%+v err:%v.", hnsResponse, err)
 
 	return err
 }
@@ -211,9 +211,9 @@ func deleteHnsNetwork(networkName string) error {
 	if err == nil {
 		// Delete the HNS network.
 		var hnsResponse *hcsshim.HNSNetwork
-		logger.Printf("[Azure CNS] HNSNetworkRequest DELETE id:%v", hnsNetwork.Id)
+		zap.S().Infof("[Azure CNS] HNSNetworkRequest DELETE id:%v", hnsNetwork.Id)
 		hnsResponse, err = hcsshim.HNSNetworkRequest("DELETE", hnsNetwork.Id, "")
-		logger.Printf("[Azure CNS] HNSNetworkRequest DELETE response:%+v err:%v.", hnsResponse, err)
+		zap.S().Infof("[Azure CNS] HNSNetworkRequest DELETE response:%+v err:%v.", hnsResponse, err)
 	}
 
 	return err
@@ -276,7 +276,7 @@ func configureHostNCApipaNetwork(localIPConfiguration cns.IPConfiguration) (*hcn
 
 	network.Ipams[0].Subnets = append(network.Ipams[0].Subnets, subnet)
 
-	logger.Printf("[Azure CNS] Configured HostNCApipaNetwork: %+v", network)
+	zap.S().Infof("[Azure CNS] Configured HostNCApipaNetwork: %+v", network)
 
 	return network, nil
 }
@@ -309,10 +309,10 @@ func createHostNCApipaNetwork(
 		loopbackInterfaceExists, _ := networkcontainers.InterfaceExists(hostNCLoopbackAdapterName)
 		vethernetLoopbackInterfaceExists, _ := networkcontainers.InterfaceExists(vEthernethostNCLoopbackAdapterName)
 		if loopbackInterfaceExists {
-			logger.Printf("%s already created, skipping loopback interface creation", hostNCLoopbackAdapterName)
+			zap.S().Infof("%s already created, skipping loopback interface creation", hostNCLoopbackAdapterName)
 		}
 		if vethernetLoopbackInterfaceExists {
-			logger.Printf("%s already created, skipping loopback interface creation", vEthernethostNCLoopbackAdapterName)
+			zap.S().Infof("%s already created, skipping loopback interface creation", vEthernethostNCLoopbackAdapterName)
 		} else if !loopbackInterfaceExists && !vethernetLoopbackInterfaceExists {
 			ipconfig := cns.IPConfiguration{
 				IPSubnet: cns.IPSubnet{
@@ -321,7 +321,7 @@ func createHostNCApipaNetwork(
 				},
 				GatewayIPAddress: localIPConfiguration.GatewayIPAddress,
 			}
-			logger.Printf("Print interfaces before creating loopback adapter")
+			zap.L().Info("Print interfaces before creating loopback adapter")
 			LogNetworkInterfaces()
 
 			if err = networkcontainers.CreateLoopbackAdapter(
@@ -332,20 +332,20 @@ func createHostNCApipaNetwork(
 				return nil, fmt.Errorf("Failed to create loopback adapter. Error: %v", err)
 			}
 
-			logger.Printf("Print interfaces after creating loopback adapter")
+			zap.L().Info("Print interfaces after creating loopback adapter")
 			LogNetworkInterfaces()
 		}
 
 		// Create the HNS network.
-		logger.Printf("[Azure CNS] Creating HostNCApipaNetwork: %+v", network)
+		zap.S().Infof("[Azure CNS] Creating HostNCApipaNetwork: %+v", network)
 
 		if network, err = network.Create(); err != nil {
 			return nil, err
 		}
 
-		logger.Printf("[Azure CNS] Successfully created apipa network for host container connectivity: %+v", network)
+		zap.S().Infof("[Azure CNS] Successfully created apipa network for host container connectivity: %+v", network)
 	} else {
-		logger.Printf("[Azure CNS] Found existing HostNCApipaNetwork: %+v", network)
+		zap.S().Infof("[Azure CNS] Found existing HostNCApipaNetwork: %+v", network)
 	}
 
 	return network, err
@@ -355,13 +355,13 @@ func createHostNCApipaNetwork(
 func LogNetworkInterfaces() {
 	interfaces, err := net.Interfaces()
 	if err != nil {
-		logger.Printf("Failed to query network interfaces, err:%v", err)
+		zap.S().Infof("Failed to query network interfaces, err:%v", err)
 		return
 	}
 
 	for _, iface := range interfaces {
 		addrs, _ := iface.Addrs()
-		logger.Printf("Network interface: %+v with IP: %+v", iface, addrs)
+		zap.S().Infof("Network interface: %+v with IP: %+v", iface, addrs)
 	}
 }
 
@@ -400,11 +400,11 @@ func configureAclSettingHostNCApipaEndpoint(
 	)
 
 	if allowNCToHostCommunication {
-		logger.Printf("[Azure CNS] Allowing NC (%s) to Host (%s) connectivity", networkContainerApipaIP, hostApipaIP)
+		zap.S().Infof("[Azure CNS] Allowing NC (%s) to Host (%s) connectivity", networkContainerApipaIP, hostApipaIP)
 	}
 
 	if allowHostToNCCommunication {
-		logger.Printf("[Azure CNS] Allowing Host (%s) to NC (%s) connectivity", hostApipaIP, networkContainerApipaIP)
+		zap.S().Infof("[Azure CNS] Allowing Host (%s) to NC (%s) connectivity", hostApipaIP, networkContainerApipaIP)
 	}
 
 	// Iterate thru the protocol list and add ACL for each
@@ -492,7 +492,7 @@ func configureAclSettingHostNCApipaEndpoint(
 				if strings.EqualFold(requestedAclPolicy.RemoteAddresses, "{HostApipaIP}") {
 					requestedAclPolicy.RemoteAddresses = hostApipaIP
 				}
-				logger.Printf("ACL Policy requested in NcGoalState %+v", requestedAclPolicy)
+				zap.S().Infof("ACL Policy requested in NcGoalState %+v", requestedAclPolicy)
 				if err = addAclToEndpointPolicy(requestedAclPolicy, &endpointPolicies); err != nil {
 					return nil, err
 				}
@@ -529,7 +529,7 @@ func configureHostNCApipaEndpoint(
 		allowHostToNCCommunication,
 		ncPolicies)
 	if err != nil {
-		logger.Errorf("[Azure CNS] Failed to configure ACL for HostNCApipaEndpoint. Error: %v", err)
+		zap.S().Errorf("[Azure CNS] Failed to configure ACL for HostNCApipaEndpoint. Error: %v", err)
 		return nil, err
 	}
 
@@ -552,7 +552,7 @@ func configureHostNCApipaEndpoint(
 
 	endpoint.IpConfigurations = append(endpoint.IpConfigurations, ipConfiguration)
 
-	logger.Printf("[Azure CNS] Configured HostNCApipaEndpoint: %+v", endpoint)
+	zap.S().Infof("[Azure CNS] Configured HostNCApipaEndpoint: %+v", endpoint)
 
 	return endpoint, nil
 }
@@ -584,17 +584,17 @@ func CreateHostNCApipaEndpoint(
 	}
 
 	if endpoint != nil {
-		logger.Debugf("[Azure CNS] Found existing endpoint: %+v", endpoint)
+		zap.S().Debugf("[Azure CNS] Found existing endpoint: %+v", endpoint)
 		return endpoint.Id, nil
 	}
 
 	updateGwForLocalIPConfiguration(&localIPConfiguration)
 	if network, err = createHostNCApipaNetwork(localIPConfiguration); err != nil {
-		logger.Errorf("[Azure CNS] Failed to create HostNCApipaNetwork. Error: %v", err)
+		zap.S().Errorf("[Azure CNS] Failed to create HostNCApipaNetwork. Error: %v", err)
 		return "", err
 	}
 
-	logger.Printf("[Azure CNS] Configuring HostNCApipaEndpoint: %s, in network: %s with localIPConfig: %+v",
+	zap.S().Infof("[Azure CNS] Configuring HostNCApipaEndpoint: %s, in network: %s with localIPConfig: %+v",
 		endpointName, network.Id, localIPConfiguration)
 
 	if endpoint, err = configureHostNCApipaEndpoint(
@@ -604,18 +604,18 @@ func CreateHostNCApipaEndpoint(
 		allowNCToHostCommunication,
 		allowHostToNCCommunication,
 		ncPolicies); err != nil {
-		logger.Errorf("[Azure CNS] Failed to configure HostNCApipaEndpoint: %s. Error: %v", endpointName, err)
+		zap.S().Errorf("[Azure CNS] Failed to configure HostNCApipaEndpoint: %s. Error: %v", endpointName, err)
 		return "", err
 	}
 
-	logger.Printf("[Azure CNS] Creating HostNCApipaEndpoint for host container connectivity: %+v", endpoint)
+	zap.S().Infof("[Azure CNS] Creating HostNCApipaEndpoint for host container connectivity: %+v", endpoint)
 	if endpoint, err = endpoint.Create(); err != nil {
 		err = fmt.Errorf("Failed to create HostNCApipaEndpoint: %s. Error: %v", endpointName, err)
-		logger.Errorf("[Azure CNS] %s", err.Error())
+		zap.S().Errorf("[Azure CNS] %s", err.Error())
 		return "", err
 	}
 
-	logger.Printf("[Azure CNS] Successfully created HostNCApipaEndpoint: %+v", endpoint)
+	zap.S().Infof("[Azure CNS] Successfully created HostNCApipaEndpoint: %+v", endpoint)
 
 	return endpoint.Id, nil
 }
@@ -653,7 +653,7 @@ func DeleteNetworkByIDHnsV2(
 				"error with GetNetworkByID: %v", err)
 		}
 
-		logger.Printf("Delete called on network %s which doesn't exist, treating as success", networkID) //nolint:staticcheck // TODO: migrate to zap
+		zap.S().Infof("Delete called on network %s which doesn't exist, treating as success", networkID)
 
 		return nil
 	}
@@ -666,7 +666,7 @@ func DeleteNetworkByIDHnsV2(
 		return fmt.Errorf("failed to delete network %s: %w", string(networkJSON), err)
 	}
 
-	logger.Printf("[Azure CNS] Successfully deleted network: %s", network.Id) //nolint:staticcheck // TODO: migrate to zap
+	zap.S().Infof("[Azure CNS] Successfully deleted network: %s", network.Id)
 
 	return nil
 }
@@ -687,7 +687,7 @@ func deleteEndpointByNameHnsV2(
 				"error with GetEndpointByName: %v", err)
 		}
 
-		logger.Printf("[Azure CNS] Delete called on endpoint %s which doesn't exist, treating as success", endpointName) //nolint:staticcheck // TODO: migrate to zap
+		zap.S().Infof("[Azure CNS] Delete called on endpoint %s which doesn't exist, treating as success", endpointName)
 
 		return nil
 	}
@@ -700,7 +700,7 @@ func deleteEndpointByNameHnsV2(
 		return fmt.Errorf("failed to delete endpoint %s: %w", string(endpointJSON), err)
 	}
 
-	logger.Printf("[Azure CNS] Successfully deleted endpoint: %s", endpoint.Id) //nolint:staticcheck // TODO: migrate to zap
+	zap.S().Infof("[Azure CNS] Successfully deleted endpoint: %s", endpoint.Id)
 
 	return nil
 }
@@ -713,14 +713,14 @@ func DeleteHostNCApipaEndpoint(
 	namedLock.LockAcquire(endpointName)
 	defer namedLock.LockRelease(endpointName)
 
-	logger.Debugf("[Azure CNS] Deleting HostNCApipaEndpoint: %s", endpointName)
+	zap.S().Debugf("[Azure CNS] Deleting HostNCApipaEndpoint: %s", endpointName)
 
 	if err := deleteEndpointByNameHnsV2(endpointName); err != nil {
-		logger.Errorf("[Azure CNS] Failed to delete HostNCApipaEndpoint: %s. Error: %v", endpointName, err)
+		zap.S().Errorf("[Azure CNS] Failed to delete HostNCApipaEndpoint: %s. Error: %v", endpointName, err)
 		return err
 	}
 
-	logger.Debugf("[Azure CNS] Successfully deleted HostNCApipaEndpoint: %s", endpointName)
+	zap.S().Debugf("[Azure CNS] Successfully deleted HostNCApipaEndpoint: %s", endpointName)
 
 	return nil
 }
@@ -732,7 +732,7 @@ func DeleteHNSEndpointbyID(hnsEndpointID string) error {
 		err         error
 	)
 
-	logger.Printf("Deleting hcn endpoint with id %v", hnsEndpointID)
+	zap.S().Infof("Deleting hcn endpoint with id %v", hnsEndpointID)
 	hcnEndpoint, err = hcn.GetEndpointByID(hnsEndpointID)
 	if err != nil {
 		// If error is anything other than EndpointNotFoundError, return error.
@@ -742,27 +742,27 @@ func DeleteHNSEndpointbyID(hnsEndpointID string) error {
 			return fmt.Errorf("Failed to get hcn endpoint with id: %s due to err: %w", hnsEndpointID, err)
 		}
 
-		logger.Printf("Delete called on endpoint %s which doesn't exist, treating as success", hnsEndpointID) //nolint:staticcheck // TODO: migrate to zap
+		zap.S().Infof("Delete called on endpoint %s which doesn't exist, treating as success", hnsEndpointID)
 		return nil
 	}
 
 	// Remove this endpoint from the namespace
 	if err = hcn.RemoveNamespaceEndpoint(hcnEndpoint.HostComputeNamespace, hcnEndpoint.Id); err != nil {
-		logger.Errorf("Failed to remove hcn endpoint %s from namespace %s due to err: %v", hcnEndpoint.Id, hcnEndpoint.HostComputeNamespace, err)
+		zap.S().Errorf("Failed to remove hcn endpoint %s from namespace %s due to err: %v", hcnEndpoint.Id, hcnEndpoint.HostComputeNamespace, err)
 	}
 
 	if err = hcnEndpoint.Delete(); err != nil {
 		return fmt.Errorf("Failed to delete endpoint: %s. Error: %w", hnsEndpointID, err)
 	}
 
-	logger.Printf("[Azure CNS] Successfully deleted endpoint: %s", hnsEndpointID) //nolint:staticcheck // TODO: migrate to zap
+	zap.S().Infof("[Azure CNS] Successfully deleted endpoint: %s", hnsEndpointID)
 
 	return nil
 }
 
 // GetHNSEndpointbyIP returns an HNSEndpoint with the corrsponding HNS Endpoint ID that matches an specific IP Address.
 func GetHNSEndpointbyIP(ipv4, ipv6 []net.IPNet) (string, error) {
-	logger.Printf("Fetching missing HNS endpoint id for endpoints in network with id %s", defaultNetworkName)
+	zap.S().Infof("Fetching missing HNS endpoint id for endpoints in network with id %s", defaultNetworkName)
 	hnsResponse, err := hcn.GetNetworkByName(defaultNetworkName)
 	if err != nil || hnsResponse == nil {
 		return "", errors.Wrapf(err, "HNS Network or endpoints not found")
@@ -775,13 +775,13 @@ func GetHNSEndpointbyIP(ipv4, ipv6 []net.IPNet) (string, error) {
 		for _, ipConfiguration := range hcnEndpoints[i].IpConfigurations {
 			for _, ip := range ipv4 {
 				if ipConfiguration.IpAddress == ip.IP.String() {
-					logger.Printf("Successfully found hcn endpoint id for endpoint %s with ip %s", hcnEndpoints[i].Id, ip.IP.String())
+					zap.S().Infof("Successfully found hcn endpoint id for endpoint %s with ip %s", hcnEndpoints[i].Id, ip.IP.String())
 					return hcnEndpoints[i].Id, nil
 				}
 			}
 			for _, ip := range ipv6 {
 				if ipConfiguration.IpAddress == ip.IP.String() {
-					logger.Printf("Successfully found hcn endpoint id for endpoint %s with ip %s", hcnEndpoints[i].Id, ip.IP.String())
+					zap.S().Infof("Successfully found hcn endpoint id for endpoint %s with ip %s", hcnEndpoints[i].Id, ip.IP.String())
 					return hcnEndpoints[i].Id, nil
 				}
 			}

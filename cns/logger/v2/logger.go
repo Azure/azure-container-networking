@@ -3,7 +3,13 @@
 package logger
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+
 	cores "github.com/Azure/azure-container-networking/cns/logger/v2/cores"
+	"github.com/Azure/azure-container-networking/log"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
@@ -16,32 +22,79 @@ func (c compoundCloser) Close() {
 	}
 }
 
-// New creates a v2 CNS logger built with Zap.
-func New(cfg *Config) (*zap.Logger, func(), error) {
-	cfg.Normalize()
-	core := cores.StdoutCore(cfg.level)
+// Output holds the command-line defaults and host fields for CNS logs.
+type Output struct {
+	Target    int
+	Directory string
+	Level     zapcore.Level
+	Fields    []zap.Field
+}
+
+// New builds the CNS logger. The caller owns the returned closer, even on error.
+func New(cfg Config, out Output, t *Telemetry, metadata []zap.Field) (*zap.Logger, func(), error) {
 	closer := compoundCloser{}
+	if cfg.Level == "" {
+		cfg.level = out.Level
+	}
+	var sinks []zapcore.Core
+	switch out.Target {
+	case log.TargetStdout, log.TargetStdOutAndLogFile:
+		sinks = append(sinks, cores.StreamCore(cfg.level, os.Stdout))
+	case log.TargetStderr:
+		sinks = append(sinks, cores.StreamCore(cfg.level, os.Stderr))
+	case log.TargetSyslog:
+		core, closeSyslog, err := syslogCore(cfg.level)
+		if err != nil {
+			return nil, closer.Close, err
+		}
+		sinks = append(sinks, core)
+		closer = append(closer, closeSyslog)
+	case log.TargetLogfile:
+		// The file core below handles both file targets.
+	default:
+		return nil, closer.Close, fmt.Errorf("invalid log target %d", out.Target)
+	}
+	if cfg.File == nil && (out.Target == log.TargetLogfile || out.Target == log.TargetStdOutAndLogFile) {
+		dir := out.Directory
+		if dir == "" {
+			dir = log.LogPath
+		}
+		cfg.File = &cores.FileConfig{Filepath: filepath.Join(dir, "azure-cns.log"), MaxSize: 5, MaxBackups: 7}
+	}
+	if cfg.File != nil {
+		file := *cfg.File
+		cfg.File = &file
+		if out.Directory != "" && file.Filepath == "" {
+			file.Filepath = filepath.Join(out.Directory, "azure-cns.log")
+		}
+		file.SetDefaultLevel(cfg.level)
+	}
+	cfg.Normalize()
 	if cfg.File != nil {
 		fileCore, fileCloser, err := cores.FileCore(cfg.File)
+		if err != nil {
+			return nil, closer.Close, err //nolint:wrapcheck // it's an internal pkg
+		}
 		closer = append(closer, fileCloser)
-		if err != nil {
-			return nil, closer.Close, err //nolint:wrapcheck // it's an internal pkg
-		}
-		core = zapcore.NewTee(core, fileCore)
+		sinks = append(sinks, fileCore)
 	}
-	if cfg.AppInsights != nil {
-		aiCore, aiCloser, err := cores.ApplicationInsightsCore(cfg.AppInsights)
-		closer = append(closer, aiCloser)
-		if err != nil {
-			return nil, closer.Close, err //nolint:wrapcheck // it's an internal pkg
-		}
-		core = zapcore.NewTee(core, aiCore)
-	}
-	platformCore, platformCloser, err := platformCore(cfg)
-	closer = append(closer, platformCloser)
+	platform, platformCloser, err := platformCore(&cfg)
 	if err != nil {
 		return nil, closer.Close, err
 	}
-	core = zapcore.NewTee(core, platformCore)
-	return zap.New(core), closer.Close, nil
+	closer = append(closer, platformCloser)
+	platform = platform.With(metadata)
+	sinks = append(sinks, platform)
+	if t != nil {
+		t.events = zap.New(platform).With(zap.Int("pid", os.Getpid())).With(out.Fields...)
+		if cfg.AppInsights != nil && t.Client != nil && !t.DisableTrace {
+			ai := cores.ApplicationInsightsCore(cfg.AppInsights, cfg.level, t.trackTrace, t.Client.Flush)
+			sinks = append(sinks, ai.With(metadata))
+		}
+	}
+	z := zap.New(zapcore.NewTee(sinks...), zap.AddCaller()).With(zap.Int("pid", os.Getpid())).With(out.Fields...)
+	return z, sync.OnceFunc(func() {
+		_ = z.Sync()
+		closer.Close()
+	}), nil
 }

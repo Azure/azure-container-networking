@@ -8,30 +8,31 @@ import (
 
 	"github.com/Azure/azure-container-networking/aitelemetry"
 	"github.com/Azure/azure-container-networking/cns/configuration"
-	"github.com/Azure/azure-container-networking/cns/logger"
+	"github.com/Azure/azure-container-networking/cns/logger/v2"
 	"github.com/pkg/errors"
+	"go.uber.org/zap"
 )
 
 // SendCNSConfigSnapshot emits CNS config periodically
-func SendCNSConfigSnapshot(ctx context.Context, config *configuration.CNSConfig) {
+func SendCNSConfigSnapshot(ctx context.Context, config *configuration.CNSConfig, telemetry *logger.Telemetry) {
 	ticker := time.NewTicker(time.Minute * time.Duration(config.TelemetrySettings.ConfigSnapshotIntervalInMins))
 	defer ticker.Stop()
 
 	event, err := createCNSConfigSnapshotEvent(config)
 	if err != nil {
-		logger.Errorf("[Azure CNS] SendCNSConfigSnapshot: %v", err)
+		zap.S().Errorf("[Azure CNS] SendCNSConfigSnapshot: %v", err)
 		return
 	}
 
 	// Log the first event immediately
-	logger.LogEvent(event)
+	telemetry.TrackEvent(event)
 
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			logger.LogEvent(event)
+			telemetry.TrackEvent(event)
 		}
 	}
 }

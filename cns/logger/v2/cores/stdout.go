@@ -2,7 +2,7 @@ package logger
 
 import (
 	"encoding/json"
-	"os"
+	"io"
 
 	logfmt "github.com/jsternberg/zap-logfmt"
 	"github.com/pkg/errors"
@@ -38,9 +38,9 @@ func (cfg *StdoutConfig) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// StdoutCore builds a zapcore.Core that writes to stdout.
-func StdoutCore(l zapcore.Level) zapcore.Core {
+// StreamCore writes logfmt to the selected output.
+func StreamCore(l zapcore.Level, out io.Writer) zapcore.Core {
 	encoderConfig := zap.NewProductionEncoderConfig()
 	encoderConfig.EncodeTime = zapcore.ISO8601TimeEncoder
-	return zapcore.NewCore(&ctrlzap.KubeAwareEncoder{Encoder: logfmt.NewEncoder(encoderConfig)}, os.Stdout, l)
+	return zapcore.NewCore(&ctrlzap.KubeAwareEncoder{Encoder: logfmt.NewEncoder(encoderConfig)}, zapcore.AddSync(out), l)
 }

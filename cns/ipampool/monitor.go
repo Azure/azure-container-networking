@@ -10,7 +10,6 @@ import (
 
 	"github.com/Azure/azure-container-networking/cns"
 	"github.com/Azure/azure-container-networking/cns/ipampool/metrics"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/metric"
 	"github.com/Azure/azure-container-networking/cns/types"
 	"github.com/Azure/azure-container-networking/crd/clustersubnetstate/api/v1alpha1"
@@ -18,6 +17,7 @@ import (
 	"github.com/avast/retry-go/v4"
 	"github.com/pkg/errors"
 	"github.com/prometheus/client_golang/prometheus"
+	"go.uber.org/zap"
 )
 
 const (
@@ -87,7 +87,7 @@ func NewMonitor(httpService cns.HTTPService, nnccli nodeNetworkConfigSpecUpdater
 // On first run, it will block until a NodeNetworkConfig is received (through a call to Update()).
 // Subsequently, it will run run once per RefreshDelay and attempt to re-reconcile the pool.
 func (pm *Monitor) Start(ctx context.Context) error {
-	logger.Printf("[ipam-pool-monitor] Starting CNS IPAM Pool Monitor")
+	zap.L().Info("[ipam-pool-monitor] Starting CNS IPAM Pool Monitor")
 	ticker := time.NewTicker(pm.opts.RefreshDelay)
 	defer ticker.Stop()
 	for {
@@ -105,7 +105,7 @@ func (pm *Monitor) Start(ctx context.Context) error {
 			}
 		case css := <-pm.cssSource: // received an updated ClusterSubnetState
 			pm.metastate.exhausted = css.Status.Exhausted
-			logger.Printf("subnet exhausted status = %t", pm.metastate.exhausted)
+			zap.S().Infof("subnet exhausted status = %t", pm.metastate.exhausted)
 			metrics.IpamSubnetExhaustionCount.With(prometheus.Labels{
 				metrics.SubnetLabel: pm.metastate.subnet, metrics.SubnetCIDRLabel: pm.metastate.subnetCIDR,
 				metrics.PodnetARMIDLabel: pm.metastate.subnetARMID, metrics.SubnetExhaustionStateLabel: strconv.FormatBool(pm.metastate.exhausted),
@@ -148,14 +148,14 @@ func (pm *Monitor) Start(ctx context.Context) error {
 			pm.metastate.minFreeCount, pm.metastate.maxFreeCount = CalculateMinFreeIPs(scaler), CalculateMaxFreeIPs(scaler)
 			pm.once.Do(func() {
 				pm.spec = nnc.Spec // set the spec from the NNC initially (afterwards we write the Spec so we know target state).
-				logger.Printf("[ipam-pool-monitor] set initial pool spec %+v", pm.spec)
+				zap.S().Infof("[ipam-pool-monitor] set initial pool spec %+v", pm.spec)
 				close(pm.started) // close the init channel the first time we fully receive a NodeNetworkConfig.
 			})
 		}
 		// if control has flowed through the select(s) to this point, we can now reconcile.
 		err := pm.reconcile(ctx)
 		if err != nil {
-			logger.Printf("[ipam-pool-monitor] Reconcile failed with err %v", err)
+			zap.S().Infof("[ipam-pool-monitor] Reconcile failed with err %v", err)
 		}
 	}
 }
@@ -214,7 +214,7 @@ func (pm *Monitor) reconcile(ctx context.Context) error {
 	// log every 30th reconcile to reduce the AI load. we will always log when the monitor
 	// changes the pool, below.
 	if statelogDownsample = (statelogDownsample + 1) % 30; statelogDownsample == 0 { //nolint:gomnd //downsample by 30
-		logger.Printf("ipam-pool-monitor state: %+v, meta: %+v", state, meta)
+		zap.S().Infof("ipam-pool-monitor state: %+v, meta: %+v", state, meta)
 	}
 
 	// if the subnet is exhausted, overwrite the batch/minfree/maxfree in the meta copy for this iteration
@@ -231,27 +231,27 @@ func (pm *Monitor) reconcile(ctx context.Context) error {
 			// If we're already at the maxIPCount, don't try to increase
 			return nil
 		}
-		logger.Printf("ipam-pool-monitor state %+v", state)
-		logger.Printf("[ipam-pool-monitor] Increasing pool size...")
+		zap.S().Infof("ipam-pool-monitor state %+v", state)
+		zap.L().Info("[ipam-pool-monitor] Increasing pool size...")
 		return pm.increasePoolSize(ctx, meta, state)
 
 	// pod count is decreasing
 	case state.currentAvailableIPs >= meta.maxFreeCount:
-		logger.Printf("ipam-pool-monitor state %+v", state)
-		logger.Printf("[ipam-pool-monitor] Decreasing pool size...")
+		zap.S().Infof("ipam-pool-monitor state %+v", state)
+		zap.L().Info("[ipam-pool-monitor] Decreasing pool size...")
 		return pm.decreasePoolSize(ctx, meta, state)
 
 	// CRD has reconciled CNS state, and target spec is now the same size as the state
 	// free to remove the IPs from the CRD
 	case int64(len(pm.spec.IPsNotInUse)) != state.pendingRelease:
-		logger.Printf("ipam-pool-monitor state %+v", state)
-		logger.Printf("[ipam-pool-monitor] Removing Pending Release IPs from CRD...")
+		zap.S().Infof("ipam-pool-monitor state %+v", state)
+		zap.L().Info("[ipam-pool-monitor] Removing Pending Release IPs from CRD...")
 		return pm.cleanPendingRelease(ctx)
 
 	// no pods scheduled
 	case state.allocatedToPods == 0:
-		logger.Printf("ipam-pool-monitor state %+v", state)
-		logger.Printf("[ipam-pool-monitor] No pods scheduled")
+		zap.S().Infof("ipam-pool-monitor state %+v", state)
+		zap.L().Info("[ipam-pool-monitor] No pods scheduled")
 		return nil
 	}
 
@@ -265,31 +265,31 @@ func (pm *Monitor) increasePoolSize(ctx context.Context, meta metaState, state i
 	previouslyRequestedIPCount := tempNNCSpec.RequestedIPCount
 	batchSize := meta.batch
 	modResult := previouslyRequestedIPCount % batchSize
-	logger.Printf("[ipam-pool-monitor] Previously RequestedIP Count %d", previouslyRequestedIPCount)
-	logger.Printf("[ipam-pool-monitor] Batch size : %d", batchSize)
-	logger.Printf("[ipam-pool-monitor] modResult of (previously requested IP count mod batch size) = %d", modResult)
+	zap.S().Infof("[ipam-pool-monitor] Previously RequestedIP Count %d", previouslyRequestedIPCount)
+	zap.S().Infof("[ipam-pool-monitor] Batch size : %d", batchSize)
+	zap.S().Infof("[ipam-pool-monitor] modResult of (previously requested IP count mod batch size) = %d", modResult)
 
 	tempNNCSpec.RequestedIPCount += batchSize - modResult
 	if tempNNCSpec.RequestedIPCount > meta.max {
 		// We don't want to ask for more ips than the max
-		logger.Printf("[ipam-pool-monitor] Requested IP count (%d) is over max limit (%d), requesting max limit instead.", tempNNCSpec.RequestedIPCount, meta.max)
+		zap.S().Infof("[ipam-pool-monitor] Requested IP count (%d) is over max limit (%d), requesting max limit instead.", tempNNCSpec.RequestedIPCount, meta.max)
 		tempNNCSpec.RequestedIPCount = meta.max
 	}
 
 	// If the requested IP count is same as before, then don't do anything
 	if tempNNCSpec.RequestedIPCount == previouslyRequestedIPCount {
-		logger.Printf("[ipam-pool-monitor] Previously requested IP count %d is same as updated IP count %d, doing nothing", previouslyRequestedIPCount, tempNNCSpec.RequestedIPCount)
+		zap.S().Infof("[ipam-pool-monitor] Previously requested IP count %d is same as updated IP count %d, doing nothing", previouslyRequestedIPCount, tempNNCSpec.RequestedIPCount)
 		return nil
 	}
 
-	logger.Printf("[ipam-pool-monitor] Increasing pool size, pool %+v, spec %+v", state, tempNNCSpec)
+	zap.S().Infof("[ipam-pool-monitor] Increasing pool size, pool %+v, spec %+v", state, tempNNCSpec)
 
 	if _, err := pm.nnccli.PatchSpec(ctx, &tempNNCSpec, fieldManager); err != nil {
 		// caller will retry to update the CRD again
 		return errors.Wrap(err, "executing UpdateSpec with NNC client")
 	}
 
-	logger.Printf("[ipam-pool-monitor] Increasing pool size: UpdateCRDSpec succeeded for spec %+v", tempNNCSpec)
+	zap.S().Infof("[ipam-pool-monitor] Increasing pool size: UpdateCRDSpec succeeded for spec %+v", tempNNCSpec)
 	// start an alloc timer
 	metric.StartPoolIncreaseTimer(batchSize)
 	// save the updated state to cachedSpec
@@ -307,9 +307,9 @@ func (pm *Monitor) decreasePoolSize(ctx context.Context, meta metaState, state i
 	previouslyRequestedIPCount := pm.spec.RequestedIPCount
 	batchSize := meta.batch
 	modResult := previouslyRequestedIPCount % batchSize
-	logger.Printf("[ipam-pool-monitor] Previously RequestedIP Count %d", previouslyRequestedIPCount)
-	logger.Printf("[ipam-pool-monitor] Batch size : %d", batchSize)
-	logger.Printf("[ipam-pool-monitor] modResult of (previously requested IP count mod batch size) = %d", modResult)
+	zap.S().Infof("[ipam-pool-monitor] Previously RequestedIP Count %d", previouslyRequestedIPCount)
+	zap.S().Infof("[ipam-pool-monitor] Batch size : %d", batchSize)
+	zap.S().Infof("[ipam-pool-monitor] modResult of (previously requested IP count mod batch size) = %d", modResult)
 
 	if modResult != 0 {
 		// Example: previouscount = 25, batchsize = 10, 25 - 10 = 15, NOT a multiple of batchsize (10)
@@ -322,10 +322,10 @@ func (pm *Monitor) decreasePoolSize(ctx context.Context, meta metaState, state i
 
 	decreaseIPCountBy := previouslyRequestedIPCount - updatedRequestedIPCount
 
-	logger.Printf("[ipam-pool-monitor] updatedRequestedIPCount %d", updatedRequestedIPCount)
+	zap.S().Infof("[ipam-pool-monitor] updatedRequestedIPCount %d", updatedRequestedIPCount)
 
 	if meta.notInUseCount == 0 || meta.notInUseCount < state.pendingRelease {
-		logger.Printf("[ipam-pool-monitor] Marking IPs as PendingRelease, ipsToBeReleasedCount %d", decreaseIPCountBy)
+		zap.S().Infof("[ipam-pool-monitor] Marking IPs as PendingRelease, ipsToBeReleasedCount %d", decreaseIPCountBy)
 		var err error
 		if pendingIPAddresses, err = pm.httpService.MarkIPAsPendingRelease(int(decreaseIPCountBy)); err != nil {
 			return errors.Wrap(err, "marking IPs that are pending release")
@@ -341,11 +341,11 @@ func (pm *Monitor) decreasePoolSize(ctx context.Context, meta metaState, state i
 		pm.metastate.notInUseCount = int64(len(tempNNCSpec.IPsNotInUse))
 	}
 
-	logger.Printf("[ipam-pool-monitor] Releasing IPCount in this batch %d, updatingPendingIpsNotInUse count %d",
+	zap.S().Infof("[ipam-pool-monitor] Releasing IPCount in this batch %d, updatingPendingIpsNotInUse count %d",
 		len(pendingIPAddresses), pm.metastate.notInUseCount)
 
 	tempNNCSpec.RequestedIPCount -= int64(len(pendingIPAddresses))
-	logger.Printf("[ipam-pool-monitor] Decreasing pool size, pool %+v, spec %+v", state, tempNNCSpec)
+	zap.S().Infof("[ipam-pool-monitor] Decreasing pool size, pool %+v, spec %+v", state, tempNNCSpec)
 
 	attempts := 0
 	if err := retry.Do(func() error {
@@ -353,17 +353,17 @@ func (pm *Monitor) decreasePoolSize(ctx context.Context, meta metaState, state i
 		_, err := pm.nnccli.PatchSpec(ctx, &tempNNCSpec, fieldManager)
 		if err != nil {
 			// caller will retry to update the CRD again
-			logger.Printf("failed to update NNC spec attempt #%d, err: %v", attempts, err)
+			zap.S().Infof("failed to update NNC spec attempt #%d, err: %v", attempts, err)
 			return errors.Wrap(err, "executing UpdateSpec with NNC client")
 		}
-		logger.Printf("successfully updated NNC spec attempt #%d", attempts)
+		zap.S().Infof("successfully updated NNC spec attempt #%d", attempts)
 		return nil
 	}, retry.Attempts(5), retry.DelayType(retry.BackOffDelay)); err != nil { //nolint:gomnd // ignore retry magic number
-		logger.Errorf("all attempts failed to update NNC during scale-down, state is corrupt: %v", err)
+		zap.S().Errorf("all attempts failed to update NNC during scale-down, state is corrupt: %v", err)
 		panic(err)
 	}
 
-	logger.Printf("[ipam-pool-monitor] Decreasing pool size: UpdateCRDSpec succeeded for spec %+v", tempNNCSpec)
+	zap.S().Infof("[ipam-pool-monitor] Decreasing pool size: UpdateCRDSpec succeeded for spec %+v", tempNNCSpec)
 	// start a dealloc timer
 	metric.StartPoolDecreaseTimer(batchSize)
 
@@ -371,7 +371,7 @@ func (pm *Monitor) decreasePoolSize(ctx context.Context, meta metaState, state i
 	pm.spec = tempNNCSpec
 
 	// clear the updatingPendingIpsNotInUse, as we have Updated the CRD
-	logger.Printf("[ipam-pool-monitor] cleaning the updatingPendingIpsNotInUse, existing length %d", pm.metastate.notInUseCount)
+	zap.S().Infof("[ipam-pool-monitor] cleaning the updatingPendingIpsNotInUse, existing length %d", pm.metastate.notInUseCount)
 	pm.metastate.notInUseCount = 0
 	return nil
 }
@@ -387,7 +387,7 @@ func (pm *Monitor) cleanPendingRelease(ctx context.Context) error {
 		return errors.Wrap(err, "executing UpdateSpec with NNC client")
 	}
 
-	logger.Printf("[ipam-pool-monitor] cleanPendingRelease: UpdateCRDSpec succeeded for spec %+v", tempNNCSpec)
+	zap.S().Infof("[ipam-pool-monitor] cleanPendingRelease: UpdateCRDSpec succeeded for spec %+v", tempNNCSpec)
 
 	// save the updated state to cachedSpec
 	pm.spec = tempNNCSpec
@@ -453,7 +453,7 @@ func (pm *Monitor) Update(nnc *v1alpha.NodeNetworkConfig) error {
 		// observe elapsed duration for IP pool scaling
 		metric.ObserverPoolScaleLatency()
 	}
-	logger.Printf("[ipam-pool-monitor] pushing NodeNetworkConfig update, allocatedIPs = %d", allocatedIPs)
+	zap.S().Infof("[ipam-pool-monitor] pushing NodeNetworkConfig update, allocatedIPs = %d", allocatedIPs)
 	pm.nncSource <- *nnc
 	return nil
 }

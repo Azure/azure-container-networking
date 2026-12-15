@@ -13,7 +13,7 @@ import (
 	"github.com/Azure/azure-container-networking/cns/common"
 	"github.com/Azure/azure-container-networking/cns/dockerclient"
 	"github.com/Azure/azure-container-networking/cns/imds"
-	"github.com/Azure/azure-container-networking/cns/logger"
+	"github.com/Azure/azure-container-networking/cns/logger/v2"
 	"github.com/Azure/azure-container-networking/cns/networkcontainers"
 	"github.com/Azure/azure-container-networking/cns/nodesubnet"
 	"github.com/Azure/azure-container-networking/cns/routes"
@@ -97,6 +97,7 @@ type iptablesGetter interface {
 // HTTPRestService represents http listener for CNS - Container Networking Service.
 type HTTPRestService struct {
 	*cns.Service
+	telemetry                *logger.Telemetry
 	dockerClient             *dockerclient.Client
 	wscli                    interfaceGetter
 	iptables                 iptablesGetter
@@ -265,6 +266,7 @@ func NewHTTPRestService(config *common.ServiceConfig, wscli interfaceGetter, wsp
 
 	return &HTTPRestService{
 		Service:                  service,
+		telemetry:                config.Telemetry,
 		store:                    service.Service.Store,
 		dockerClient:             dc,
 		wscli:                    wscli,
@@ -290,7 +292,7 @@ func NewHTTPRestService(config *common.ServiceConfig, wscli interfaceGetter, wsp
 func (service *HTTPRestService) Init(config *common.ServiceConfig) error {
 	err := service.Initialize(config)
 	if err != nil {
-		logger.Errorf("[Azure CNS]  Failed to initialize base service, err:%v.", err)
+		service.log().Sugar().Errorf("[Azure CNS]  Failed to initialize base service, err:%v.", err)
 		return err
 	}
 	service.ipamSocket = config.IPAMSocket
@@ -300,7 +302,7 @@ func (service *HTTPRestService) Init(config *common.ServiceConfig) error {
 	}
 	err = service.restoreNetworkState()
 	if err != nil {
-		logger.Errorf("[Azure CNS]  Failed to restore network state, err:%v.", err)
+		service.log().Sugar().Errorf("[Azure CNS]  Failed to restore network state, err:%v.", err)
 		return err
 	}
 
@@ -381,8 +383,8 @@ func (service *HTTPRestService) Init(config *common.ServiceConfig) error {
 	responseHeaderTimeout, _ := service.GetOption(acn.OptHttpResponseHeaderTimeout).(int)
 	acn.InitHttpClient(connectionTimeout, responseHeaderTimeout)
 
-	logger.SetContextDetails(service.state.OrchestratorType, service.state.NodeID, service.state.DncPartitionKey) //nolint:staticcheck // updating to logger v2 is outside scope of current refactor
-	logger.Printf("[Azure CNS]  Listening.")
+	service.telemetry.SetNode(service.state.OrchestratorType, service.state.NodeID, service.state.DncPartitionKey)
+	service.log().Info("[Azure CNS]  Listening.")
 
 	return nil
 }
@@ -436,7 +438,7 @@ func (service *HTTPRestService) Stop() {
 		service.ipamServer = nil
 	}
 	service.Uninitialize()
-	logger.Printf("[Azure CNS]  Service stopped.")
+	service.log().Info("[Azure CNS]  Service stopped.")
 }
 
 // MustGenerateCNIConflistOnce will generate the CNI conflist once if the service was initialized with

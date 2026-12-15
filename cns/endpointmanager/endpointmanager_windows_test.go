@@ -6,11 +6,9 @@ import (
 	"context"
 	"errors"
 	"net"
-	"os"
 	"testing"
 
 	"github.com/Azure/azure-container-networking/cns"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/restserver"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -31,11 +29,6 @@ var (
 	errDeleteFailed      = errors.New("endpointmanager test: delete failed")
 	errCNSReleaseFailed  = errors.New("endpointmanager test: cns release failed")
 )
-
-func TestMain(m *testing.M) {
-	logger.InitLogger("endpointmanager-test", 0, 0, "./") //nolint:staticcheck // tests still exercise code using the deprecated global logger
-	os.Exit(m.Run())
-}
 
 type fakeReleaseIPsClient struct {
 	getResp    *restserver.GetEndpointResponse

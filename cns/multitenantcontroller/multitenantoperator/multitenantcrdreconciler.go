@@ -11,10 +11,10 @@ import (
 	"strings"
 
 	"github.com/Azure/azure-container-networking/cns"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/restserver"
 	"github.com/Azure/azure-container-networking/cns/types"
 	ncapi "github.com/Azure/azure-container-networking/crd/multitenantnetworkcontainer/api/v1alpha1"
+	"go.uber.org/zap"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -52,23 +52,23 @@ type multiTenantCrdReconciler struct {
 
 // Reconcile is called on multi-tenant CRD status changes.
 func (r *multiTenantCrdReconciler) Reconcile(ctx context.Context, request reconcile.Request) (reconcile.Result, error) {
-	logger.Printf("Reconcling MultiTenantNetworkContainer %v", request.NamespacedName.String())
+	zap.S().Infof("Reconcling MultiTenantNetworkContainer %v", request.NamespacedName.String())
 
 	var nc ncapi.MultiTenantNetworkContainer
 	if err := r.KubeClient.Get(ctx, request.NamespacedName, &nc); err != nil {
 		if apierrors.IsNotFound(err) {
-			logger.Printf("MultiTenantNetworkContainer %s not found, skip reconciling", request.NamespacedName.String())
+			zap.S().Infof("MultiTenantNetworkContainer %s not found, skip reconciling", request.NamespacedName.String())
 			return ctrl.Result{}, nil
 		}
 
-		logger.Errorf("Failed to fetch network container %s: %v", request.NamespacedName.String(), err)
+		zap.S().Errorf("Failed to fetch network container %s: %v", request.NamespacedName.String(), err)
 		return ctrl.Result{}, err
 	}
 
 	if !nc.ObjectMeta.DeletionTimestamp.IsZero() {
 		// Do nothing if the NC has already in Terminated state.
 		if nc.Status.State == NCStateTerminated {
-			logger.Printf("MultiTenantNetworkContainer %s already terminated, skip reconciling", request.NamespacedName.String())
+			zap.S().Infof("MultiTenantNetworkContainer %s already terminated, skip reconciling", request.NamespacedName.String())
 			return ctrl.Result{}, nil
 		}
 
@@ -78,18 +78,18 @@ func (r *multiTenantCrdReconciler) Reconcile(ctx context.Context, request reconc
 		})
 		err := restserver.ResponseCodeToError(responseCode)
 		if err != nil {
-			logger.Errorf("Failed to delete NC %s (UUID: %s) from CNS: %v", request.NamespacedName.String(), nc.Spec.UUID, err)
+			zap.S().Errorf("Failed to delete NC %s (UUID: %s) from CNS: %v", request.NamespacedName.String(), nc.Spec.UUID, err)
 			return ctrl.Result{}, err
 		}
 
 		// Update NC state to Terminated.
 		nc.Status.State = NCStateTerminated
 		if err := r.KubeClient.Status().Update(ctx, &nc); err != nil {
-			logger.Errorf("Failed to update network container state for %s (UUID: %s): %v", request.NamespacedName.String(), nc.Spec.UUID, err)
+			zap.S().Errorf("Failed to update network container state for %s (UUID: %s): %v", request.NamespacedName.String(), nc.Spec.UUID, err)
 			return ctrl.Result{}, err
 		}
 
-		logger.Printf("NC has been terminated for %s (UUID: %s)", request.NamespacedName.String(), nc.Spec.UUID)
+		zap.S().Infof("NC has been terminated for %s (UUID: %s)", request.NamespacedName.String(), nc.Spec.UUID)
 		return ctrl.Result{}, nil
 	}
 
@@ -97,7 +97,7 @@ func (r *multiTenantCrdReconciler) Reconcile(ctx context.Context, request reconc
 	// For "Succeeded" CRs, we must verify the NC still exists in CNS — it may have been lost
 	// due to CNS restart or state file corruption. If missing, we fall through to reprogram it.
 	if nc.Status.State != NCStateInitialized && nc.Status.State != NCStateSucceeded {
-		logger.Printf("MultiTenantNetworkContainer %s in state %s, skip reconciling", request.NamespacedName.String(), nc.Status.State) //nolint:staticcheck // TODO: migrate to cns/logger/v2
+		zap.S().Infof("MultiTenantNetworkContainer %s in state %s, skip reconciling", request.NamespacedName.String(), nc.Status.State)
 		return ctrl.Result{}, nil
 	}
 
@@ -108,7 +108,7 @@ func (r *multiTenantCrdReconciler) Reconcile(ctx context.Context, request reconc
 	}
 	orchestratorContext, err := json.Marshal(podInfo)
 	if err != nil {
-		logger.Errorf("Failed to marshal podInfo (%v): %v", podInfo, err)
+		zap.S().Errorf("Failed to marshal podInfo (%v): %v", podInfo, err)
 		return ctrl.Result{}, err
 	}
 
@@ -130,24 +130,24 @@ func (r *multiTenantCrdReconciler) Reconcile(ctx context.Context, request reconc
 		if updateErr := r.CNSRestService.UpdateNetworkContainerIPv6Configuration(nc.Spec.UUID, config.IPSubnet, config.GatewayIPAddress); updateErr != nil {
 			return ctrl.Result{}, fmt.Errorf("update nc %s ipv6 configuration: %w", nc.Spec.UUID, updateErr)
 		}
-		logger.Printf("NC %s (UUID: %s) has already been created in CNS", request.NamespacedName.String(), nc.Spec.UUID)
+		zap.S().Infof("NC %s (UUID: %s) has already been created in CNS", request.NamespacedName.String(), nc.Spec.UUID)
 		return ctrl.Result{}, nil
 	}
 
 	// return any error except UnknownContainerID
 	var cnsRESTErr *restserver.CNSRESTError
 	if !errors.As(err, &cnsRESTErr) || cnsRESTErr.ResponseCode != types.UnknownContainerID {
-		logger.Errorf("Failed to fetch NC %s (UUID: %s) from CNS: %v", request.NamespacedName.String(), nc.Spec.UUID, err)
+		zap.S().Errorf("Failed to fetch NC %s (UUID: %s) from CNS: %v", request.NamespacedName.String(), nc.Spec.UUID, err)
 		return ctrl.Result{}, err
 	}
 
 	if nc.Status.State == NCStateSucceeded {
-		logger.Warnf("NC %s (UUID: %s) missing from CNS despite CR state Succeeded, reprogramming", request.NamespacedName.String(), nc.Spec.UUID) //nolint:staticcheck // TODO: migrate to cns/logger/v2
+		zap.S().Warnf("NC %s (UUID: %s) missing from CNS despite CR state Succeeded, reprogramming", request.NamespacedName.String(), nc.Spec.UUID)
 	}
 
 	// Check that the MultiTenantInfo is set
 	if reflect.DeepEqual(ncapi.MultiTenantInfo{}, nc.Status.MultiTenantInfo) {
-		logger.Errorf("expected NC status multitenant info to not be empty for object %s", request.NamespacedName)
+		zap.S().Errorf("expected NC status multitenant info to not be empty for object %s", request.NamespacedName)
 		// There is no reason to requeue since we will reconcile this object when the multitenant info is added
 		return ctrl.Result{}, nil
 	}
@@ -155,7 +155,7 @@ func (r *multiTenantCrdReconciler) Reconcile(ctx context.Context, request reconc
 	// Persist NC states into CNS.
 	_, ipNet, err := net.ParseCIDR(nc.Status.IPSubnet)
 	if err != nil {
-		logger.Errorf("Failed to parse IPSubnet %s for NC %s: %v", nc.Status.IPSubnet, nc.Spec.UUID, err)
+		zap.S().Errorf("Failed to parse IPSubnet %s for NC %s: %v", nc.Status.IPSubnet, nc.Spec.UUID, err)
 		return ctrl.Result{}, err
 	}
 	prefixLength, _ := ipNet.Mask.Size()
@@ -183,22 +183,22 @@ func (r *multiTenantCrdReconciler) Reconcile(ctx context.Context, request reconc
 			return ctrl.Result{}, fmt.Errorf("nc %s ipv6 configuration: %w", nc.Spec.UUID, err)
 		}
 	}
-	logger.Printf("CreateOrUpdateNC with networkContainerRequest: %#v", networkContainerRequest)
+	zap.S().Infof("CreateOrUpdateNC with networkContainerRequest: %#v", networkContainerRequest)
 	responseCode := r.CNSRestService.CreateOrUpdateNetworkContainerInternal(networkContainerRequest)
 	err = restserver.ResponseCodeToError(responseCode)
 	if err != nil {
-		logger.Errorf("Failed to persist state for NC %s (UUID: %s) to CNS: %v", request.NamespacedName.String(), nc.Spec.UUID, err)
+		zap.S().Errorf("Failed to persist state for NC %s (UUID: %s) to CNS: %v", request.NamespacedName.String(), nc.Spec.UUID, err)
 		return ctrl.Result{}, err
 	}
 
 	// Update NC state to Succeeded.
 	nc.Status.State = NCStateSucceeded
 	if err := r.KubeClient.Status().Update(ctx, &nc); err != nil {
-		logger.Errorf("Failed to update network container state for %s (UUID: %s): %v", request.NamespacedName.String(), nc.Spec.UUID, err)
+		zap.S().Errorf("Failed to update network container state for %s (UUID: %s): %v", request.NamespacedName.String(), nc.Spec.UUID, err)
 		return ctrl.Result{}, err
 	}
 
-	logger.Printf("Reconciled NC %s (UUID: %s)", request.NamespacedName.String(), nc.Spec.UUID)
+	zap.S().Infof("Reconciled NC %s (UUID: %s)", request.NamespacedName.String(), nc.Spec.UUID)
 	return reconcile.Result{}, nil
 }
 

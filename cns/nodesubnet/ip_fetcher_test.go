@@ -5,9 +5,9 @@ import (
 	"net/netip"
 	"testing"
 
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/nodesubnet"
 	"github.com/Azure/azure-container-networking/nmagent"
+	"go.uber.org/zap"
 )
 
 // Mock client that simply consumes fetched IPs
@@ -50,7 +50,7 @@ func (c *TestClient) GetInterfaceIPInfo(_ context.Context) (nmagent.Interfaces, 
 
 func TestEmptyResponse(t *testing.T) {
 	consumerPtr := &TestConsumer{}
-	fetcher := nodesubnet.NewIPFetcher(&TestClient{}, consumerPtr, 0, 0, logger.Log)
+	fetcher := nodesubnet.NewIPFetcher(&TestClient{}, consumerPtr, 0, 0, zap.NewNop().Sugar())
 	err := fetcher.ProcessInterfaces(nmagent.Interfaces{})
 	checkErr(t, err, true)
 
@@ -85,7 +85,7 @@ func TestFlatten(t *testing.T) {
 		},
 	}
 	consumerPtr := &TestConsumer{}
-	fetcher := nodesubnet.NewIPFetcher(&TestClient{}, consumerPtr, 0, 0, logger.Log)
+	fetcher := nodesubnet.NewIPFetcher(&TestClient{}, consumerPtr, 0, 0, zap.NewNop().Sugar())
 	err := fetcher.ProcessInterfaces(interfaces)
 	checkErr(t, err, false)
 
@@ -110,8 +110,4 @@ func checkErr(t *testing.T, err error, shouldErr bool) {
 	if err == nil && shouldErr {
 		t.Fatal("expected error but received none")
 	}
-}
-
-func init() {
-	logger.InitLogger("testlogs", 0, 0, "./")
 }

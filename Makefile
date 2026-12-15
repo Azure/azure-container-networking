@@ -87,7 +87,7 @@ CNS_AI_ID = ce672799-8f08-4235-8c12-08563dc2acef
 NPM_AI_ID = 014c22bd-4107-459e-8475-67909e96edcb
 ACN_PACKAGE_PATH = github.com/Azure/azure-container-networking
 CNI_AI_PATH=$(ACN_PACKAGE_PATH)/telemetry.aiMetadata
-CNS_AI_PATH=$(ACN_PACKAGE_PATH)/cns/logger.aiMetadata
+CNS_AI_PATH=$(ACN_PACKAGE_PATH)/cns/logger/v2.aiMetadata
 NPM_AI_PATH=$(ACN_PACKAGE_PATH)/npm.aiMetadata
 
 

@@ -10,7 +10,6 @@ import (
 	"github.com/Azure/azure-container-networking/cns"
 	"github.com/Azure/azure-container-networking/cns/configuration"
 	"github.com/Azure/azure-container-networking/cns/fakes"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	mtv1alpha1 "github.com/Azure/azure-container-networking/crd/multitenancy/api/v1alpha1"
 	"github.com/Azure/azure-container-networking/nmagent"
 	"github.com/pkg/errors"
@@ -33,7 +32,6 @@ func (m *MockHTTPClient) Do(_ *http.Request) (*http.Response, error) {
 
 func TestSendRegisterNodeRequest_StatusOK(t *testing.T) {
 	ctx := context.Background()
-	logger.InitLogger("testlogs", 0, 0, "./")
 	httpServiceFake := fakes.NewHTTPServiceFake()
 	nodeRegisterReq := cns.NodeRegisterRequest{
 		NumCores:             2,
@@ -56,7 +54,6 @@ func TestSendRegisterNodeRequest_StatusOK(t *testing.T) {
 
 func TestSendRegisterNodeRequest_StatusAccepted(t *testing.T) {
 	ctx := context.Background()
-	logger.InitLogger("testlogs", 0, 0, "./")
 	httpServiceFake := fakes.NewHTTPServiceFake()
 	nodeRegisterReq := cns.NodeRegisterRequest{
 		NumCores:             2,

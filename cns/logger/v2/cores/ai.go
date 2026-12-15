@@ -2,12 +2,13 @@ package logger
 
 import (
 	"encoding/json"
+	"fmt"
+	"slices"
 
+	ai "github.com/Azure/azure-container-networking/aitelemetry"
 	"github.com/Azure/azure-container-networking/internal/time"
 	"github.com/Azure/azure-container-networking/zapai"
-	"github.com/microsoft/ApplicationInsights-Go/appinsights"
 	"github.com/pkg/errors"
-	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
 
@@ -42,26 +43,75 @@ func (c *AppInsightsConfig) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// ApplicationInsightsCore builds a zapcore.Core that sends logs to Application Insights.
-// The first return is the core, the second is a function to close the sink.
-func ApplicationInsightsCore(cfg *AppInsightsConfig) (zapcore.Core, func(), error) {
-	// build the AI config
-	aicfg := *appinsights.NewTelemetryConfiguration(cfg.IKey)
-	aicfg.MaxBatchSize = cfg.MaxBatchSize
-	aicfg.MaxBatchInterval = cfg.MaxBatchInterval.Duration
-	sinkcfg := zapai.SinkConfig{
-		GracePeriod:            cfg.GracePeriod.Duration,
-		TelemetryConfiguration: aicfg,
-	}
-	// open the AI zap sink
-	sink, aiclose, err := zap.Open(sinkcfg.URI())
-	if err != nil {
-		return nil, aiclose, errors.Wrap(err, "failed to open AI sink")
-	}
-	// build the AI core
-	core := zapai.NewCore(cfg.level, sink)
-	core = core.WithFieldMappers(zapai.DefaultMappers)
-	// add normalized fields for the built-in AI Tags
+// Share the telemetry client with metrics and events instead of opening a second sink.
+type traceCore struct {
+	zapcore.LevelEnabler
+	fields []zapcore.Field
+	track  func(ai.Report)
+	flush  func()
+}
 
-	return core.With(cfg.Fields), aiclose, nil
+func ApplicationInsightsCore(cfg *AppInsightsConfig, level zapcore.Level, track func(ai.Report), flush func()) zapcore.Core {
+	if cfg.Level != "" {
+		level = cfg.level
+	}
+	return &traceCore{LevelEnabler: level, fields: cfg.Fields, track: track, flush: flush}
+}
+
+func (c *traceCore) With(fields []zapcore.Field) zapcore.Core {
+	child := *c
+	child.fields = slices.Concat(c.fields, fields)
+	return &child
+}
+
+func (c *traceCore) Check(entry zapcore.Entry, checked *zapcore.CheckedEntry) *zapcore.CheckedEntry {
+	if c.Enabled(entry.Level) {
+		return checked.AddCore(entry, c)
+	}
+	return checked
+}
+
+func (c *traceCore) Write(entry zapcore.Entry, fields []zapcore.Field) error {
+	level := ai.PanicLevel
+	switch entry.Level {
+	case zapcore.DebugLevel:
+		level = ai.DebugLevel
+	case zapcore.InfoLevel:
+		level = ai.InfoLevel
+	case zapcore.WarnLevel:
+		level = ai.WarnLevel
+	case zapcore.ErrorLevel:
+		level = ai.ErrorLevel
+	case zapcore.DPanicLevel, zapcore.PanicLevel, zapcore.FatalLevel:
+		level = ai.PanicLevel
+	}
+	enc := zapcore.NewMapObjectEncoder()
+	for _, field := range c.fields {
+		field.AddTo(enc)
+	}
+	for _, field := range fields {
+		field.AddTo(enc)
+	}
+	report := ai.Report{Message: entry.Message, Level: level, CustomDimensions: make(map[string]string), Tags: make(map[string]string)}
+	for k, v := range enc.Fields {
+		if tag, ok := zapai.DefaultMappers[k]; ok {
+			report.Tags[tag] = fmt.Sprint(v)
+		} else {
+			report.CustomDimensions[k] = fmt.Sprint(v)
+		}
+	}
+	if entry.Caller.Defined {
+		report.CustomDimensions["caller"] = entry.Caller.String()
+	}
+	if entry.LoggerName != "" {
+		report.CustomDimensions["logger"] = entry.LoggerName
+	}
+	report.CustomDimensions["Level"] = level.String()
+	c.track(report)
+	return nil
+}
+
+func (c *traceCore) Sync() error {
+	c.flush()
+	return nil
 }

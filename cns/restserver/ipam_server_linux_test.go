@@ -18,7 +18,6 @@ import (
 	"github.com/Azure/azure-container-networking/cns"
 	"github.com/Azure/azure-container-networking/cns/common"
 	"github.com/Azure/azure-container-networking/cns/fakes"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	acn "github.com/Azure/azure-container-networking/common"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/require"
@@ -150,7 +149,6 @@ func socketTestDirectory(t *testing.T) string {
 
 func TestIPAMServerExposesOnlyIPAMRoutes(t *testing.T) {
 	requireRootSocketTests(t)
-	initSocketTestLogger(t)
 	socketPath := filepath.Join(socketTestDirectory(t), "cns.sock")
 	server, err := startIPAMServer(socketPath, &HTTPRestService{}, make(chan error, 1))
 	require.NoError(t, err)
@@ -199,7 +197,6 @@ func TestIPAMServerExposesOnlyIPAMRoutes(t *testing.T) {
 }
 
 func TestTCPIPAMRequestMetrics(t *testing.T) {
-	initSocketTestLogger(t)
 	config := &common.ServiceConfig{}
 	service, err := NewHTTPRestService(config, &fakes.WireserverClientFake{}, nil, nil, nil, nil, nil, nil, nil)
 	require.NoError(t, err)
@@ -225,7 +222,6 @@ func TestTCPIPAMRequestMetrics(t *testing.T) {
 }
 
 func TestTCPIPAMRoutesDisabledWhenUnixSocketEnabled(t *testing.T) {
-	initSocketTestLogger(t)
 	config := &common.ServiceConfig{IPAMSocket: true}
 	service, err := NewHTTPRestService(config, &fakes.WireserverClientFake{}, nil, nil, nil, nil, nil, nil, nil)
 	require.NoError(t, err)
@@ -255,13 +251,4 @@ func TestTCPIPAMRoutesDisabledWhenUnixSocketEnabled(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, response.Body.Close())
 	require.NotEqual(t, http.StatusNotFound, response.StatusCode)
-}
-
-func initSocketTestLogger(t *testing.T) {
-	t.Helper()
-	if logger.Log == nil {
-		log, err := logger.New("uds-tests.log", 0, 0, t.TempDir()+"/") //nolint:staticcheck // existing handlers require the global logger
-		require.NoError(t, err)
-		logger.Log = log
-	}
 }

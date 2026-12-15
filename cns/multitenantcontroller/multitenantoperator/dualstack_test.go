@@ -11,7 +11,6 @@ import (
 	"github.com/Azure/azure-container-networking/cns"
 	"github.com/Azure/azure-container-networking/cns/common"
 	"github.com/Azure/azure-container-networking/cns/fakes"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/multitenantcontroller/mockclients"
 	"github.com/Azure/azure-container-networking/cns/restserver"
 	cnstypes "github.com/Azure/azure-container-networking/cns/types"
@@ -106,7 +105,6 @@ func TestIPv6Configuration(t *testing.T) {
 }
 
 func TestDualStackReconcile(t *testing.T) {
-	logger.InitLogger("dualstack-reconcile", 0, 0, t.TempDir()) //nolint:staticcheck // The reconciler still uses the global logger.
 	for _, state := range []string{NCStateInitialized, NCStateSucceeded} {
 		for _, scenario := range []struct {
 			name   string
@@ -214,7 +212,6 @@ func TestDualStackReconcile(t *testing.T) {
 }
 
 func TestDualStackReconcileExistingNC(t *testing.T) {
-	logger.InitLogger("dualstack-existing-nc", 0, 0, t.TempDir()) //nolint:staticcheck // The reconciler still uses the global logger.
 	valid := ncapi.MultiTenantNetworkContainerStatus{
 		IPv6: "fd00:1234::4", IPv6Prefix: "fd00:1234::4/128",
 		IPSubnetV6: "fd00:1234::/64", GatewayV6: "fe80::1",
@@ -291,7 +288,6 @@ func TestDualStackReconcileExistingNC(t *testing.T) {
 }
 
 func TestDualStackReconcileFlagRollback(t *testing.T) {
-	logger.InitLogger("dualstack-flag-rollback", 0, 0, t.TempDir()) //nolint:staticcheck // The reconciler still uses the global logger.
 	const ncID = "nc-id"
 	persisted := store.NewMockStore("")
 	newService := func() *restserver.HTTPRestService {

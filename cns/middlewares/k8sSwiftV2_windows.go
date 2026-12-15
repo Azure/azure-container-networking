@@ -9,12 +9,12 @@ import (
 
 	"github.com/Azure/azure-container-networking/cns"
 	"github.com/Azure/azure-container-networking/cns/configuration"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/middlewares/utils"
 	"github.com/Azure/azure-container-networking/cns/types"
 	"github.com/Azure/azure-container-networking/crd/multitenancy/api/v1alpha1"
 	"github.com/Azure/azure-container-networking/network/policy"
 	"github.com/pkg/errors"
+	"go.uber.org/zap"
 	v1 "k8s.io/api/core/v1"
 )
 
@@ -154,7 +154,7 @@ func (k *K8sSWIFTv2Middleware) IPConfigsRequestHandlerWrapper(defaultHandler, fa
 				if podRespCode == types.Success {
 					defaultDenyEnabled, labelErr := defaultDenyEnabledOnPod(pod)
 					if labelErr != nil {
-						logger.Errorf("[SWIFTv2Middleware] Error parsing default-deny label, not applying default deny: %v", labelErr)
+						k.log().Sugar().Errorf("[SWIFTv2Middleware] Error parsing default-deny label, not applying default deny: %v", labelErr)
 					} else if defaultDenyEnabled {
 						applyDefaultDenyToInfraNIC(podInfo, ipConfigsResp)
 					}
@@ -196,7 +196,7 @@ func (k *K8sSWIFTv2Middleware) IPConfigsRequestHandlerWrapper(defaultHandler, fa
 			if err != nil {
 				_, err = failureHandler(ctx, req)
 				if err != nil {
-					logger.Errorf("failed to release default IP config : %v", err)
+					k.log().Sugar().Errorf("failed to release default IP config : %v", err)
 				}
 			}
 		}()
@@ -296,7 +296,7 @@ func applyDefaultDenyToInfraNIC(podInfo cns.PodInfo, resp *cns.IPConfigsResponse
 		// Match InfraNIC explicitly or the legacy/empty NICType, mirroring cns.NICType.IsInfraOrLegacy().
 		if ipInfo.NICType == cns.InfraNIC || ipInfo.NICType == "" {
 			ipInfo.EndpointPolicies = append(ipInfo.EndpointPolicies, defaultDenyEgressPolicy, defaultDenyIngressPolicy)
-			logger.Printf("[DefaultDenyLabel] applied default-deny ACLs to InfraNIC for pod %s", podInfo.Name())
+			zap.S().Infof("[DefaultDenyLabel] applied default-deny ACLs to InfraNIC for pod %s", podInfo.Name())
 			return
 		}
 	}

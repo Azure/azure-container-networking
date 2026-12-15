@@ -10,10 +10,10 @@ import (
 	"strings"
 
 	"github.com/Azure/azure-container-networking/cns"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	loggerv2 "github.com/Azure/azure-container-networking/cns/logger/v2"
 	"github.com/Azure/azure-container-networking/common"
 	"github.com/pkg/errors"
+	"go.uber.org/zap"
 )
 
 const (
@@ -37,7 +37,6 @@ type CNSConfig struct {
 	EnableIPAMv2                    bool
 	EnableIPv6Multitenancy          bool
 	EnableK8sDevicePlugin           bool
-	EnableLoggerV2                  bool
 	EnableOverlayBlackholeRoutes    bool
 	EnablePprof                     bool
 	EnableStateMigration            bool
@@ -159,7 +158,7 @@ func ReadConfig(cmdLineConfigPath string) (*CNSConfig, error) {
 	if err != nil {
 		return nil, err
 	}
-	logger.Printf("[Configuration] Using config path: %s", configpath)
+	zap.L().Info("CNS configuration path", zap.String("path", configpath))
 	return readConfigFromFile(configpath)
 }
 

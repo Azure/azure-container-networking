@@ -271,6 +271,9 @@ func (th *telemetryHandle) TrackLog(report Report) {
 	trace.Tags.Operation().SetId(report.Context)
 	trace.Tags.Operation().SetParentId(th.appVersion)
 	trace.Tags.Application().SetVer(th.appVersion)
+	for key, value := range report.Tags {
+		trace.Tags[key] = value
+	}
 	trace.Properties[hostNameKey], _ = os.Hostname()
 
 	// copy app specified custom dimension

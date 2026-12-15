@@ -14,7 +14,7 @@ import (
 	"github.com/Azure/azure-container-networking/aitelemetry"
 	"github.com/Azure/azure-container-networking/cns"
 	"github.com/Azure/azure-container-networking/cns/dockerclient"
-	"github.com/Azure/azure-container-networking/cns/logger"
+	"github.com/Azure/azure-container-networking/cns/logger/v2"
 	"github.com/Azure/azure-container-networking/cns/networkcontainers"
 	"github.com/Azure/azure-container-networking/cns/nodesubnet"
 	"github.com/Azure/azure-container-networking/cns/types"
@@ -25,6 +25,7 @@ import (
 	"github.com/Azure/azure-container-networking/store"
 	"github.com/avast/retry-go/v4"
 	"github.com/pkg/errors"
+	"go.uber.org/zap"
 )
 
 // This file contains the utility/helper functions called by either HTTP APIs or Exported/Internal APIs on HTTPRestService
@@ -57,7 +58,7 @@ func (service *HTTPRestService) SavePnpIDMacaddressMapping(ctx context.Context) 
 	}
 	service.state.PnpIDByMacAddress = vfMacAddressMapping
 	if err = service.saveState(); err != nil {
-		logger.Errorf("Failed to save mapping to statefile: %v", err)
+		service.log().Sugar().Errorf("Failed to save mapping to statefile: %v", err)
 	}
 	return nil
 }
@@ -86,7 +87,7 @@ func (service *HTTPRestService) removeNetworkInfo(networkName string) {
 func (service *HTTPRestService) saveState() error {
 	// Skip if a store is not provided.
 	if service.store == nil {
-		logger.Printf("[Azure CNS] store not initialized.")
+		service.log().Info("[Azure CNS] store not initialized.")
 		return nil
 	}
 
@@ -94,7 +95,7 @@ func (service *HTTPRestService) saveState() error {
 	service.state.TimeStamp = time.Now()
 	err := service.store.Write(storeKey, &service.state)
 	if err != nil {
-		logger.Errorf("[Azure CNS] Failed to save state, err: %v", err)
+		service.log().Sugar().Errorf("[Azure CNS] Failed to save state, err: %v", err)
 	}
 
 	return err
@@ -102,23 +103,23 @@ func (service *HTTPRestService) saveState() error {
 
 // restoreState restores CNS state from persistent store.
 func (service *HTTPRestService) restoreState() error {
-	logger.Printf("[Azure CNS] restoreState")
+	service.log().Info("[Azure CNS] restoreState")
 
 	if service.store == nil {
-		logger.Printf("[Azure CNS]  store not initialized.")
+		service.log().Info("[Azure CNS]  store not initialized.")
 	} else {
 		// Read any persisted state.
 		err := service.store.Read(storeKey, &service.state)
 		if err != nil {
 			if errors.Is(err, store.ErrKeyNotFound) {
 				// Nothing to restore.
-				logger.Printf("[Azure CNS]  No state to restore.\n") //nolint:staticcheck // TODO: migrate to zap
+				service.log().Info("[Azure CNS]  No state to restore.\n")
 			} else {
-				logger.Errorf("[Azure CNS]  Failed to restore state, err:%v. Removing azure-cns.json", err) //nolint:staticcheck // TODO: migrate to zap
+				service.log().Sugar().Errorf("[Azure CNS]  Failed to restore state, err:%v. Removing azure-cns.json", err)
 				service.store.Remove()
 			}
 		} else {
-			logger.Printf("[Azure CNS]  Restored state, %+v\n", service.state) //nolint:staticcheck // TODO: migrate to zap
+			service.log().Sugar().Infof("[Azure CNS]  Restored state, %+v\n", service.state)
 		}
 	}
 
@@ -130,13 +131,12 @@ func (service *HTTPRestService) restoreState() error {
 		if err != nil {
 			if errors.Is(err, store.ErrKeyNotFound) {
 				// Nothing to restore.
-				logger.Printf("[Azure CNS]  No endpoint state to restore.\n")
+				service.log().Info("[Azure CNS]  No endpoint state to restore.\n")
 			} else {
 				return fmt.Errorf("reading endpoint state: %w", err)
 			}
 		} else {
-			//nolint:staticcheck // TODO: migrate to zap
-			logger.Printf("[Azure CNS]  Restored endpoint state, %+v\n", service.EndpointState)
+			service.log().Sugar().Infof("[Azure CNS]  Restored endpoint state, %+v\n", service.EndpointState)
 		}
 
 		service.Lock()
@@ -309,7 +309,7 @@ func (service *HTTPRestService) saveNetworkContainerGoalStateUntransacted(req cn
 			ncs := service.state.ContainerIDByOrchestratorContext[orchestratorContext]
 			ncs.Add(req.NetworkContainerid)
 
-			logger.Printf("service.state.ContainerIDByOrchestratorContext[%s] is %+v", orchestratorContext, *service.state.ContainerIDByOrchestratorContext[orchestratorContext])
+			service.log().Sugar().Infof("service.state.ContainerIDByOrchestratorContext[%s] is %+v", orchestratorContext, *service.state.ContainerIDByOrchestratorContext[orchestratorContext])
 
 		case cns.KubernetesCRD:
 			// Validate and Update the SecondaryIpConfig state
@@ -319,13 +319,13 @@ func (service *HTTPRestService) saveNetworkContainerGoalStateUntransacted(req cn
 			}
 		default:
 			errMsg := fmt.Sprintf("Unsupported orchestrator type: %s", service.state.OrchestratorType)
-			logger.Errorf("%s", errMsg) //nolint:staticcheck // will migrate to logger/v2
+			service.log().Sugar().Errorf("%s", errMsg)
 			return types.UnsupportedOrchestratorType, errMsg
 		}
 
 	default:
 		errMsg := fmt.Sprintf("Unsupported network container type %s", req.NetworkContainerType)
-		logger.Errorf("%s", errMsg) //nolint:staticcheck // will migrate to logger/v2
+		service.log().Sugar().Errorf("%s", errMsg)
 		return types.UnsupportedNetworkContainerType, errMsg
 	}
 
@@ -429,12 +429,12 @@ func (service *HTTPRestService) addIPConfigStateUntransacted(ncID string, hostVe
 		}
 
 		if ipState, exists := service.PodIPConfigState[ipID]; exists {
-			logger.Printf("[Azure-Cns] Set ipId %s, IP %s version to %d, programmed host nc version is %d, "+
+			service.log().Sugar().Infof("[Azure-Cns] Set ipId %s, IP %s version to %d, programmed host nc version is %d, "+
 				"ipState: %s", ipID, ipconfig.IPAddress, ipconfig.NCVersion, hostVersion, ipState)
 			continue
 		}
 
-		logger.Printf("[Azure-Cns] Set ipId %s, IP %s version to %d, programmed host nc version is %d",
+		service.log().Sugar().Infof("[Azure-Cns] Set ipId %s, IP %s version to %d, programmed host nc version is %d",
 			ipID, ipconfig.IPAddress, ipconfig.NCVersion, hostVersion)
 		// Using the updated NC version attached with IP to compare with latest nmagent version and determine IP statues.
 		// When reconcile, service.PodIPConfigState doens't exist, rebuild it with the help of NC version attached with IP.
@@ -453,7 +453,7 @@ func (service *HTTPRestService) addIPConfigStateUntransacted(ncID string, hostVe
 		}
 		ipconfigStatus.WithStateMiddleware(stateTransitionMiddleware)
 		ipconfigStatus.SetState(newIPCNSStatus)
-		logger.Printf("[Azure-Cns] Add IP %s as %s", ipconfig.IPAddress, newIPCNSStatus)
+		service.log().Sugar().Infof("[Azure-Cns] Add IP %s as %s", ipconfig.IPAddress, newIPCNSStatus)
 
 		service.PodIPConfigState[ipID] = ipconfigStatus
 
@@ -490,7 +490,7 @@ func (service *HTTPRestService) removeToBeDeletedIPStateUntransacted(
 	}
 
 	// Delete this ip from PODIpConfigState Map
-	logger.Printf("[Azure-Cns] Delete the PodIpConfigState, IpId: %s, IPConfigStatus: %v",
+	service.log().Sugar().Infof("[Azure-Cns] Delete the PodIpConfigState, IpId: %s, IPConfigStatus: %v",
 		ipID,
 		service.PodIPConfigState[ipID])
 	delete(service.PodIPConfigState, ipID)
@@ -530,7 +530,7 @@ func (service *HTTPRestService) getAllNetworkContainerResponsesWithRetry(
 		return nil
 	}, retry.Context(ctx), retry.Attempts(0), retry.Delay(vfpPendingRetryInterval), retry.DelayType(retry.FixedDelay))
 
-	logger.Printf("[Azure-CNS] VFP programming pending retry ended: pod=%s waitMs=%d stillPending=%t err=%v", //nolint:staticcheck // will migrate to logger/v2
+	service.log().Sugar().Infof("[Azure-CNS] VFP programming pending retry ended: pod=%s waitMs=%d stillPending=%t err=%v",
 		req.OrchestratorContext, time.Since(start).Milliseconds(), vfpPending(resps), err)
 	return resps
 }
@@ -604,7 +604,7 @@ func (service *HTTPRestService) getAllNetworkContainerResponses(
 	defer cancel()
 	ncVersionListResp, err := service.getNCVersionList(ctx, maxNCVersionListAge)
 	if err != nil {
-		logger.Errorf("failed to get nc version list from nmagent: %+v", err) //nolint:staticcheck // Preserve existing logger usage.
+		service.log().Sugar().Errorf("failed to get nc version list from nmagent: %+v", err)
 		// Build from CNS's stored NC config, not the failed NMAgent version-list response.
 		return buildNetworkContainerResponses(ncIDs, service.state.ContainerStatus, false), err
 	}
@@ -628,20 +628,20 @@ func (service *HTTPRestService) updateNCVFPStatusUntransacted(ncIDs []string, pr
 
 		code, err := evaluateNCVFPStatus(ncID, status.CreateNetworkContainerRequest.Version, programmedVersions)
 		if err != nil {
-			logger.Errorf("failed to evaluate VFP status for nc %s: %v", ncID, err) //nolint:staticcheck // Preserve existing logger usage.
+			service.log().Sugar().Errorf("failed to evaluate VFP status for nc %s: %v", ncID, err)
 		} else if code == types.NetworkContainerVfpProgramPending {
-			logger.Errorf("[Azure-CNS] VFP programming pending for NCID: %s", ncID) //nolint:staticcheck // Preserve existing logger usage.
+			service.log().Sugar().Errorf("[Azure-CNS] VFP programming pending for NCID: %s", ncID)
 		}
 
 		if code != types.NetworkContainerVfpProgramComplete {
 			continue
 		}
 
-		logger.Printf("[Azure-CNS] Setting VfpUpdateComplete to %t for NCID: %s", true, ncID) //nolint:staticcheck // Preserve existing logger usage.
+		service.log().Sugar().Infof("[Azure-CNS] Setting VfpUpdateComplete to %t for NCID: %s", true, ncID)
 		status.VfpUpdateComplete = true
 		service.state.ContainerStatus[ncID] = status
 		if err := service.saveState(); err != nil {
-			logger.Errorf("Failed to save goal states for nc %s due to %s", ncID, err) //nolint:staticcheck // Preserve existing logger usage.
+			service.log().Sugar().Errorf("Failed to save goal states for nc %s due to %s", ncID, err)
 		}
 	}
 }
@@ -708,22 +708,22 @@ func buildNetworkContainerResponses(ncIDs []string, containerStatus map[string]c
 		responses = append(responses, response)
 	}
 
-	logger.Printf("getNetworkContainersResponses are %+v", responses) //nolint:staticcheck // Preserve existing logger usage.
+	zap.S().Infof("getNetworkContainersResponses are %+v", responses)
 
 	return responses
 }
 
 // restoreNetworkState restores Network state that existed before reboot.
 func (service *HTTPRestService) restoreNetworkState() error {
-	logger.Printf("[Azure CNS] Enter Restoring Network State")
+	service.log().Info("[Azure CNS] Enter Restoring Network State")
 
 	if service.store == nil {
-		logger.Printf("[Azure CNS] Store is not initialized, nothing to restore for network state.")
+		service.log().Info("[Azure CNS] Store is not initialized, nothing to restore for network state.")
 		return nil
 	}
 
 	if !service.store.Exists() {
-		logger.Printf("[Azure CNS] Store does not exist, nothing to restore for network state.")
+		service.log().Info("[Azure CNS] Store does not exist, nothing to restore for network state.")
 		return nil
 	}
 
@@ -731,11 +731,11 @@ func (service *HTTPRestService) restoreNetworkState() error {
 	modTime, err := service.store.GetModificationTime()
 
 	if err == nil {
-		logger.Printf("[Azure CNS] Store timestamp is %v.", modTime)
+		service.log().Sugar().Infof("[Azure CNS] Store timestamp is %v.", modTime)
 		p := platform.NewExecClient(nil)
 		rebootTime, err := p.GetLastRebootTime()
 		if err == nil && rebootTime.After(modTime) {
-			logger.Printf("[Azure CNS] reboot time %v mod time %v", rebootTime, modTime)
+			service.log().Sugar().Infof("[Azure CNS] reboot time %v mod time %v", rebootTime, modTime)
 			rebooted = true
 		}
 	}
@@ -744,7 +744,7 @@ func (service *HTTPRestService) restoreNetworkState() error {
 		for _, nwInfo := range service.state.Networks {
 			enableSnat := true
 
-			logger.Printf("[Azure CNS] Restore nwinfo %v", nwInfo)
+			service.log().Sugar().Infof("[Azure CNS] Restore nwinfo %v", nwInfo)
 
 			if nwInfo.Options != nil {
 				if _, ok := nwInfo.Options[dockerclient.OptDisableSnat]; ok {
@@ -755,7 +755,7 @@ func (service *HTTPRestService) restoreNetworkState() error {
 			if enableSnat {
 				err := platform.SetOutboundSNAT(nwInfo.NicInfo.Subnet)
 				if err != nil {
-					logger.Printf("[Azure CNS] Error setting up SNAT outbound rule %v", err)
+					service.log().Sugar().Infof("[Azure CNS] Error setting up SNAT outbound rule %v", err)
 					return err
 				}
 			}
@@ -793,7 +793,7 @@ func (service *HTTPRestService) attachOrDetachHelper(req cns.ConfigureContainerN
 				defer cancel()
 				ncVersionListResp, err := service.nma.GetNCVersionList(ctx)
 				if err != nil {
-					logger.Errorf("failed to get nc version list from nmagent")
+					service.log().Error("failed to get nc version list from nmagent")
 					return cns.Response{
 						ReturnCode: types.NmAgentInternalServerError,
 						Message:    err.Error(),
@@ -891,7 +891,7 @@ func (service *HTTPRestService) areNCsPresent() bool {
 	return true
 }
 
-func logNCSnapshot(createNetworkContainerRequest cns.CreateNetworkContainerRequest) {
+func (service *HTTPRestService) logNCSnapshot(createNetworkContainerRequest cns.CreateNetworkContainerRequest) {
 	aiEvent := aitelemetry.Event{
 		EventName:  logger.CnsNCSnapshotEventStr,
 		Properties: make(map[string]string),
@@ -910,16 +910,16 @@ func logNCSnapshot(createNetworkContainerRequest cns.CreateNetworkContainerReque
 
 	// TODO - Add for SecondaryIPs (Task: https://msazure.visualstudio.com/One/_workitems/edit/7711831)
 
-	logger.LogEvent(aiEvent)
+	service.telemetry.TrackEvent(aiEvent)
 }
 
 // Sends network container snapshots to App Insights telemetry.
 func (service *HTTPRestService) logNCSnapshots() {
 	for _, ncStatus := range service.state.ContainerStatus {
-		logNCSnapshot(ncStatus.CreateNetworkContainerRequest)
+		service.logNCSnapshot(ncStatus.CreateNetworkContainerRequest)
 	}
 
-	logger.Printf("[Azure CNS] Logging periodic NC snapshots. NC Count %d", len(service.state.ContainerStatus))
+	service.log().Sugar().Infof("[Azure CNS] Logging periodic NC snapshots. NC Count %d", len(service.state.ContainerStatus))
 }
 
 // Sets up periodic timer for sending network container snapshots
@@ -1022,7 +1022,7 @@ func (service *HTTPRestService) isNCWaitingForUpdate(ncVersion, ncid string, ncV
 	if ok {
 		if ncStatus.VfpUpdateComplete &&
 			(ncStatus.CreateNetworkContainerRequest.Version == ncVersion) {
-			logger.Printf("[Azure CNS] Network container: %s, version: %s has VFP programming already completed", ncid, ncVersion)
+			service.log().Sugar().Infof("[Azure CNS] Network container: %s, version: %s has VFP programming already completed", ncid, ncVersion)
 			return false, types.NetworkContainerVfpProgramCheckSkipped, ""
 		}
 	}
@@ -1030,7 +1030,7 @@ func (service *HTTPRestService) isNCWaitingForUpdate(ncVersion, ncid string, ncV
 	ncTargetVersion, err := strconv.Atoi(ncVersion)
 	if err != nil {
 		// NMA doesn't have this NC version in string type, bail out
-		logger.Printf("[Azure CNS] NC %s version %v from NMAgent NC version list is not string "+
+		service.log().Sugar().Infof("[Azure CNS] NC %s version %v from NMAgent NC version list is not string "+
 			"Skipping GetNCVersionStatus check from NMAgent", ncVersion, ncid)
 		return true, types.NetworkContainerVfpProgramPending, ""
 	}
@@ -1040,7 +1040,7 @@ func (service *HTTPRestService) isNCWaitingForUpdate(ncVersion, ncid string, ncV
 	nmaProgrammedNCVersionStr, ok := ncVersionList[strings.TrimPrefix(lowerCaseNCGuid(ncid), cns.SwiftPrefix)]
 	if !ok {
 		// NMA doesn't have this NC that we need programmed yet, bail out
-		logger.Printf("[Azure CNS] Failed to get NC %s doesn't exist in NMAgent NC version list "+
+		service.log().Sugar().Infof("[Azure CNS] Failed to get NC %s doesn't exist in NMAgent NC version list "+
 			"Skipping GetNCVersionStatus check from NMAgent", ncid)
 		return true, types.NetworkContainerVfpProgramPending, ""
 	}
@@ -1052,7 +1052,7 @@ func (service *HTTPRestService) isNCWaitingForUpdate(ncVersion, ncid string, ncV
 		// values appear to be exclusively integers. Nevertheless, NMAgent is
 		// allowed to make this parameter anything (by contract), so we should
 		// defend against it by erroring appropriately:
-		logger.Printf("[Azure CNS] Failed to get NC version status from NMAgent with error: %+v. "+
+		service.log().Sugar().Infof("[Azure CNS] Failed to get NC version status from NMAgent with error: %+v. "+
 			"Skipping GetNCVersionStatus check from NMAgent", err)
 		return true, types.NetworkContainerVfpProgramCheckSkipped, ""
 	}
@@ -1064,13 +1064,13 @@ func (service *HTTPRestService) isNCWaitingForUpdate(ncVersion, ncid string, ncV
 	}
 
 	msg := "Vfp programming complete"
-	logger.Printf("[Azure CNS] Vfp programming complete for NC: %s with version: %d", ncid, ncTargetVersion)
+	service.log().Sugar().Infof("[Azure CNS] Vfp programming complete for NC: %s with version: %d", ncid, ncTargetVersion)
 	return false, types.NetworkContainerVfpProgramComplete, msg
 }
 
 // handleGetNetworkContainers returns all NCs in CNS
 func (service *HTTPRestService) handleGetNetworkContainers(w http.ResponseWriter) {
-	logger.Printf("[Azure CNS] handleGetNetworkContainers")
+	service.log().Info("[Azure CNS] handleGetNetworkContainers")
 	service.RLock()
 	networkContainers := make([]cns.GetNetworkContainerResponse, len(service.state.ContainerStatus))
 	i := 0
@@ -1101,15 +1101,15 @@ func (service *HTTPRestService) handleGetNetworkContainers(w http.ResponseWriter
 		},
 	}
 	err := acn.Encode(w, &response)
-	logger.Response(service.Name, response, response.Response.ReturnCode, err)
+	service.logResponse(service.Name, nil, response, response.Response.ReturnCode, err)
 }
 
 // handlePostNetworkContainers stores all the NCs (from the request that client sent) into CNS's state file
 func (service *HTTPRestService) handlePostNetworkContainers(w http.ResponseWriter, r *http.Request) {
-	logger.Printf("[Azure CNS] handlePostNetworkContainers")
+	service.log().Info("[Azure CNS] handlePostNetworkContainers")
 	var req cns.PostNetworkContainersRequest
 	err := acn.Decode(w, r, &req)
-	logger.Request(service.Name, &req, err)
+	service.logRequest(service.Name, &req, err)
 	if err != nil {
 		response := cns.PostNetworkContainersResponse{
 			Response: cns.Response{
@@ -1118,11 +1118,11 @@ func (service *HTTPRestService) handlePostNetworkContainers(w http.ResponseWrite
 			},
 		}
 		err = acn.Encode(w, &response)
-		logger.Response(service.Name, response, response.Response.ReturnCode, err)
+		service.logResponse(service.Name, nil, response, response.Response.ReturnCode, err)
 		return
 	}
 	if err := req.Validate(); err != nil { //nolint:govet // shadow okay
-		logger.Errorf("[Azure CNS] handlePostNetworkContainers failed with error: %s", err.Error())
+		service.log().Sugar().Errorf("[Azure CNS] handlePostNetworkContainers failed with error: %s", err.Error())
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
@@ -1132,7 +1132,7 @@ func (service *HTTPRestService) handlePostNetworkContainers(w http.ResponseWrite
 		Response: createNCsResp,
 	}
 	err = acn.Encode(w, &response)
-	logger.Response(service.Name, response, response.Response.ReturnCode, err)
+	service.logResponse(service.Name, nil, response, response.Response.ReturnCode, err)
 }
 
 func (service *HTTPRestService) createNetworkContainers(createNetworkContainerRequests []cns.CreateNetworkContainerRequest) cns.Response {
@@ -1158,7 +1158,7 @@ func (service *HTTPRestService) createNetworkContainers(createNetworkContainerRe
 				Message:    saveNcReturnMessage,
 			}
 		}
-		logNCSnapshot(createNcReq)
+		service.logNCSnapshot(createNcReq)
 	}
 
 	return cns.Response{
@@ -1170,7 +1170,7 @@ func (service *HTTPRestService) createNetworkContainers(createNetworkContainerRe
 // setResponse encodes the http response
 func (service *HTTPRestService) setResponse(w http.ResponseWriter, returnCode types.ResponseCode, response interface{}) {
 	serviceErr := acn.Encode(w, &response)
-	logger.Response(service.Name, response, returnCode, serviceErr)
+	service.logResponse(service.Name, nil, response, returnCode, serviceErr)
 }
 
 // ncList contains comma-separated list of unique NCs

@@ -8,9 +8,9 @@ import (
 
 	"github.com/Azure/azure-container-networking/cns"
 	"github.com/Azure/azure-container-networking/cns/fakes"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/crd/nodenetworkconfig/api/v1alpha"
 	"github.com/stretchr/testify/assert"
+	"go.uber.org/zap"
 )
 
 type fakeNodeNetworkConfigUpdater struct {
@@ -53,7 +53,6 @@ type testState struct {
 }
 
 func initFakes(state testState, nnccli nodeNetworkConfigSpecUpdater) (*fakes.HTTPServiceFake, *fakes.RequestControllerFake, *Monitor) {
-	logger.InitLogger("testlogs", 0, 0, "./")
 
 	scalarUnits := v1alpha.Scaler{
 		BatchSize:               state.batch,
@@ -80,10 +79,10 @@ func initFakes(state testState, nnccli nodeNetworkConfigSpecUpdater) (*fakes.HTT
 	}
 	fakecns.PoolMonitor = &directUpdatePoolMonitor{m: poolmonitor}
 	if err := fakecns.SetNumberOfAssignedIPs(state.assigned); err != nil {
-		logger.Printf("%s", err)
+		zap.S().Infof("%s", err)
 	}
 	if _, err := fakecns.MarkIPAsPendingRelease(int(state.pendingRelease)); err != nil {
-		logger.Printf("%s", err)
+		zap.S().Infof("%s", err)
 	}
 
 	return fakecns, fakerc, poolmonitor

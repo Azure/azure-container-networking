@@ -38,7 +38,7 @@ function npm-image {
 function cns-image {
     $env:ACN_PACKAGE_PATH = "github.com/Azure/azure-container-networking"
     $env:CNS_AI_ID = "ce672799-8f08-4235-8c12-08563dc2acef"
-    $env:CNS_AI_PATH = "$env:ACN_PACKAGE_PATH/cns/logger.aiMetadata"
+    $env:CNS_AI_PATH = "$env:ACN_PACKAGE_PATH/cns/logger/v2.aiMetadata"
 
     if ($null -eq $env:VERSION) { $env:VERSION = $args[0] } 
     docker build `

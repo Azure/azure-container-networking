@@ -25,7 +25,6 @@ import (
 	"github.com/Azure/azure-container-networking/cns/common"
 	"github.com/Azure/azure-container-networking/cns/configuration"
 	"github.com/Azure/azure-container-networking/cns/fakes"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/types"
 	acncommon "github.com/Azure/azure-container-networking/common"
 	"github.com/Azure/azure-container-networking/nmagent"
@@ -34,6 +33,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 )
 
 const (
@@ -176,7 +176,6 @@ func nmagentHandler(w http.ResponseWriter, r *http.Request) {
 // Wraps the test run with service setup and teardown.
 func TestMain(m *testing.M) {
 	var err error
-	logger.InitLogger("testlogs", 0, 0, "./")
 
 	// Create the service. If CRD channel mode is needed, then at the start of the test,
 	// it can stop the service (service.Stop), invoke startService again with new ServiceConfig (with CRD mode)
@@ -2493,7 +2492,7 @@ func TestGetHomeAz_UnsupportedHttpMethod(t *testing.T) {
 	if err != nil && getHomeAzResponse.Response.ReturnCode != types.UnsupportedVerb {
 		t.Errorf("GetHomeAz not failing to unsupported http method with response %+v", getHomeAzResponse)
 	}
-	logger.Printf("GetHomeAz Responded with %+v\n", getHomeAzResponse)
+	zap.S().Infof("GetHomeAz Responded with %+v\n", getHomeAzResponse)
 }
 
 func TestCreateHostNCApipaEndpointEnabledByDefault(t *testing.T) {
@@ -2968,7 +2967,7 @@ func startService(serviceConfig common.ServiceConfig, _ configuration.CNSConfig)
 	// Create the key value fileStore.
 	fileStore, err := store.NewJsonFileStore(cnsJsonFileName, processlock.NewMockFileLock(false), nil)
 	if err != nil {
-		logger.Errorf("Failed to create store file: %s, due to error %v\n", cnsJsonFileName, err)
+		zap.S().Errorf("Failed to create store file: %s, due to error %v\n", cnsJsonFileName, err)
 		return err
 	}
 	config.Store = fileStore
@@ -2989,19 +2988,19 @@ func startService(serviceConfig common.ServiceConfig, _ configuration.CNSConfig)
 		for idx := range svc.state.ContainerStatus {
 			hostVersion, err := strconv.Atoi(svc.state.ContainerStatus[idx].HostVersion) //nolint:govet // intentional shadowing
 			if err != nil {
-				logger.Errorf("Received err when change containerstatus.HostVersion %s to int, err msg %v", svc.state.ContainerStatus[idx].HostVersion, err)
+				zap.S().Errorf("Received err when change containerstatus.HostVersion %s to int, err msg %v", svc.state.ContainerStatus[idx].HostVersion, err)
 				continue
 			}
 			dncNcVersion, err := strconv.Atoi(svc.state.ContainerStatus[idx].CreateNetworkContainerRequest.Version)
 			if err != nil {
-				logger.Errorf("Received err when change nc version %s in containerstatus to int, err msg %v", svc.state.ContainerStatus[idx].CreateNetworkContainerRequest.Version, err)
+				zap.S().Errorf("Received err when change nc version %s in containerstatus to int, err msg %v", svc.state.ContainerStatus[idx].CreateNetworkContainerRequest.Version, err)
 				continue
 			}
 			// host NC version is the NC version from NMAgent, if it's smaller than NC version from DNC, then append it to indicate it needs update.
 			if hostVersion < dncNcVersion {
 				hostVersionNeedsUpdateContainers = append(hostVersionNeedsUpdateContainers, svc.state.ContainerStatus[idx].ID)
 			} else if hostVersion > dncNcVersion {
-				logger.Errorf("NC version from NMAgent is larger than DNC, NC version from NMAgent is %d, NC version from DNC is %d", hostVersion, dncNcVersion)
+				zap.S().Errorf("NC version from NMAgent is larger than DNC, NC version from NMAgent is %d, NC version from DNC is %d", hostVersion, dncNcVersion)
 			}
 		}
 		resp := nmagent.NCVersionList{
@@ -3023,18 +3022,18 @@ func startService(serviceConfig common.ServiceConfig, _ configuration.CNSConfig)
 
 		err = service.Init(&config)
 		if err != nil {
-			logger.Errorf("Failed to Init CNS, err:%v.\n", err)
+			zap.S().Errorf("Failed to Init CNS, err:%v.\n", err)
 			return err
 		}
 
 		err = service.Start(&config)
 		if err != nil {
-			logger.Errorf("Failed to start CNS, err:%v.\n", err)
+			zap.S().Errorf("Failed to start CNS, err:%v.\n", err)
 			return err
 		}
 
 		if _, err := os.Stat(cnsJsonFileName); err == nil || !os.IsNotExist(err) {
-			logger.Errorf("Failed to remove empty CNS state file: %s, err:%v", cnsJsonFileName, err)
+			zap.S().Errorf("Failed to remove empty CNS state file: %s, err:%v", cnsJsonFileName, err)
 			return err
 		}
 	}

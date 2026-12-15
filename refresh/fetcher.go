@@ -59,7 +59,7 @@ func (f *Fetcher[T]) Start(ctx context.Context) {
 		// do an initial fetch
 		res, err := f.fetchFunc(ctx)
 		if err != nil {
-			f.logger.Printf("Error invoking fetch: %v", err)
+			f.logger.Infof("Error invoking fetch: %v", err)
 		}
 
 		f.cache = res
@@ -78,7 +78,7 @@ func (f *Fetcher[T]) Start(ctx context.Context) {
 		for {
 			select {
 			case <-ctx.Done():
-				f.logger.Printf("Fetcher stopped")
+				f.logger.Infof("Fetcher stopped")
 				return
 			case <-f.ticker.C():
 				result, err := f.fetchFunc(ctx)
@@ -87,7 +87,7 @@ func (f *Fetcher[T]) Start(ctx context.Context) {
 				} else {
 					if result.Equal(f.cache) {
 						f.updateFetchIntervalForNoObservedDiff()
-						f.logger.Printf("No diff observed in fetch, not invoking the consumer")
+						f.logger.Infof("No diff observed in fetch, not invoking the consumer")
 					} else {
 						f.cache = result
 						f.updateFetchIntervalForObservedDiff()

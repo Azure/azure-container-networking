@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/Azure/azure-container-networking/cns"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/nodesubnet"
 	"github.com/Azure/azure-container-networking/cns/types"
 	"github.com/Azure/azure-container-networking/common"
@@ -44,7 +43,7 @@ func (service *HTTPRestService) SetNodeOrchestrator(r *cns.SetOrchestratorTypeRe
 }
 
 func (service *HTTPRestService) SyncNodeStatus(dncEP, infraVnet, nodeID string, contextFromCNI json.RawMessage) (returnCode types.ResponseCode, errStr string) {
-	logger.Printf("[Azure CNS] SyncNodeStatus")
+	service.log().Info("[Azure CNS] SyncNodeStatus")
 	var (
 		resp             *http.Response
 		nodeInfoResponse cns.NodeInfoResponse
@@ -69,7 +68,7 @@ func (service *HTTPRestService) SyncNodeStatus(dncEP, infraVnet, nodeID string, 
 	if err != nil {
 		returnCode = types.UnexpectedError
 		errStr = fmt.Sprintf("[Azure-CNS] Failed to sync node with error: %+v", err)
-		logger.Errorf("%s", errStr) //nolint:staticcheck // will migrate to logger/v2
+		service.log().Sugar().Errorf("%s", errStr)
 		return
 	}
 
@@ -99,7 +98,7 @@ func (service *HTTPRestService) SyncNodeStatus(dncEP, infraVnet, nodeID string, 
 	ncVersionListResp, err := service.nma.GetNCVersionList(ctx)
 	if err != nil {
 		skipNCVersionCheck = true
-		logger.Errorf("failed to get nc version list from nmagent")
+		service.log().Error("failed to get nc version list from nmagent")
 	}
 
 	if !skipNCVersionCheck {
@@ -114,11 +113,11 @@ func (service *HTTPRestService) SyncNodeStatus(dncEP, infraVnet, nodeID string, 
 
 			body, err = json.Marshal(ncsToBeAdded[ncid])
 			if err != nil {
-				logger.Errorf("[Azure-CNS] Failed to marshal nc with nc id %s and content %v", ncid, ncsToBeAdded[ncid])
+				service.log().Sugar().Errorf("[Azure-CNS] Failed to marshal nc with nc id %s and content %v", ncid, ncsToBeAdded[ncid])
 			}
 			req, err = http.NewRequestWithContext(ctx, http.MethodPost, "", bytes.NewBuffer(body))
 			if err != nil {
-				logger.Errorf("[Azure CNS] Error received while creating http POST request for nc %v", ncsToBeAdded[ncid])
+				service.log().Sugar().Errorf("[Azure CNS] Error received while creating http POST request for nc %v", ncsToBeAdded[ncid])
 			}
 			req.Header.Set(common.ContentType, common.JsonContent)
 
@@ -153,7 +152,7 @@ func (service *HTTPRestService) SyncNodeStatus(dncEP, infraVnet, nodeID string, 
 			req.Header.Set(common.JsonContent, common.JsonContent)
 			service.deleteNetworkContainer(httptest.NewRecorder(), req)
 		} else {
-			logger.Errorf("[Azure-CNS] Failed to delete NC request to sync state: %s", err.Error())
+			service.log().Sugar().Errorf("[Azure-CNS] Failed to delete NC request to sync state: %s", err.Error())
 		}
 	}
 	return
@@ -173,7 +172,7 @@ func (service *HTTPRestService) SyncHostNCVersion(ctx context.Context, channelMo
 		go service.MustGenerateCNIConflistOnce()
 	}
 	if err != nil {
-		logger.Errorf("sync host error %v", err)
+		service.log().Sugar().Errorf("sync host error %v", err)
 	}
 	syncHostNCVersionCount.WithLabelValues(strconv.FormatBool(err == nil)).Inc()
 	syncHostNCVersionLatency.WithLabelValues(strconv.FormatBool(err == nil)).Observe(time.Since(start).Seconds())
@@ -192,19 +191,19 @@ func (service *HTTPRestService) syncHostNCVersion(ctx context.Context, channelMo
 		// Will open a separate PR to convert all the NC version related variable to int. Change from string to int is a pain.
 		localNCVersion, err := strconv.Atoi(service.state.ContainerStatus[idx].HostVersion)
 		if err != nil {
-			logger.Errorf("Received err when change containerstatus.HostVersion %s to int, err msg %v", service.state.ContainerStatus[idx].HostVersion, err)
+			service.log().Sugar().Errorf("Received err when change containerstatus.HostVersion %s to int, err msg %v", service.state.ContainerStatus[idx].HostVersion, err)
 			continue
 		}
 		dncNCVersion, err := strconv.Atoi(service.state.ContainerStatus[idx].CreateNetworkContainerRequest.Version)
 		if err != nil {
-			logger.Errorf("Received err when change nc version %s in containerstatus to int, err msg %v", service.state.ContainerStatus[idx].CreateNetworkContainerRequest.Version, err)
+			service.log().Sugar().Errorf("Received err when change nc version %s in containerstatus to int, err msg %v", service.state.ContainerStatus[idx].CreateNetworkContainerRequest.Version, err)
 			continue
 		}
 		// host NC version is the NC version from NMAgent, if it's smaller than NC version from DNC, then append it to indicate it needs update.
 		if localNCVersion < dncNCVersion {
 			outdatedNCs[service.state.ContainerStatus[idx].ID] = struct{}{}
 		} else if localNCVersion > dncNCVersion {
-			logger.Errorf("NC version from NMAgent is larger than DNC, NC version from NMAgent is %d, NC version from DNC is %d", localNCVersion, dncNCVersion)
+			service.log().Sugar().Errorf("NC version from NMAgent is larger than DNC, NC version from NMAgent is %d, NC version from DNC is %d", localNCVersion, dncNCVersion)
 		}
 
 		if localNCVersion > -1 {
@@ -241,8 +240,8 @@ func (service *HTTPRestService) syncHostNCVersion(ctx context.Context, channelMo
 		if _, exists := nmaProgrammedNCs[ncID]; !exists {
 			nmaProgrammedNCs[strings.ToLower(ncID)] = version
 		} else {
-			//nolint:staticcheck // SA1019: suppress deprecated logger.Warnf usage. Todo: legacy logger usage is consistent in cns repo. Migrates when all logger usage is migrated
-			logger.Warnf("NC %s exists in both NMA and IMDS responses, which is not expected", ncID)
+
+			service.log().Sugar().Warnf("NC %s exists in both NMA and IMDS responses, which is not expected", ncID)
 		}
 	}
 	hasNC.Set(float64(len(nmaProgrammedNCs)))
@@ -254,7 +253,7 @@ func (service *HTTPRestService) syncHostNCVersion(ctx context.Context, channelMo
 		}
 		nmaProgrammedNCVersion, err := strconv.Atoi(nmaProgrammedNCVersionStr)
 		if err != nil {
-			logger.Errorf("failed to parse container version of %s: %s", ncID, err)
+			service.log().Sugar().Errorf("failed to parse container version of %s: %s", ncID, err)
 			continue
 		}
 		// Check whether it exist in service state and get the related nc info
@@ -271,21 +270,21 @@ func (service *HTTPRestService) syncHostNCVersion(ctx context.Context, channelMo
 
 		localNCVersion, err := strconv.Atoi(ncInfo.HostVersion)
 		if err != nil {
-			logger.Errorf("failed to parse host nc version string %s: %s", ncInfo.HostVersion, err)
+			service.log().Sugar().Errorf("failed to parse host nc version string %s: %s", ncInfo.HostVersion, err)
 			continue
 		}
 		if localNCVersion > nmaProgrammedNCVersion {
-			//nolint:staticcheck // SA1019: suppress deprecated logger.Printf usage. Todo: legacy logger usage is consistent in cns repo. Migrates when all logger usage is migrated
-			logger.Errorf("NC version from consolidated sources is decreasing: have %d, got %d", localNCVersion, nmaProgrammedNCVersion)
+
+			service.log().Sugar().Errorf("NC version from consolidated sources is decreasing: have %d, got %d", localNCVersion, nmaProgrammedNCVersion)
 			continue
 		}
 		if channelMode == cns.CRD {
 			service.MarkIpsAsAvailableUntransacted(ncInfo.ID, nmaProgrammedNCVersion)
 		}
-		//nolint:staticcheck // SA1019: suppress deprecated logger.Printf usage. Todo: legacy logger usage is consistent in cns repo. Migrates when all logger usage is migrated
-		logger.Printf("Updating NC %s host version from %s to %s", ncID, ncInfo.HostVersion, nmaProgrammedNCVersionStr)
+
+		service.log().Sugar().Infof("Updating NC %s host version from %s to %s", ncID, ncInfo.HostVersion, nmaProgrammedNCVersionStr)
 		ncInfo.HostVersion = nmaProgrammedNCVersionStr
-		logger.Printf("Updated NC %s host version to %s", ncID, ncInfo.HostVersion)
+		service.log().Sugar().Infof("Updated NC %s host version to %s", ncID, ncInfo.HostVersion)
 		service.state.ContainerStatus[ncID] = ncInfo
 		// if we successfully updated the NC, pop it from the needs update set.
 		delete(outdatedNCs, ncID)
@@ -333,7 +332,7 @@ func (service *HTTPRestService) ReconcileIPAssignment(podInfoByIP map[string]cns
 
 	podKeyToPodIPs, err := newPodKeyToPodIPsMap(podInfoByIP)
 	if err != nil {
-		logger.Errorf("could not transform pods indexed by IP address to pod IPs indexed by interface: %v", err)
+		service.log().Sugar().Errorf("could not transform pods indexed by IP address to pod IPs indexed by interface: %v", err)
 		return types.UnexpectedError
 	}
 
@@ -359,7 +358,7 @@ func (service *HTTPRestService) ReconcileIPAssignment(podInfoByIP map[string]cns
 			} else {
 				// it might still be possible to see host networking pods here (where ips are not from ncs) if we are restoring using the kube podinfo provider
 				// todo: once kube podinfo provider reconcile flow is removed, this line will not be necessary/should be removed.
-				logger.Errorf("ip %s assigned to pod %+v but not found in any nc", ip, podIPs)
+				service.log().Sugar().Errorf("ip %s assigned to pod %+v but not found in any nc", ip, podIPs)
 			}
 		}
 
@@ -370,7 +369,7 @@ func (service *HTTPRestService) ReconcileIPAssignment(podInfoByIP map[string]cns
 
 		jsonContext, err := podIPs.OrchestratorContext()
 		if err != nil {
-			logger.Errorf("Failed to marshal KubernetesPodInfo, error: %v", err)
+			service.log().Sugar().Errorf("Failed to marshal KubernetesPodInfo, error: %v", err)
 			return types.UnexpectedError
 		}
 
@@ -382,8 +381,8 @@ func (service *HTTPRestService) ReconcileIPAssignment(podInfoByIP map[string]cns
 		}
 
 		if _, err := requestIPConfigsHelper(service, ipconfigsRequest); err != nil {
-			//nolint:staticcheck // SA1019: suppress deprecated logger.Printf usage. Todo: legacy logger usage is consistent in cns repo. Migrates when all logger usage is migrated
-			logger.Errorf("requestIPConfigsHelper failed for pod key %s, podInfo %+v, ncIDs %v, error: %v", podKey, podIPs, ncIDs, err)
+
+			service.log().Sugar().Errorf("requestIPConfigsHelper failed for pod key %s, podInfo %+v, ncIDs %v, error: %v", podKey, podIPs, ncIDs, err)
 			return types.FailedToAllocateIPConfig
 		}
 	}
@@ -403,10 +402,10 @@ func (service *HTTPRestService) CreateNCs(ncReqs []*cns.CreateNetworkContainerRe
 }
 
 func (service *HTTPRestService) ReconcileIPAMStateForSwift(ncReqs []*cns.CreateNetworkContainerRequest, podInfoByIP map[string]cns.PodInfo, nnc *v1alpha.NodeNetworkConfig) types.ResponseCode {
-	logger.Printf("Reconciling CNS IPAM state with nc requests: [%+v], PodInfo [%+v], NNC: [%+v]", ncReqs, podInfoByIP, nnc)
+	service.log().Sugar().Infof("Reconciling CNS IPAM state with nc requests: [%+v], PodInfo [%+v], NNC: [%+v]", ncReqs, podInfoByIP, nnc)
 	// if no nc reqs, there is no CRD state yet
 	if len(ncReqs) == 0 {
-		logger.Printf("CNS starting with no NC state, podInfoMap count %d", len(podInfoByIP))
+		service.log().Sugar().Infof("CNS starting with no NC state, podInfoMap count %d", len(podInfoByIP))
 		return types.Success
 	}
 
@@ -420,14 +419,14 @@ func (service *HTTPRestService) ReconcileIPAMStateForSwift(ncReqs []*cns.CreateN
 		return returnCode
 	}
 
-	logger.Debugf("ncReqs created successfully, now save IPs")
+	service.log().Debug("ncReqs created successfully, now save IPs")
 	// now reconcile IPAM state.
 	if returnCode := service.ReconcileIPAssignment(podInfoByIP, ncReqs); returnCode != types.Success {
 		return returnCode
 	}
 
 	if err := service.MarkExistingIPsAsPendingRelease(nnc.Spec.IPsNotInUse); err != nil {
-		logger.Errorf("[Azure CNS] Error. Failed to mark IPs as pending %v", nnc.Spec.IPsNotInUse)
+		service.log().Sugar().Errorf("[Azure CNS] Error. Failed to mark IPs as pending %v", nnc.Spec.IPsNotInUse)
 		return types.UnexpectedError
 	}
 
@@ -437,10 +436,10 @@ func (service *HTTPRestService) ReconcileIPAMStateForSwift(ncReqs []*cns.CreateN
 // todo: there is some redundancy between this funcation and ReconcileIPAMStateForNodeSubnet. The difference is that this one
 // doesn't include the NNC parameter. We may want to unify the common parts.
 func (service *HTTPRestService) ReconcileIPAMStateForNodeSubnet(ncReqs []*cns.CreateNetworkContainerRequest, podInfoByIP map[string]cns.PodInfo) types.ResponseCode {
-	logger.Printf("Reconciling CNS IPAM state with nc requests: [%+v], PodInfo [%+v]", ncReqs, podInfoByIP)
+	service.log().Sugar().Infof("Reconciling CNS IPAM state with nc requests: [%+v], PodInfo [%+v]", ncReqs, podInfoByIP)
 
 	if len(ncReqs) != 1 {
-		logger.Errorf("Nodesubnet should always have 1 NC to hold secondary IPs")
+		service.log().Error("Nodesubnet should always have 1 NC to hold secondary IPs")
 		return types.NetworkContainerNotSpecified
 	}
 
@@ -449,7 +448,7 @@ func (service *HTTPRestService) ReconcileIPAMStateForNodeSubnet(ncReqs []*cns.Cr
 		return returnCode
 	}
 
-	logger.Debugf("ncReqs created successfully, now save IPs")
+	service.log().Debug("ncReqs created successfully, now save IPs")
 	// now reconcile IPAM state.
 	if returnCode := service.ReconcileIPAssignment(podInfoByIP, ncReqs); returnCode != types.Success {
 		return returnCode
@@ -548,7 +547,7 @@ func (service *HTTPRestService) DeleteNetworkContainerInternal(
 	ncid := req.NetworkContainerid
 	_, exist := service.getNetworkContainerDetails(ncid)
 	if !exist {
-		logger.Printf("network container for id %v doesn't exist", ncid)
+		service.log().Sugar().Infof("network container for id %v doesn't exist", ncid)
 		return types.Success
 	}
 
@@ -596,11 +595,11 @@ func (service *HTTPRestService) MustEnsureNoStaleNCs(validNCIDs []string) {
 			// stale NCs with assigned IPs are an unexpected CNS state which we need to alert on.
 			if assignedIPs, hasAssignedIPs := ncIDToAssignedIPs[ncID]; hasAssignedIPs {
 				msg := fmt.Sprintf("Unexpected state: found stale NC ID %s in CNS state with %d assigned IPs: %+v", ncID, len(assignedIPs), assignedIPs)
-				logger.Errorf("%s", msg) //nolint:staticcheck // will migrate to logger/v2
+				service.log().Sugar().Errorf("%s", msg)
 				panic(msg)
 			}
 
-			logger.Errorf("[Azure CNS] Found stale NC ID %s in CNS state. Removing...", ncID)
+			service.log().Sugar().Errorf("[Azure CNS] Found stale NC ID %s in CNS state. Removing...", ncID)
 			delete(service.state.ContainerStatus, ncID)
 			// Remove the stale NC's unassigned pool IPs so that another NC can reuse their IPs and IP IDs.
 			for ipID := range service.PodIPConfigState {
@@ -642,7 +641,7 @@ func (service *HTTPRestService) CreateOrUpdateNetworkContainersInternal(goals []
 
 	returnCode, returnMessage := service.saveNetworkContainerGoalStates(goals)
 	if returnCode != types.Success {
-		logger.Errorf("%s", returnMessage) //nolint:staticcheck // will migrate to logger/v2
+		service.log().Sugar().Errorf("%s", returnMessage)
 		return returnCode
 	}
 
@@ -662,7 +661,7 @@ func (service *HTTPRestService) createOrUpdateNetworkContainerInternal(req *cns.
 	// This will Create Or Update the NC state.
 	returnCode, returnMessage := service.saveNetworkContainerGoalStateWithVersionValidation(*req, validateVersion)
 	if returnCode != types.Success {
-		logger.Errorf("%s", returnMessage) //nolint:staticcheck // will migrate to logger/v2
+		service.log().Sugar().Errorf("%s", returnMessage)
 		return returnCode
 	}
 
@@ -671,28 +670,28 @@ func (service *HTTPRestService) createOrUpdateNetworkContainerInternal(req *cns.
 
 func (service *HTTPRestService) validateNetworkContainerRequest(req *cns.CreateNetworkContainerRequest) types.ResponseCode {
 	if req.NetworkContainerid == "" {
-		logger.Errorf("[Azure CNS] Error. NetworkContainerid is empty")
+		service.log().Error("[Azure CNS] Error. NetworkContainerid is empty")
 		return types.NetworkContainerNotSpecified
 	}
 
 	// For now only RequestController uses this API which will be initialized only for AKS scenario.
 	// Validate ContainerType is set as Docker
 	if service.state.OrchestratorType != cns.KubernetesCRD && service.state.OrchestratorType != cns.Kubernetes {
-		logger.Errorf("[Azure CNS] Error. Unsupported OrchestratorType: %s", service.state.OrchestratorType)
+		service.log().Sugar().Errorf("[Azure CNS] Error. Unsupported OrchestratorType: %s", service.state.OrchestratorType)
 		return types.UnsupportedOrchestratorType
 	}
 
 	if req.NetworkContainerid == nodesubnet.NodeSubnetNCID {
 		// For NodeSubnet scenarios, Validate PrimaryCA must be empty
 		if req.IPConfiguration.IPSubnet.IPAddress != "" {
-			logger.Errorf("[Azure CNS] Error. PrimaryCA is invalid, NC Req: %v", req)
+			service.log().Sugar().Errorf("[Azure CNS] Error. PrimaryCA is invalid, NC Req: %v", req)
 			return types.InvalidPrimaryIPConfig
 		}
 	} else {
 		// For Swift scenarios, Validate PrimaryCA must never be empty
 		err := validateIPSubnet(req.IPConfiguration.IPSubnet)
 		if err != nil {
-			logger.Errorf("[Azure CNS] Error. PrimaryCA is invalid, NC Req: %v", req)
+			service.log().Sugar().Errorf("[Azure CNS] Error. PrimaryCA is invalid, NC Req: %v", req)
 			return types.InvalidPrimaryIPConfig
 		}
 	}
@@ -701,7 +700,7 @@ func (service *HTTPRestService) validateNetworkContainerRequest(req *cns.CreateN
 	for _, secIPConfig := range req.SecondaryIPConfigs {
 		// Validate Ipconfig
 		if secIPConfig.IPAddress == "" {
-			logger.Errorf("Failed to add IPConfig to state: %+v, empty IPSubnet.IPAddress", secIPConfig)
+			service.log().Sugar().Errorf("Failed to add IPConfig to state: %+v, empty IPSubnet.IPAddress", secIPConfig)
 			return types.InvalidSecondaryIPConfig
 		}
 	}
@@ -716,7 +715,7 @@ func (service *HTTPRestService) validateNetworkContainerRequest(req *cns.CreateN
 				fmt.Sprintf("%s/%d", req.IPConfiguration.IPSubnet.IPAddress, req.IPConfiguration.IPSubnet.PrefixLength),
 				fmt.Sprintf("%s/%d", existingReq.IPConfiguration.IPSubnet.IPAddress, existingReq.IPConfiguration.IPSubnet.PrefixLength))
 			if !isCIDRSuperset {
-				logger.Errorf("[Azure CNS] Error. PrimaryCA is not same, NCId %s, old CA %s/%d, new CA %s/%d", //nolint:staticcheck // Suppress SA1019: logger.Errorf is deprecated
+				service.log().Sugar().Errorf("[Azure CNS] Error. PrimaryCA is not same, NCId %s, old CA %s/%d, new CA %s/%d",
 					req.NetworkContainerid,
 					existingReq.IPConfiguration.IPSubnet.IPAddress,
 					existingReq.IPConfiguration.IPSubnet.PrefixLength,
@@ -732,13 +731,13 @@ func (service *HTTPRestService) validateNetworkContainerRequest(req *cns.CreateN
 
 // finishNetworkContainerUpdate logs the saved NC, publishes IP metrics, and programs SNAT rules when enabled.
 func (service *HTTPRestService) finishNetworkContainerUpdate(req *cns.CreateNetworkContainerRequest) types.ResponseCode {
-	logNCSnapshot(*req)
+	service.logNCSnapshot(*req)
 	service.publishIPStateMetrics()
 
 	if service.Options[common.OptProgramSNATIPTables] == true {
 		returnCode, returnMessage := service.programSNATRules(req)
 		if returnCode != 0 {
-			logger.Errorf("%s", returnMessage) //nolint:staticcheck // will migrate to logger/v2
+			service.log().Sugar().Errorf("%s", returnMessage)
 		}
 		return returnCode
 	}
@@ -753,16 +752,16 @@ func (service *HTTPRestService) SetVFForAccelnetNICs() error {
 func (service *HTTPRestService) isNCDetailsAPIExists(ctx context.Context) bool {
 	versionsResp, err := service.imdsClient.GetIMDSVersions(ctx)
 	if err != nil {
-		//nolint:staticcheck // SA1019: suppress deprecated logger.Printf usage. Todo: legacy logger usage is consistent in cns repo. Migrates when all logger usage is migrated
-		logger.Errorf("Failed to get IMDS versions: %v", err)
+
+		service.log().Sugar().Errorf("Failed to get IMDS versions: %v", err)
 		return false
 	}
 
 	// Check if the expected API version exists in the response
 	for _, version := range versionsResp.APIVersions {
 		if version == expectedIMDSAPIVersion {
-			//nolint:staticcheck // SA1019: suppress deprecated logger.Debugf usage. Todo: legacy logger usage is consistent in cns repo. Migrates when all logger usage is migrated
-			logger.Debugf("IMDS has expected API version")
+
+			service.log().Debug("IMDS has expected API version")
 			return true
 		}
 	}
@@ -773,30 +772,30 @@ func (service *HTTPRestService) isNCDetailsAPIExists(ctx context.Context) bool {
 func (service *HTTPRestService) GetIMDSNCs(ctx context.Context) (map[string]string, error) {
 	imdsClient := service.imdsClient
 	if imdsClient == nil {
-		//nolint:staticcheck // SA1019: suppress deprecated logger.Printf usage. Todo: legacy logger usage is consistent in cns repo. Migrates when all logger usage is migrated
-		logger.Errorf("IMDS client is not available")
+
+		service.log().Error("IMDS client is not available")
 		return make(map[string]string), nil
 	}
 	// Check NC version support
 	if !service.isNCDetailsAPIExists(ctx) {
-		//nolint:staticcheck // SA1019: suppress deprecated logger.Printf usage. Todo: legacy logger usage is consistent in cns repo. Migrates when all logger usage is migrated
-		logger.Errorf("IMDS does not support NC details API")
+
+		service.log().Error("IMDS does not support NC details API")
 		return make(map[string]string), nil
 	}
 
 	// Get all network interfaces from IMDS
 	networkInterfaces, err := imdsClient.GetNetworkInterfaces(ctx)
 	if err != nil {
-		//nolint:staticcheck // SA1019: suppress deprecated logger.Printf usage. Todo: legacy logger usage is consistent in cns repo. Migrates when all logger usage is migrated
-		logger.Errorf("Failed to get network interfaces from IMDS: %v", err)
+
+		service.log().Sugar().Errorf("Failed to get network interfaces from IMDS: %v", err)
 		return make(map[string]string), nil
 	}
 
 	// Build ncs map from the network interfaces
 	ncs := make(map[string]string)
 	for _, iface := range networkInterfaces {
-		//nolint:staticcheck // SA1019: suppress deprecated logger.Debugf usage. Todo: legacy logger usage is consistent in cns repo. Migrates when all logger usage is migrated
-		logger.Debugf("Nc id: %s and mac address: %s from IMDS call", iface.InterfaceCompartmentID, iface.MacAddress.String())
+
+		service.log().Sugar().Debugf("Nc id: %s and mac address: %s from IMDS call", iface.InterfaceCompartmentID, iface.MacAddress.String())
 		// IMDS returns interfaceCompartmentID, as nc id guid has different context on nma. We map these to NC ID
 		ncID := iface.InterfaceCompartmentID
 

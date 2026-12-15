@@ -7,8 +7,25 @@ import (
 	"testing"
 
 	"github.com/Azure/azure-container-networking/cns/configuration"
+	cores "github.com/Azure/azure-container-networking/cns/logger/v2/cores"
 	"github.com/stretchr/testify/require"
 )
+
+func TestTelemetryConfig(t *testing.T) {
+	t.Parallel()
+	cfg := &cores.AppInsightsConfig{IKey: "logger", MaxBatchSize: 100}
+	ts := configuration.TelemetrySettings{TelemetryBatchSizeBytes: 200, TelemetryBatchIntervalInSecs: 9}
+	require.Equal(t, "logger", telemetryConfig(cfg, ts).IKey)
+	ts.AppInsightsInstrumentationKey = "configured"
+	got := telemetryConfig(cfg, ts)
+	require.Equal(t, "configured", got.IKey)
+	require.Equal(t, 100, got.MaxBatchSize)
+	require.Equal(t, 9.0, got.MaxBatchInterval.Seconds())
+	require.Equal(t, "logger", cfg.IKey)
+	require.Equal(t, 200, telemetryConfig(nil, ts).MaxBatchSize)
+	ts.DisableAll = true
+	require.Nil(t, telemetryConfig(cfg, ts))
+}
 
 func TestSelectAIMode(t *testing.T) {
 	tests := []struct {

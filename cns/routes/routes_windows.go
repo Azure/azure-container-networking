@@ -1,6 +1,7 @@
 // Copyright 2017 Microsoft. All rights reserved.
 // MIT License
 
+//go:build windows
 // +build windows
 
 package routes
@@ -11,7 +12,7 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/Azure/azure-container-networking/cns/logger"
+	"go.uber.org/zap"
 )
 
 const (
@@ -20,20 +21,20 @@ const (
 )
 
 func getInterfaceByAddress(address string) (int, error) {
-	logger.Printf("[Azure CNS] getInterfaceByAddress")
+	zap.L().Info("[Azure CNS] getInterfaceByAddress")
 
 	var ifaces []net.Interface
-	logger.Printf("[Azure CNS] Going to obtain interface for address %s", address)
+	zap.S().Infof("[Azure CNS] Going to obtain interface for address %s", address)
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return -1, err
 	}
 
 	for i := 0; i < len(ifaces); i++ {
-		logger.Debugf("[Azure CNS] Going to check interface %v", ifaces[i].Name)
+		zap.S().Debugf("[Azure CNS] Going to check interface %v", ifaces[i].Name)
 		addrs, _ := ifaces[i].Addrs()
 		for _, addr := range addrs {
-			logger.Debugf("[Azure CNS] ipAddress being compared input=%v %v\n",
+			zap.S().Debugf("[Azure CNS] ipAddress being compared input=%v %v\n",
 				address, addr.String())
 			ip := strings.Split(addr.String(), "/")
 			if len(ip) != 2 {
@@ -51,7 +52,7 @@ func getInterfaceByAddress(address string) (int, error) {
 }
 
 func getRoutes() ([]Route, error) {
-	logger.Printf("[Azure CNS] getRoutes")
+	zap.L().Info("[Azure CNS] getRoutes")
 
 	c := exec.Command("cmd", "/C", "route", "print")
 	var routePrintOutput string
@@ -59,9 +60,9 @@ func getRoutes() ([]Route, error) {
 	bytes, err := c.Output()
 	if err == nil {
 		routePrintOutput = string(bytes)
-		logger.Debugf("[Azure CNS] Printing Routing table \n %v\n", routePrintOutput)
+		zap.S().Debugf("[Azure CNS] Printing Routing table \n %v\n", routePrintOutput)
 	} else {
-		logger.Printf("Received error in printing routing table %v", err.Error())
+		zap.S().Infof("Received error in printing routing table %v", err.Error())
 		return nil, err
 	}
 
@@ -73,7 +74,7 @@ func getRoutes() ([]Route, error) {
 	table := tokens[0]
 	routes := strings.Split(table, "\r")
 	routeCount = len(routes)
-	logger.Debugf("[Azure CNS] Recevied route count: %d", routeCount)
+	zap.S().Debugf("[Azure CNS] Recevied route count: %d", routeCount)
 	if routeCount == 0 {
 		return nil, nil
 	}
@@ -85,10 +86,10 @@ func getRoutes() ([]Route, error) {
 		if route != "" {
 			tokens := strings.Fields(route)
 			if len(tokens) != 5 {
-				logger.Printf("[Azure CNS] Ignoring route %s", route)
+				zap.S().Infof("[Azure CNS] Ignoring route %s", route)
 				truncated++
 			} else {
-				logger.Debugf("[Azure CNS] Parsing route: %s %s %s %s %s\n",
+				zap.S().Debugf("[Azure CNS] Parsing route: %s %s %s %s %s\n",
 					tokens[0], tokens[1], tokens[2], tokens[3], tokens[4])
 				rt := Route{
 					destination: tokens[0],
@@ -107,7 +108,7 @@ func getRoutes() ([]Route, error) {
 					localRoutes[cntr] = rt
 					cntr++
 				} else {
-					logger.Printf("[Azure CNS] Error encountered while obtaining index. %v\n", err.Error())
+					zap.S().Infof("[Azure CNS] Error encountered while obtaining index. %v\n", err.Error())
 					truncated++
 				}
 			}
@@ -124,7 +125,7 @@ func getRoutes() ([]Route, error) {
 }
 
 func containsRoute(routes []Route, route Route) (bool, error) {
-	logger.Printf("[Azure CNS] containsRoute")
+	zap.L().Info("[Azure CNS] containsRoute")
 	if routes == nil {
 		return false, nil
 	}
@@ -140,10 +141,10 @@ func containsRoute(routes []Route, route Route) (bool, error) {
 }
 
 func putRoutes(routes []Route) error {
-	logger.Printf("[Azure CNS] putRoutes")
+	zap.L().Info("[Azure CNS] putRoutes")
 
 	var err error
-	logger.Printf("[Azure CNS] Going to get current routes")
+	zap.L().Info("[Azure CNS] Going to get current routes")
 	currentRoutes, err := getRoutes()
 	if err != nil {
 		return err
@@ -163,17 +164,17 @@ func putRoutes(routes []Route) error {
 				"IF",
 				fmt.Sprintf("%d", route.ifaceIndex),
 			}
-			logger.Printf("[Azure CNS] Adding missing route: %v", args)
+			zap.S().Infof("[Azure CNS] Adding missing route: %v", args)
 
 			c := exec.Command("cmd", args...)
 			bytes, err := c.Output()
 			if err == nil {
-				logger.Printf("[Azure CNS] Successfully executed add route: %v\n%v", args, string(bytes))
+				zap.S().Infof("[Azure CNS] Successfully executed add route: %v\n%v", args, string(bytes))
 			} else {
-				logger.Errorf("[Azure CNS] Failed to execute add route: %v\n%v", args, string(bytes))
+				zap.S().Errorf("[Azure CNS] Failed to execute add route: %v\n%v", args, string(bytes))
 			}
 		} else {
-			logger.Printf("[Azure CNS] Route already exists. skipping %+v", route)
+			zap.S().Infof("[Azure CNS] Route already exists. skipping %+v", route)
 		}
 	}
 

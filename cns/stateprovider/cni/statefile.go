@@ -5,8 +5,8 @@ import (
 	"errors"
 	"os"
 
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/platform"
+	"go.uber.org/zap"
 )
 
 // WriteObjectToCNIStatefile checks for a file at the CNI statefile path,
@@ -27,7 +27,7 @@ func writeObjectToFile(filename string) error {
 	fi, err := os.Stat(filename)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			logger.Printf("CNI statefile %s does not exist", filename)
+			zap.S().Infof("CNI statefile %s does not exist", filename)
 			return nil
 		}
 		return err
@@ -37,7 +37,7 @@ func writeObjectToFile(filename string) error {
 		return nil
 	}
 
-	logger.Printf("Writing {} to CNI statefile %s", filename)
+	zap.S().Infof("Writing {} to CNI statefile %s", filename)
 	b, _ := json.Marshal(map[string]string{})
 	return os.WriteFile(filename, b, os.FileMode(0o666))
 }

@@ -5,7 +5,6 @@ import (
 	"net/netip"
 
 	"github.com/Azure/azure-container-networking/cns"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	nodesubnet "github.com/Azure/azure-container-networking/cns/nodesubnet"
 	"github.com/Azure/azure-container-networking/cns/types"
 	"github.com/pkg/errors"
@@ -27,7 +26,7 @@ func (service *HTTPRestService) UpdateIPsForNodeSubnet(secondaryIPs []netip.Addr
 		return errors.Errorf("failed to save fetched ips. code: %d, message %s", code, msg)
 	}
 
-	logger.Debugf("IP change processed successfully")
+	service.log().Debug("IP change processed successfully")
 
 	// saved NC successfully. UpdateIPsForNodeSubnet is called only when IPs are fetched from NMAgent.
 	// We now have IPs to serve IPAM requests. Generate conflist to indicate CNS is ready
@@ -46,13 +45,13 @@ func (service *HTTPRestService) InitializeNodeSubnet(ctx context.Context, podInf
 	service.SetNodeOrchestrator(&orchestrator)
 
 	if podInfoByIPProvider == nil {
-		logger.Printf("PodInfoByIPProvider is nil, this usually means no saved endpoint state. Skipping reconciliation")
+		service.log().Info("PodInfoByIPProvider is nil, this usually means no saved endpoint state. Skipping reconciliation")
 	} else if _, err := nodesubnet.ReconcileInitialCNSState(ctx, service, podInfoByIPProvider); err != nil {
 		return errors.Wrap(err, "reconcile initial CNS state")
 	}
 	// statefile (if any) is reconciled. Initialize the IP fetcher. Start the IP fetcher only after the service is started,
 	// because starting the IP fetcher will generate conflist, which should be done only once we are ready to respond to IPAM requests.
-	service.nodesubnetIPFetcher = nodesubnet.NewIPFetcher(service.nma, service, 0, 0, logger.Log)
+	service.nodesubnetIPFetcher = nodesubnet.NewIPFetcher(service.nma, service, 0, 0, service.log().Sugar())
 
 	return nil
 }

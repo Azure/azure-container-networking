@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"github.com/Azure/azure-container-networking/cns"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/types"
 	"github.com/prometheus/client_golang/prometheus"
+	"go.uber.org/zap"
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
 )
 
@@ -226,7 +226,7 @@ func (a *asyncMetricsRecorder) record() {
 		}
 	}
 
-	logger.Printf("Allocated IPs: %d, Assigned IPs: %d, Available IPs: %d, PendingProgramming IPs: %d, PendingRelease IPs: %d",
+	zap.S().Infof("Allocated IPs: %d, Assigned IPs: %d, Available IPs: %d, PendingProgramming IPs: %d, PendingRelease IPs: %d",
 		state.allocatedIPs,
 		state.assignedIPs,
 		state.availableIPs,

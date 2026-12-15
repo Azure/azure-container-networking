@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/Azure/azure-container-networking/cns"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/restserver"
 	cnstypes "github.com/Azure/azure-container-networking/cns/types"
 	"github.com/Azure/azure-container-networking/crd/nodenetworkconfig/api/v1alpha"
@@ -66,7 +65,6 @@ func (m *mockNCGetter) Get(ctx context.Context, key types.NamespacedName) (*v1al
 }
 
 func TestReconcile(t *testing.T) {
-	logger.InitLogger("", 0, 0, "")
 	tests := []struct {
 		name               string
 		in                 reconcile.Request
@@ -213,7 +211,6 @@ func TestReconcile(t *testing.T) {
 }
 
 func TestReconcileStaleNCs(t *testing.T) {
-	logger.InitLogger("", 0, 0, "")
 
 	cnsClient := mockCNSClient{
 		state:            cnsClientState{reqsByNCID: make(map[string]*cns.CreateNetworkContainerRequest)},
@@ -274,7 +271,6 @@ func TestReconcileStaleNCs(t *testing.T) {
 }
 
 func TestReconcileInitializerRunsOnceOnSuccess(t *testing.T) {
-	logger.InitLogger("", 0, 0, "")
 
 	initializerCalls := 0
 	initializer := func(*v1alpha.NodeNetworkConfig) error {
@@ -305,7 +301,6 @@ func TestReconcileInitializerRunsOnceOnSuccess(t *testing.T) {
 }
 
 func TestReconcileInitializerRetriesAfterFailure(t *testing.T) {
-	logger.InitLogger("", 0, 0, "")
 
 	initializerCalls := 0
 	initializer := func(*v1alpha.NodeNetworkConfig) error {
@@ -347,8 +342,6 @@ func TestReconcileInitializerRetriesAfterFailure(t *testing.T) {
 }
 
 func TestReconcileNotifiesPrefixSink(t *testing.T) {
-	logger.InitLogger("", 0, 0, "") //nolint:staticcheck // the reconciler still logs through the global logger
-
 	cnsClient := mockCNSClient{
 		state:            cnsClientState{reqsByNCID: make(map[string]*cns.CreateNetworkContainerRequest)},
 		createOrUpdateNC: func(*cns.CreateNetworkContainerRequest) cnstypes.ResponseCode { return cnstypes.Success },

@@ -7,11 +7,11 @@ import (
 	"time"
 
 	"github.com/Azure/azure-container-networking/cns"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/types"
 	"github.com/Azure/azure-container-networking/nmagent"
 	"github.com/patrickmn/go-cache"
 	"github.com/pkg/errors"
+	"go.uber.org/zap"
 )
 
 const (
@@ -63,7 +63,7 @@ func (h *NMAgentMonitor) updateRNCSupport(resp cns.GetRNCSupportResponse) {
 		return
 	}
 	h.values.Set(rncSupportCacheKey, resp, cache.NoExpiration)
-	logger.Printf("[NMAgentMonitor] RNC support cache updated: %+v", resp) //nolint:staticcheck // will migrate to logger/v2
+	zap.S().Infof("[NMAgentMonitor] RNC support cache updated: %+v", resp)
 }
 
 // updateCacheValue updates home az cache value
@@ -85,7 +85,7 @@ func (h *NMAgentMonitor) readCacheValue() cns.GetHomeAzResponse {
 
 // Start starts a new thread to refresh the NMAgent cache.
 func (h *NMAgentMonitor) Start() {
-	logger.Printf("[NMAgentMonitor] starting cache refresh") //nolint:staticcheck // will migrate to logger/v2
+	zap.L().Info("[NMAgentMonitor] starting cache refresh")
 	go h.refresh()
 }
 
@@ -207,7 +207,7 @@ func (h *NMAgentMonitor) update(code types.ResponseCode, msg string, homeAzRespo
 
 	// log the response and update the cache if it doesn't match with the current cached value
 	if h.readCacheValue() != resp {
-		logger.Printf("[HomeAzMonitor] updating home az cache value: %+v", resp)
+		zap.S().Infof("[HomeAzMonitor] updating home az cache value: %+v", resp)
 		h.updateCacheValue(resp)
 	}
 }

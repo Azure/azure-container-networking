@@ -3,7 +3,6 @@ package multitenantoperator
 import (
 	"os"
 
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/restserver"
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
@@ -12,7 +11,6 @@ import (
 
 var _ = Describe("multiTenantController", func() {
 	BeforeEach(func() {
-		logger.InitLogger("multiTenantController", 0, 0, "")
 	})
 
 	Context("lifecycle", func() {

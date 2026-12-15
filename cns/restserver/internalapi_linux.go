@@ -7,7 +7,6 @@ import (
 	"strconv"
 
 	"github.com/Azure/azure-container-networking/cns"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/types"
 	"github.com/Azure/azure-container-networking/iptables"
 	"github.com/Azure/azure-container-networking/network/networkutils"
@@ -44,10 +43,10 @@ func (service *HTTPRestService) programSNATRules(req *cns.CreateNetworkContainer
 		err = iptl.Delete(iptables.Nat, iptables.Postrouting, "-j", SWIFTPOSTROUTING)
 		// ignore if command fails
 		if err == nil {
-			logger.Printf("[Azure CNS] Deleted legacy jump to SWIFT-POSTROUTING Chain")
+			service.log().Info("[Azure CNS] Deleted legacy jump to SWIFT-POSTROUTING Chain")
 		}
 	} else {
-		logger.Printf("[Azure CNS] Could not create iptables legacy interface, continuing : %v", err)
+		service.log().Sugar().Infof("[Azure CNS] Could not create iptables legacy interface, continuing : %v", err)
 	}
 
 	ipt, err := service.iptables.GetIPTables()
@@ -60,7 +59,7 @@ func (service *HTTPRestService) programSNATRules(req *cns.CreateNetworkContainer
 		return types.UnexpectedError, fmt.Sprintf("[Azure CNS] Error. Failed to check for existence of SWIFT-POSTROUTING chain: %v", err)
 	}
 	if !chainExist { // create and append chain if it doesn't exist
-		logger.Printf("[Azure CNS] Creating SWIFT-POSTROUTING Chain ...")
+		service.log().Info("[Azure CNS] Creating SWIFT-POSTROUTING Chain ...")
 		err = ipt.NewChain(iptables.Nat, SWIFTPOSTROUTING)
 		if err != nil {
 			return types.FailedToRunIPTableCmd, "[Azure CNS] failed to create SWIFT-POSTROUTING chain : " + err.Error()
@@ -107,7 +106,7 @@ func (service *HTTPRestService) programSNATRules(req *cns.CreateNetworkContainer
 		// Example:
 		// -P POSTROUTING ACCEPT is at swiftRuleIndex 0
 		// -A POSTROUTING -j SWIFT is at swiftRuleIndex 1, and iptables index 1
-		logger.Printf("[Azure CNS] Inserting SWIFT-POSTROUTING Chain at iptables position %d", swiftRuleIndex)
+		service.log().Sugar().Infof("[Azure CNS] Inserting SWIFT-POSTROUTING Chain at iptables position %d", swiftRuleIndex)
 		err = ipt.Insert(iptables.Nat, iptables.Postrouting, swiftRuleIndex, "-j", SWIFTPOSTROUTING)
 		if err != nil {
 			return types.FailedToRunIPTableCmd, "[Azure CNS] failed to insert SWIFT-POSTROUTING chain : " + err.Error()
@@ -154,7 +153,7 @@ func (service *HTTPRestService) programSNATRules(req *cns.CreateNetworkContainer
 		// if rule count doesn't match or not all rules exist, reconcile
 		// add one because there is always a singular starting rule in the chain, in addition to the ones we add
 		if len(currentRules) != len(rules)+1 || !allRulesExist {
-			logger.Printf("[Azure CNS] Reconciling SWIFT-POSTROUTING chain rules to SNAT Azure DNS and IMDS to Host IP")
+			service.log().Info("[Azure CNS] Reconciling SWIFT-POSTROUTING chain rules to SNAT Azure DNS and IMDS to Host IP")
 
 			err = ipt.ClearChain(iptables.Nat, SWIFTPOSTROUTING)
 			if err != nil {
@@ -167,7 +166,7 @@ func (service *HTTPRestService) programSNATRules(req *cns.CreateNetworkContainer
 					return types.FailedToRunIPTableCmd, "[Azure CNS] failed to append rule to SWIFT-POSTROUTING chain : " + err.Error()
 				}
 			}
-			logger.Printf("[Azure CNS] Finished reconciling SWIFT-POSTROUTING chain")
+			service.log().Info("[Azure CNS] Finished reconciling SWIFT-POSTROUTING chain")
 		}
 
 		// we only need to run this code once as the iptable rule applies to all secondary ip configs in the same subnet

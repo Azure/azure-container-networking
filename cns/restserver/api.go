@@ -17,12 +17,12 @@ import (
 
 	"github.com/Azure/azure-container-networking/cns"
 	"github.com/Azure/azure-container-networking/cns/hnsclient"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/types"
 	"github.com/Azure/azure-container-networking/cns/wireserver"
 	"github.com/Azure/azure-container-networking/common"
 	"github.com/Azure/azure-container-networking/nmagent"
 	"github.com/pkg/errors"
+	"go.uber.org/zap"
 )
 
 var (
@@ -45,11 +45,11 @@ const (
 
 // Handles requests to set the environment type.
 func (service *HTTPRestService) setEnvironment(w http.ResponseWriter, r *http.Request) {
-	logger.Printf("[Azure CNS] setEnvironment")
+	service.log().Info("[Azure CNS] setEnvironment")
 
 	var req cns.SetEnvironmentRequest
 	err := common.Decode(w, r, &req)
-	logger.Request(service.Name, &req, err)
+	service.logRequest(service.Name, &req, err)
 
 	if err != nil {
 		return
@@ -57,7 +57,7 @@ func (service *HTTPRestService) setEnvironment(w http.ResponseWriter, r *http.Re
 
 	switch r.Method {
 	case http.MethodPost:
-		logger.Printf("[Azure CNS]  POST received for SetEnvironment.")
+		service.log().Info("[Azure CNS]  POST received for SetEnvironment.")
 		service.state.Location = req.Location
 		service.state.NetworkType = req.NetworkType
 		service.state.Initialized = true
@@ -68,12 +68,12 @@ func (service *HTTPRestService) setEnvironment(w http.ResponseWriter, r *http.Re
 	resp := &cns.Response{ReturnCode: 0}
 	err = common.Encode(w, &resp)
 
-	logger.Response(service.Name, resp, resp.ReturnCode, err)
+	service.logResponse(service.Name, nil, resp, resp.ReturnCode, err)
 }
 
 // Handles CreateNetwork requests.
 func (service *HTTPRestService) createNetwork(w http.ResponseWriter, r *http.Request) {
-	logger.Printf("[Azure CNS] createNetwork")
+	service.log().Info("[Azure CNS] createNetwork")
 
 	var err error
 	var returnCode types.ResponseCode
@@ -82,7 +82,7 @@ func (service *HTTPRestService) createNetwork(w http.ResponseWriter, r *http.Req
 	if service.state.Initialized {
 		var req cns.CreateNetworkRequest
 		err = common.Decode(w, r, &req)
-		logger.Request(service.Name, &req, err)
+		service.logRequest(service.Name, &req, err)
 
 		if err != nil {
 			//nolint:goconst // ignore const string
@@ -101,7 +101,7 @@ func (service *HTTPRestService) createNetwork(w http.ResponseWriter, r *http.Req
 					case "Underlay":
 						switch service.state.Location {
 						case "Azure":
-							logger.Printf("[Azure CNS] Creating network with name %v.", req.NetworkName)
+							service.log().Sugar().Infof("[Azure CNS] Creating network with name %v.", req.NetworkName)
 
 							err = rt.GetRoutingTable()
 							if err != nil {
@@ -109,7 +109,7 @@ func (service *HTTPRestService) createNetwork(w http.ResponseWriter, r *http.Req
 								// This is because restoring routes is a fallback mechanism in case
 								// network driver is not behaving as expected.
 								// The responsibility to restore routes is with network driver.
-								logger.Printf("[Azure CNS] Unable to get routing table from node, %+v.", err.Error())
+								service.log().Sugar().Infof("[Azure CNS] Unable to get routing table from node, %+v.", err.Error())
 							}
 
 							var nicInfo *wireserver.InterfaceInfo
@@ -128,7 +128,7 @@ func (service *HTTPRestService) createNetwork(w http.ResponseWriter, r *http.Req
 
 							err = rt.RestoreRoutingTable()
 							if err != nil {
-								logger.Printf("[Azure CNS] Unable to restore routing table on node, %+v.", err.Error())
+								service.log().Sugar().Infof("[Azure CNS] Unable to restore routing table on node, %+v.", err.Error())
 							}
 
 							networkInfo := &networkInfo{
@@ -149,7 +149,7 @@ func (service *HTTPRestService) createNetwork(w http.ResponseWriter, r *http.Req
 					}
 				} else {
 					returnMessage = fmt.Sprintf("[Azure CNS] Received a request to create an already existing network %v", req.NetworkName)
-					logger.Printf("%s", returnMessage) //nolint:staticcheck // will migrate to logger/v2
+					service.log().Sugar().Infof("%s", returnMessage)
 				}
 
 			default:
@@ -174,18 +174,18 @@ func (service *HTTPRestService) createNetwork(w http.ResponseWriter, r *http.Req
 		service.saveState()
 	}
 
-	logger.Response(service.Name, resp, resp.ReturnCode, err)
+	service.logResponse(service.Name, nil, resp, resp.ReturnCode, err)
 }
 
 // Handles DeleteNetwork requests.
 func (service *HTTPRestService) deleteNetwork(w http.ResponseWriter, r *http.Request) {
-	logger.Printf("[Azure CNS] deleteNetwork")
+	service.log().Info("[Azure CNS] deleteNetwork")
 
 	var req cns.DeleteNetworkRequest
 	var returnCode types.ResponseCode
 	returnMessage := ""
 	err := common.Decode(w, r, &req)
-	logger.Request(service.Name, &req, err)
+	service.logRequest(service.Name, &req, err)
 
 	if err != nil {
 		return
@@ -198,7 +198,7 @@ func (service *HTTPRestService) deleteNetwork(w http.ResponseWriter, r *http.Req
 
 		// Network does exist
 		if err == nil {
-			logger.Printf("[Azure CNS] Deleting network with name %v.", req.NetworkName)
+			service.log().Sugar().Infof("[Azure CNS] Deleting network with name %v.", req.NetworkName)
 			err := dc.DeleteNetwork(req.NetworkName)
 			if err != nil {
 				returnMessage = fmt.Sprintf("[Azure CNS] Error. DeleteNetwork failed %v.", err.Error())
@@ -206,7 +206,7 @@ func (service *HTTPRestService) deleteNetwork(w http.ResponseWriter, r *http.Req
 			}
 		} else {
 			if err == fmt.Errorf("Network not found") {
-				logger.Printf("[Azure CNS] Received a request to delete network that does not exist: %v.", req.NetworkName)
+				service.log().Sugar().Infof("[Azure CNS] Received a request to delete network that does not exist: %v.", req.NetworkName)
 			} else {
 				returnCode = types.UnexpectedError
 				returnMessage = err.Error()
@@ -230,12 +230,12 @@ func (service *HTTPRestService) deleteNetwork(w http.ResponseWriter, r *http.Req
 		service.saveState()
 	}
 
-	logger.Response(service.Name, resp, resp.ReturnCode, err)
+	service.logResponse(service.Name, nil, resp, resp.ReturnCode, err)
 }
 
 // Handles CreateHnsNetwork requests.
 func (service *HTTPRestService) createHnsNetwork(w http.ResponseWriter, r *http.Request) {
-	logger.Printf("[Azure CNS] createHnsNetwork")
+	service.log().Info("[Azure CNS] createHnsNetwork")
 
 	var err error
 	var returnCode types.ResponseCode
@@ -243,7 +243,7 @@ func (service *HTTPRestService) createHnsNetwork(w http.ResponseWriter, r *http.
 
 	var req cns.CreateHnsNetworkRequest
 	err = common.Decode(w, r, &req)
-	logger.Request(service.Name, &req, err)
+	service.logRequest(service.Name, &req, err)
 
 	if err != nil {
 		//nolint:goconst
@@ -281,12 +281,12 @@ func (service *HTTPRestService) createHnsNetwork(w http.ResponseWriter, r *http.
 		service.saveState()
 	}
 
-	logger.Response(service.Name, resp, resp.ReturnCode, err)
+	service.logResponse(service.Name, nil, resp, resp.ReturnCode, err)
 }
 
 // Handles deleteHnsNetwork requests.
 func (service *HTTPRestService) deleteHnsNetwork(w http.ResponseWriter, r *http.Request) {
-	logger.Printf("[Azure CNS] deleteHnsNetwork")
+	service.log().Info("[Azure CNS] deleteHnsNetwork")
 
 	var err error
 	var req cns.DeleteHnsNetworkRequest
@@ -294,7 +294,7 @@ func (service *HTTPRestService) deleteHnsNetwork(w http.ResponseWriter, r *http.
 	returnMessage := ""
 
 	err = common.Decode(w, r, &req)
-	logger.Request(service.Name, &req, err)
+	service.logRequest(service.Name, &req, err)
 
 	if err != nil {
 		//nolint:goconst
@@ -333,13 +333,13 @@ func (service *HTTPRestService) deleteHnsNetwork(w http.ResponseWriter, r *http.
 		service.saveState()
 	}
 
-	logger.Response(service.Name, resp, resp.ReturnCode, err)
+	service.logResponse(service.Name, nil, resp, resp.ReturnCode, err)
 }
 
 // Retrieves the host local ip address. Containers can talk to host using this IP address.
 func (service *HTTPRestService) getHostLocalIP(w http.ResponseWriter, r *http.Request) {
-	logger.Printf("[Azure CNS] getHostLocalIP")
-	logger.Request(service.Name, "getHostLocalIP", nil)
+	service.log().Info("[Azure CNS] getHostLocalIP")
+	service.logRequest(service.Name, "getHostLocalIP", nil)
 
 	var found bool
 	var errmsg string
@@ -356,7 +356,7 @@ func (service *HTTPRestService) getHostLocalIP(w http.ResponseWriter, r *http.Re
 						hostLocalIP = piface.PrimaryIP
 						found = true
 					} else {
-						logger.Printf("[Azure-CNS] Received error from GetPrimaryInterfaceInfoFromMemory. err: %v", err.Error())
+						service.log().Sugar().Infof("[Azure-CNS] Received error from GetPrimaryInterfaceInfoFromMemory. err: %v", err.Error())
 					}
 				}
 
@@ -385,58 +385,58 @@ func (service *HTTPRestService) getHostLocalIP(w http.ResponseWriter, r *http.Re
 
 	err := common.Encode(w, &hostLocalIPResponse)
 
-	logger.Response(service.Name, hostLocalIPResponse, resp.ReturnCode, err)
+	service.logResponse(service.Name, nil, hostLocalIPResponse, resp.ReturnCode, err)
 }
 
 // Handles retrieval of ip addresses that are available to be reserved from ipam driver.
 func (service *HTTPRestService) getAvailableIPAddresses(w http.ResponseWriter, r *http.Request) {
-	logger.Printf("[Azure CNS] getAvailableIPAddresses")
-	logger.Request(service.Name, "getAvailableIPAddresses", nil)
+	service.log().Info("[Azure CNS] getAvailableIPAddresses")
+	service.logRequest(service.Name, "getAvailableIPAddresses", nil)
 
 	resp := cns.Response{ReturnCode: 0}
 	ipResp := &cns.GetIPAddressesResponse{Response: resp}
 	err := common.Encode(w, &ipResp)
 
-	logger.Response(service.Name, ipResp, resp.ReturnCode, err)
+	service.logResponse(service.Name, nil, ipResp, resp.ReturnCode, err)
 }
 
 // Handles retrieval of reserved ip addresses from ipam driver.
 func (service *HTTPRestService) getReservedIPAddresses(w http.ResponseWriter, r *http.Request) {
-	logger.Printf("[Azure CNS] getReservedIPAddresses")
-	logger.Request(service.Name, "getReservedIPAddresses", nil)
+	service.log().Info("[Azure CNS] getReservedIPAddresses")
+	service.logRequest(service.Name, "getReservedIPAddresses", nil)
 
 	resp := cns.Response{ReturnCode: 0}
 	ipResp := &cns.GetIPAddressesResponse{Response: resp}
 	err := common.Encode(w, &ipResp)
 
-	logger.Response(service.Name, ipResp, resp.ReturnCode, err)
+	service.logResponse(service.Name, nil, ipResp, resp.ReturnCode, err)
 }
 
 // getAllIPAddresses retrieves all ip addresses from ipam driver.
 func (service *HTTPRestService) getAllIPAddresses(w http.ResponseWriter, r *http.Request) {
-	logger.Printf("[Azure CNS] getAllIPAddresses")
-	logger.Request(service.Name, "getAllIPAddresses", nil)
+	service.log().Info("[Azure CNS] getAllIPAddresses")
+	service.logRequest(service.Name, "getAllIPAddresses", nil)
 
 	resp := cns.Response{ReturnCode: 0}
 	ipResp := &cns.GetIPAddressesResponse{Response: resp}
 	err := common.Encode(w, &ipResp)
 
-	logger.Response(service.Name, ipResp, resp.ReturnCode, err)
+	service.logResponse(service.Name, nil, ipResp, resp.ReturnCode, err)
 }
 
 // Handles health report requests.
 func (service *HTTPRestService) getHealthReport(w http.ResponseWriter, r *http.Request) {
-	logger.Printf("[Azure CNS] getHealthReport")
-	logger.Request(service.Name, "getHealthReport", nil)
+	service.log().Info("[Azure CNS] getHealthReport")
+	service.logRequest(service.Name, "getHealthReport", nil)
 
 	resp := &cns.Response{ReturnCode: 0}
 	err := common.Encode(w, &resp)
 
-	logger.Response(service.Name, resp, resp.ReturnCode, err)
+	service.logResponse(service.Name, nil, resp, resp.ReturnCode, err)
 }
 
 func (service *HTTPRestService) setOrchestratorType(w http.ResponseWriter, r *http.Request) {
-	logger.Printf("[Azure CNS] setOrchestratorType")
+	service.log().Info("[Azure CNS] setOrchestratorType")
 
 	var (
 		req           cns.SetOrchestratorTypeRequest
@@ -460,7 +460,7 @@ func (service *HTTPRestService) setOrchestratorType(w http.ResponseWriter, r *ht
 			service.state.OrchestratorType = req.OrchestratorType
 			service.state.NodeID = req.NodeID
 			service.state.DncPartitionKey = req.DncPartitionKey
-			logger.SetContextDetails(req.OrchestratorType, req.NodeID, req.DncPartitionKey) //nolint:staticcheck // updating to logger v2 is outside scope of current refactor
+			service.telemetry.SetNode(req.OrchestratorType, req.NodeID, req.DncPartitionKey)
 			service.saveState()
 		default:
 			returnMessage = fmt.Sprintf("Invalid Orchestrator type %v", req.OrchestratorType)
@@ -479,13 +479,13 @@ func (service *HTTPRestService) setOrchestratorType(w http.ResponseWriter, r *ht
 	}
 
 	err = common.Encode(w, &resp)
-	logger.Response(service.Name, resp, resp.ReturnCode, err)
+	service.logResponse(service.Name, nil, resp, resp.ReturnCode, err)
 }
 
 // getHomeAz retrieves home AZ of host
 func (service *HTTPRestService) getHomeAz(w http.ResponseWriter, r *http.Request) {
-	logger.Printf("[Azure CNS] getHomeAz")
-	logger.Request(service.Name, "getHomeAz", nil)
+	service.log().Info("[Azure CNS] getHomeAz")
+	service.logRequest(service.Name, "getHomeAz", nil)
 	ctx := r.Context()
 
 	switch r.Method {
@@ -519,17 +519,17 @@ func (service *HTTPRestService) getRNCSupport(w http.ResponseWriter, r *http.Req
 func (service *HTTPRestService) createOrUpdateNetworkContainer(w http.ResponseWriter, r *http.Request) {
 	var req cns.CreateNetworkContainerRequest
 	if err := common.Decode(w, r, &req); err != nil {
-		logger.Errorf("[Azure CNS] could not decode request: %v", err)
+		service.log().Sugar().Errorf("[Azure CNS] could not decode request: %v", err)
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
 	if err := req.Validate(); err != nil {
-		logger.Errorf("[Azure CNS] invalid request %+v: %s", req, err)
+		service.log().Sugar().Errorf("[Azure CNS] invalid request %+v: %s", req, err)
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
 
-	logger.Request(service.Name, req.String(), nil)
+	service.logRequest(service.Name, req.String(), nil)
 	var returnCode types.ResponseCode
 	var returnMessage string
 	var err error
@@ -594,21 +594,21 @@ func (service *HTTPRestService) createOrUpdateNetworkContainer(w http.ResponseWr
 
 	// If the NC was created successfully, log NC snapshot.
 	if returnCode == types.Success {
-		logNCSnapshot(req)
+		service.logNCSnapshot(req)
 	}
 
-	logger.Response(service.Name, reserveResp, resp.ReturnCode, err)
+	service.logResponse(service.Name, nil, reserveResp, resp.ReturnCode, err)
 }
 
 func (service *HTTPRestService) getNetworkContainerByID(w http.ResponseWriter, r *http.Request) {
-	logger.Printf("[Azure CNS] getNetworkContainerByID")
+	service.log().Info("[Azure CNS] getNetworkContainerByID")
 
 	var req cns.GetNetworkContainerRequest
 	var returnCode types.ResponseCode
 	returnMessage := ""
 
 	err := common.Decode(w, r, &req)
-	logger.Request(service.Name, &req, err)
+	service.logRequest(service.Name, &req, err)
 	if err != nil {
 		return
 	}
@@ -620,19 +620,19 @@ func (service *HTTPRestService) getNetworkContainerByID(w http.ResponseWriter, r
 
 	reserveResp := &cns.GetNetworkContainerResponse{Response: resp}
 	err = common.Encode(w, &reserveResp)
-	logger.Response(service.Name, reserveResp, resp.ReturnCode, err)
+	service.logResponse(service.Name, nil, reserveResp, resp.ReturnCode, err)
 }
 
 // the function is to get all network containers based on given OrchestratorContext
 func (service *HTTPRestService) GetAllNetworkContainers(w http.ResponseWriter, r *http.Request) {
-	logger.Printf("[Azure CNS] GetAllNetworkContainers")
+	service.log().Info("[Azure CNS] GetAllNetworkContainers")
 
 	var req cns.GetNetworkContainerRequest
 
 	err := common.Decode(w, r, &req)
-	logger.Request(service.Name, &req, err)
+	service.logRequest(service.Name, &req, err)
 	if err != nil {
-		logger.Errorf("[Azure CNS] failed to decode cns request with req %+v due to %+v", req, err)
+		service.log().Sugar().Errorf("[Azure CNS] failed to decode cns request with req %+v due to %+v", req, err)
 		return
 	}
 
@@ -663,23 +663,23 @@ func (service *HTTPRestService) GetAllNetworkContainers(w http.ResponseWriter, r
 	}
 
 	err = common.Encode(w, &resp)
-	logger.Response(service.Name, resp, resp.Response.ReturnCode, err)
+	service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, err)
 }
 
 func (service *HTTPRestService) GetNetworkContainerByOrchestratorContext(w http.ResponseWriter, r *http.Request) {
-	logger.Printf("[Azure CNS] GetNetworkContainerByOrchestratorContext")
+	service.log().Info("[Azure CNS] GetNetworkContainerByOrchestratorContext")
 
 	var req cns.GetNetworkContainerRequest
 
 	err := common.Decode(w, r, &req)
-	logger.Request(service.Name, &req, err)
+	service.logRequest(service.Name, &req, err)
 	if err != nil {
 		return
 	}
 
 	getNetworkContainerResponses := service.getAllNetworkContainerResponsesWithRetry(req) // nolint
 	err = common.Encode(w, &getNetworkContainerResponses[0])
-	logger.Response(service.Name, getNetworkContainerResponses[0], getNetworkContainerResponses[0].Response.ReturnCode, err)
+	service.logResponse(service.Name, nil, getNetworkContainerResponses[0], getNetworkContainerResponses[0].Response.ReturnCode, err)
 }
 
 // getOrRefreshNetworkContainers is to check whether refresh association is needed. The state file in CNS will get updated if it is lost.
@@ -688,30 +688,30 @@ func (service *HTTPRestService) GetNetworkContainerByOrchestratorContext(w http.
 func (service *HTTPRestService) getOrRefreshNetworkContainers(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		logger.Printf("[Azure CNS] getOrRefreshNetworkContainers received GET")
+		service.log().Info("[Azure CNS] getOrRefreshNetworkContainers received GET")
 		service.handleGetNetworkContainers(w)
 		return
 	case http.MethodPost:
-		logger.Printf("[Azure CNS] getOrRefreshNetworkContainers received POST")
+		service.log().Info("[Azure CNS] getOrRefreshNetworkContainers received POST")
 		service.handlePostNetworkContainers(w, r)
 		return
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		err := errors.New("[Azure CNS] getOrRefreshNetworkContainers did not receive a GET or POST")
-		logger.Response(service.Name, nil, types.InvalidParameter, err)
+		service.logResponse(service.Name, nil, nil, types.InvalidParameter, err)
 		return
 	}
 }
 
 func (service *HTTPRestService) deleteNetworkContainer(w http.ResponseWriter, r *http.Request) {
-	logger.Printf("[Azure CNS] deleteNetworkContainer")
+	service.log().Info("[Azure CNS] deleteNetworkContainer")
 
 	var req cns.DeleteNetworkContainerRequest
 	var returnCode types.ResponseCode
 	returnMessage := ""
 
 	err := common.Decode(w, r, &req)
-	logger.Request(service.Name, &req, err)
+	service.logRequest(service.Name, &req, err)
 	if err != nil {
 		return
 	}
@@ -730,7 +730,7 @@ func (service *HTTPRestService) deleteNetworkContainer(w http.ResponseWriter, r 
 		containerStatus, ok = service.getNetworkContainerDetails(ncid)
 
 		if !ok {
-			logger.Printf("Not able to retrieve network container details for this container id %v", ncid)
+			service.log().Sugar().Infof("Not able to retrieve network container details for this container id %v", ncid)
 			break
 		}
 
@@ -775,18 +775,18 @@ func (service *HTTPRestService) deleteNetworkContainer(w http.ResponseWriter, r 
 
 	reserveResp := &cns.DeleteNetworkContainerResponse{Response: resp}
 	err = common.Encode(w, &reserveResp)
-	logger.Response(service.Name, reserveResp, resp.ReturnCode, err)
+	service.logResponse(service.Name, nil, reserveResp, resp.ReturnCode, err)
 }
 
 func (service *HTTPRestService) getInterfaceForContainer(w http.ResponseWriter, r *http.Request) {
-	logger.Printf("[Azure CNS] getInterfaceForContainer")
+	service.log().Info("[Azure CNS] getInterfaceForContainer")
 
 	var req cns.GetInterfaceForContainerRequest
 	var returnCode types.ResponseCode
 	returnMessage := ""
 
 	err := common.Decode(w, r, &req)
-	logger.Request(service.Name, &req, err)
+	service.logRequest(service.Name, &req, err)
 	if err != nil {
 		return
 	}
@@ -829,15 +829,15 @@ func (service *HTTPRestService) getInterfaceForContainer(w http.ResponseWriter, 
 
 	err = common.Encode(w, &getInterfaceForContainerResponse)
 
-	logger.Response(service.Name, getInterfaceForContainerResponse, resp.ReturnCode, err)
+	service.logResponse(service.Name, nil, getInterfaceForContainerResponse, resp.ReturnCode, err)
 }
 
 func (service *HTTPRestService) attachNetworkContainerToNetwork(w http.ResponseWriter, r *http.Request) {
-	logger.Printf("[Azure CNS] attachNetworkContainerToNetwork")
+	service.log().Info("[Azure CNS] attachNetworkContainerToNetwork")
 
 	var req cns.ConfigureContainerNetworkingRequest
 	err := common.Decode(w, r, &req)
-	logger.Request(service.Name, &req, err)
+	service.logRequest(service.Name, &req, err)
 	if err != nil {
 		return
 	}
@@ -845,15 +845,15 @@ func (service *HTTPRestService) attachNetworkContainerToNetwork(w http.ResponseW
 	resp := service.attachOrDetachHelper(req, attach, r.Method)
 	attachResp := &cns.AttachContainerToNetworkResponse{Response: resp}
 	err = common.Encode(w, &attachResp)
-	logger.Response(service.Name, attachResp, resp.ReturnCode, err)
+	service.logResponse(service.Name, nil, attachResp, resp.ReturnCode, err)
 }
 
 func (service *HTTPRestService) detachNetworkContainerFromNetwork(w http.ResponseWriter, r *http.Request) {
-	logger.Printf("[Azure CNS] detachNetworkContainerFromNetwork")
+	service.log().Info("[Azure CNS] detachNetworkContainerFromNetwork")
 
 	var req cns.ConfigureContainerNetworkingRequest
 	err := common.Decode(w, r, &req)
-	logger.Request(service.Name, &req, err)
+	service.logRequest(service.Name, &req, err)
 	if err != nil {
 		return
 	}
@@ -861,14 +861,14 @@ func (service *HTTPRestService) detachNetworkContainerFromNetwork(w http.Respons
 	resp := service.attachOrDetachHelper(req, detach, r.Method)
 	detachResp := &cns.DetachContainerFromNetworkResponse{Response: resp}
 	err = common.Encode(w, &detachResp)
-	logger.Response(service.Name, detachResp, resp.ReturnCode, err)
+	service.logResponse(service.Name, nil, detachResp, resp.ReturnCode, err)
 }
 
 // Retrieves the number of logic processors on a node. It will be primarily
 // used to enforce per VM delegated NIC limit by DNC.
 func (service *HTTPRestService) getNumberOfCPUCores(w http.ResponseWriter, r *http.Request) {
-	logger.Printf("[Azure-CNS] getNumberOfCPUCores")
-	logger.Request(service.Name, "getNumberOfCPUCores", nil)
+	service.log().Info("[Azure-CNS] getNumberOfCPUCores")
+	service.logRequest(service.Name, "getNumberOfCPUCores", nil)
 
 	var (
 		num        int
@@ -892,7 +892,7 @@ func (service *HTTPRestService) getNumberOfCPUCores(w http.ResponseWriter, r *ht
 
 	err := common.Encode(w, &numOfCPUCoresResp)
 
-	logger.Response(service.Name, numOfCPUCoresResp, resp.ReturnCode, err)
+	service.logResponse(service.Name, nil, numOfCPUCoresResp, resp.ReturnCode, err)
 }
 
 func extractNCParamsFromURL(networkContainerURL string) (cns.NetworkContainerParameters, error) {
@@ -929,7 +929,7 @@ func respondJSON(w http.ResponseWriter, statusCode int, body any) {
 	w.Header().Set("Content-Type", "application/json; charset=UTF-8")
 	w.WriteHeader(statusCode)
 	if err := json.NewEncoder(w).Encode(body); err != nil {
-		logger.Printf("could not write json response: %v", err)
+		zap.S().Infof("could not write json response: %v", err)
 	}
 }
 
@@ -945,7 +945,7 @@ func (service *HTTPRestService) publishNetworkContainer(w http.ResponseWriter, r
 		return
 	}
 
-	logger.Request(service.Name, req, nil)
+	service.logRequest(service.Name, req, nil)
 
 	ncParams, err := extractNCParamsFromURL(req.CreateNetworkContainerURL)
 	if err != nil {
@@ -956,7 +956,7 @@ func (service *HTTPRestService) publishNetworkContainer(w http.ResponseWriter, r
 			},
 		}
 		respondJSON(w, http.StatusBadRequest, resp)
-		logger.Response(service.Name, resp, resp.Response.ReturnCode, err)
+		service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, err)
 		return
 	}
 
@@ -979,7 +979,7 @@ func (service *HTTPRestService) publishNetworkContainer(w http.ResponseWriter, r
 			PublishErrorStr: err.Error(),
 		}
 		respondJSON(w, http.StatusOK, resp) // legacy behavior
-		logger.Response(service.Name, resp, resp.Response.ReturnCode, err)
+		service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, err)
 		return
 	}
 
@@ -992,12 +992,12 @@ func (service *HTTPRestService) publishNetworkContainer(w http.ResponseWriter, r
 			PublishStatusCode:   joinStatus,
 			PublishResponseBody: joinBytes,
 		}
-		respondJSON(w, http.StatusOK, resp)                                // legacy behavior
-		logger.Response(service.Name, resp, resp.Response.ReturnCode, nil) //nolint:staticcheck // match existing logger usage in this handler
+		respondJSON(w, http.StatusOK, resp) // legacy behavior
+		service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, nil)
 		return
 	}
 
-	logger.Printf("[Azure-CNS] joined vnet %s during nc %s publish. wireserver response: %v", req.NetworkID, req.NetworkContainerID, string(joinBytes))
+	service.log().Sugar().Infof("[Azure-CNS] joined vnet %s during nc %s publish. wireserver response: %v", req.NetworkID, req.NetworkContainerID, string(joinBytes))
 
 	if useRNCPublisher {
 		joinSubnetStatus, subnetJoinBytes, errSubnetJoin := service.joinSubnet(ctx, req.NetworkID, req.SubnetName, ncParams)
@@ -1009,8 +1009,8 @@ func (service *HTTPRestService) publishNetworkContainer(w http.ResponseWriter, r
 				},
 				PublishErrorStr: errSubnetJoin.Error(),
 			}
-			respondJSON(w, http.StatusOK, resp)                                          // legacy behavior
-			logger.Response(service.Name, resp, resp.Response.ReturnCode, errSubnetJoin) //nolint:staticcheck // match existing logger usage in this handler
+			respondJSON(w, http.StatusOK, resp) // legacy behavior
+			service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, errSubnetJoin)
 			return
 		}
 
@@ -1023,12 +1023,12 @@ func (service *HTTPRestService) publishNetworkContainer(w http.ResponseWriter, r
 				PublishStatusCode:   joinSubnetStatus,
 				PublishResponseBody: subnetJoinBytes,
 			}
-			respondJSON(w, http.StatusOK, resp)                                // legacy behavior
-			logger.Response(service.Name, resp, resp.Response.ReturnCode, nil) //nolint:staticcheck // match existing logger usage in this handler
+			respondJSON(w, http.StatusOK, resp) // legacy behavior
+			service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, nil)
 			return
 		}
 
-		logger.Printf( //nolint:staticcheck // match existing logger usage in this handler
+		service.log().Sugar().Infof(
 			"[Azure-CNS] joined subnet %s in vnet %s during nc %s publish. wireserver response: %v",
 			req.SubnetName,
 			req.NetworkID,
@@ -1047,7 +1047,7 @@ func (service *HTTPRestService) publishNetworkContainer(w http.ResponseWriter, r
 			PublishErrorStr: err.Error(),
 		}
 		respondJSON(w, http.StatusOK, resp) // legacy behavior
-		logger.Response(service.Name, resp, resp.Response.ReturnCode, err)
+		service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, err)
 		return
 	}
 
@@ -1067,7 +1067,7 @@ func (service *HTTPRestService) publishNetworkContainer(w http.ResponseWriter, r
 	}
 
 	respondJSON(w, http.StatusOK, resp)
-	logger.Response(service.Name, resp, resp.Response.ReturnCode, nil)
+	service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, nil)
 }
 
 func (service *HTTPRestService) unpublishNetworkContainer(w http.ResponseWriter, r *http.Request) {
@@ -1082,7 +1082,7 @@ func (service *HTTPRestService) unpublishNetworkContainer(w http.ResponseWriter,
 		return
 	}
 
-	logger.Request(service.Name, req, nil)
+	service.logRequest(service.Name, req, nil)
 
 	ncParams, err := extractNCParamsFromURL(req.DeleteNetworkContainerURL)
 	if err != nil {
@@ -1093,7 +1093,7 @@ func (service *HTTPRestService) unpublishNetworkContainer(w http.ResponseWriter,
 			},
 		}
 		respondJSON(w, http.StatusBadRequest, resp)
-		logger.Response(service.Name, resp, resp.Response.ReturnCode, err)
+		service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, err)
 		return
 	}
 
@@ -1128,8 +1128,8 @@ func (service *HTTPRestService) unpublishNetworkContainer(w http.ResponseWriter,
 			},
 			UnpublishErrorStr: err.Error(),
 		}
-		respondJSON(w, http.StatusOK, resp)                                // legacy behavior
-		logger.Response(service.Name, resp, resp.Response.ReturnCode, err) //nolint:staticcheck // match existing logger usage in this handler
+		respondJSON(w, http.StatusOK, resp) // legacy behavior
+		service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, err)
 		return
 	}
 
@@ -1142,12 +1142,12 @@ func (service *HTTPRestService) unpublishNetworkContainer(w http.ResponseWriter,
 			UnpublishStatusCode:   joinStatus,
 			UnpublishResponseBody: joinBytes,
 		}
-		respondJSON(w, http.StatusOK, resp)                                // legacy behavior
-		logger.Response(service.Name, resp, resp.Response.ReturnCode, nil) //nolint:staticcheck // match existing logger usage in this handler
+		respondJSON(w, http.StatusOK, resp) // legacy behavior
+		service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, nil)
 		return
 	}
 
-	logger.Printf( //nolint:staticcheck // match existing logger usage in this handler
+	service.log().Sugar().Infof(
 		"[Azure-CNS] joined vnet %s during nc %s unpublish. AZREnabled: %t, wireserver response: %v",
 		req.NetworkID,
 		req.NetworkContainerID,
@@ -1165,8 +1165,8 @@ func (service *HTTPRestService) unpublishNetworkContainer(w http.ResponseWriter,
 				},
 				UnpublishErrorStr: errSubnetJoin.Error(),
 			}
-			respondJSON(w, http.StatusOK, resp)                                          // legacy behavior
-			logger.Response(service.Name, resp, resp.Response.ReturnCode, errSubnetJoin) //nolint:staticcheck // match existing logger usage in this handler
+			respondJSON(w, http.StatusOK, resp) // legacy behavior
+			service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, errSubnetJoin)
 			return
 		}
 
@@ -1179,12 +1179,12 @@ func (service *HTTPRestService) unpublishNetworkContainer(w http.ResponseWriter,
 				UnpublishStatusCode:   joinSubnetStatus,
 				UnpublishResponseBody: subnetJoinBytes,
 			}
-			respondJSON(w, http.StatusOK, resp)                                // legacy behavior
-			logger.Response(service.Name, resp, resp.Response.ReturnCode, nil) //nolint:staticcheck // match existing logger usage in this handler
+			respondJSON(w, http.StatusOK, resp) // legacy behavior
+			service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, nil)
 			return
 		}
 
-		logger.Printf( //nolint:staticcheck // match existing logger usage in this handler
+		service.log().Sugar().Infof(
 			"[Azure-CNS] joined subnet %s in vnet %s during nc %s unpublish. AZREnabled: %t, wireserver response: %v",
 			req.SubnetName,
 			req.NetworkID,
@@ -1204,7 +1204,7 @@ func (service *HTTPRestService) unpublishNetworkContainer(w http.ResponseWriter,
 			UnpublishErrorStr: err.Error(),
 		}
 		respondJSON(w, http.StatusOK, resp) // legacy behavior
-		logger.Response(service.Name, resp, resp.Response.ReturnCode, err)
+		service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, err)
 		return
 	}
 
@@ -1224,7 +1224,7 @@ func (service *HTTPRestService) unpublishNetworkContainer(w http.ResponseWriter,
 	}
 
 	respondJSON(w, http.StatusOK, resp)
-	logger.Response(service.Name, resp, resp.Response.ReturnCode, nil)
+	service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, nil)
 }
 
 func (service *HTTPRestService) joinSubnet(
@@ -1258,7 +1258,7 @@ func (service *HTTPRestService) joinVNet(
 }
 
 func (service *HTTPRestService) CreateHostNCApipaEndpoint(w http.ResponseWriter, r *http.Request) {
-	logger.Printf("[Azure-CNS] CreateHostNCApipaEndpoint")
+	service.log().Info("[Azure-CNS] CreateHostNCApipaEndpoint")
 
 	var (
 		err           error
@@ -1269,7 +1269,7 @@ func (service *HTTPRestService) CreateHostNCApipaEndpoint(w http.ResponseWriter,
 	)
 
 	err = common.Decode(w, r, &req)
-	logger.Request(service.Name, &req, err)
+	service.logRequest(service.Name, &req, err)
 	if err != nil {
 		return
 	}
@@ -1318,11 +1318,11 @@ func (service *HTTPRestService) CreateHostNCApipaEndpoint(w http.ResponseWriter,
 	}
 
 	err = common.Encode(w, &response)
-	logger.Response(service.Name, response, response.Response.ReturnCode, err)
+	service.logResponse(service.Name, nil, response, response.Response.ReturnCode, err)
 }
 
 func (service *HTTPRestService) DeleteHostNCApipaEndpoint(w http.ResponseWriter, r *http.Request) {
-	logger.Printf("[Azure-CNS] DeleteHostNCApipaEndpoint")
+	service.log().Info("[Azure-CNS] DeleteHostNCApipaEndpoint")
 
 	var (
 		err           error
@@ -1332,7 +1332,7 @@ func (service *HTTPRestService) DeleteHostNCApipaEndpoint(w http.ResponseWriter,
 	)
 
 	err = common.Decode(w, r, &req)
-	logger.Request(service.Name, &req, err)
+	service.logRequest(service.Name, &req, err)
 	if err != nil {
 		return
 	}
@@ -1362,12 +1362,12 @@ func (service *HTTPRestService) DeleteHostNCApipaEndpoint(w http.ResponseWriter,
 	}
 
 	err = common.Encode(w, &response)
-	logger.Response(service.Name, response, response.Response.ReturnCode, err)
+	service.logResponse(service.Name, nil, response, response.Response.ReturnCode, err)
 }
 
 // This function is used to query NMagents's supported APIs list
 func (service *HTTPRestService) nmAgentSupportedApisHandler(w http.ResponseWriter, r *http.Request) {
-	logger.Request(service.Name, "nmAgentSupportedApisHandler", nil)
+	service.logRequest(service.Name, "nmAgentSupportedApisHandler", nil)
 	var (
 		err, retErr   error
 		req           cns.NmAgentSupportedApisRequest
@@ -1379,7 +1379,7 @@ func (service *HTTPRestService) nmAgentSupportedApisHandler(w http.ResponseWrite
 	ctx := r.Context()
 
 	err = common.Decode(w, r, &req)
-	logger.Request(service.Name, &req, err)
+	service.logRequest(service.Name, &req, err)
 	if err != nil {
 		return
 	}
@@ -1405,12 +1405,12 @@ func (service *HTTPRestService) nmAgentSupportedApisHandler(w http.ResponseWrite
 
 	serviceErr := common.Encode(w, &nmAgentSupportedApisResponse)
 
-	logger.Response(service.Name, nmAgentSupportedApisResponse, resp.ReturnCode, serviceErr)
+	service.logResponse(service.Name, nil, nmAgentSupportedApisResponse, resp.ReturnCode, serviceErr)
 }
 
 // getVMUniqueID retrieves VMUniqueID from the IMDS
 func (service *HTTPRestService) getVMUniqueID(w http.ResponseWriter, r *http.Request) {
-	logger.Request(service.Name, "getVMUniqueID", nil)
+	service.logRequest(service.Name, "getVMUniqueID", nil)
 	ctx := r.Context()
 
 	switch r.Method {
@@ -1424,7 +1424,7 @@ func (service *HTTPRestService) getVMUniqueID(w http.ResponseWriter, r *http.Req
 				},
 			}
 			respondJSON(w, http.StatusInternalServerError, resp)
-			logger.Response(service.Name, resp, resp.Response.ReturnCode, err)
+			service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, err)
 			return
 		}
 
@@ -1435,7 +1435,7 @@ func (service *HTTPRestService) getVMUniqueID(w http.ResponseWriter, r *http.Req
 			VMUniqueID: vmUniqueID,
 		}
 		respondJSON(w, http.StatusOK, resp)
-		logger.Response(service.Name, resp, resp.Response.ReturnCode, err)
+		service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, err)
 
 	default:
 		returnMessage := fmt.Sprintf("[Azure CNS] Error. getVMUniqueID did not receive a GET."+
@@ -1449,7 +1449,7 @@ func (service *HTTPRestService) getVMUniqueID(w http.ResponseWriter, r *http.Req
 
 // This function is used to query all NCs on a node from NMAgent
 func (service *HTTPRestService) nmAgentNCListHandler(w http.ResponseWriter, r *http.Request) {
-	logger.Request(service.Name, "nmAgentNCListHandler", nil)
+	service.logRequest(service.Name, "nmAgentNCListHandler", nil)
 	var (
 		returnCode           types.ResponseCode
 		networkContainerList []string
@@ -1481,5 +1481,5 @@ func (service *HTTPRestService) nmAgentNCListHandler(w http.ResponseWriter, r *h
 	}
 
 	serviceErr := common.Encode(w, &NCListResponse)
-	logger.Response(service.Name, NCListResponse, resp.ReturnCode, serviceErr)
+	service.logResponse(service.Name, nil, NCListResponse, resp.ReturnCode, serviceErr)
 }

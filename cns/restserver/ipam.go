@@ -15,11 +15,11 @@ import (
 
 	"github.com/Azure/azure-container-networking/cns"
 	"github.com/Azure/azure-container-networking/cns/filter"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/types"
 	"github.com/Azure/azure-container-networking/common"
 	"github.com/Azure/azure-container-networking/store"
 	"github.com/pkg/errors"
+	"go.uber.org/zap"
 	"golang.org/x/exp/maps"
 )
 
@@ -271,7 +271,7 @@ func (service *HTTPRestService) RequestIPConfigHandler(w http.ResponseWriter, r 
 	defer service.publishIPStateMetrics()
 	var ipconfigRequest cns.IPConfigRequest
 	err := common.Decode(w, r, &ipconfigRequest)
-	logger.Request(opName, ipconfigRequest, err)
+	service.logRequest(opName, ipconfigRequest, err)
 	if err != nil {
 		return
 	}
@@ -287,7 +287,7 @@ func (service *HTTPRestService) RequestIPConfigHandler(w http.ResponseWriter, r 
 		}
 		w.Header().Set(cnsReturnCode, reserveResp.Response.ReturnCode.String())
 		err = common.Encode(w, &reserveResp)
-		logger.ResponseEx(opName, ipconfigRequest, reserveResp, reserveResp.Response.ReturnCode, err)
+		service.logResponse(opName, ipconfigRequest, reserveResp, reserveResp.Response.ReturnCode, err)
 		return
 	}
 
@@ -312,7 +312,7 @@ func (service *HTTPRestService) RequestIPConfigHandler(w http.ResponseWriter, r 
 		}
 		w.Header().Set(cnsReturnCode, reserveResp.Response.ReturnCode.String())
 		err = common.Encode(w, &reserveResp)
-		logger.ResponseEx(opName, ipconfigsRequest, reserveResp, reserveResp.Response.ReturnCode, err)
+		service.logResponse(opName, ipconfigsRequest, reserveResp, reserveResp.Response.ReturnCode, err)
 		return
 	}
 
@@ -328,7 +328,7 @@ func (service *HTTPRestService) RequestIPConfigHandler(w http.ResponseWriter, r 
 		}
 		w.Header().Set(cnsReturnCode, reserveResp.Response.ReturnCode.String())
 		err = common.Encode(w, &reserveResp)
-		logger.ResponseEx(opName, ipconfigRequest, reserveResp, reserveResp.Response.ReturnCode, err)
+		service.logResponse(opName, ipconfigRequest, reserveResp, reserveResp.Response.ReturnCode, err)
 		return
 	}
 	// As this API is expected to return IPConfigResponse, generate it from the IPConfigsResponse returned above.
@@ -338,7 +338,7 @@ func (service *HTTPRestService) RequestIPConfigHandler(w http.ResponseWriter, r 
 	}
 	w.Header().Set(cnsReturnCode, reserveResp.Response.ReturnCode.String())
 	err = common.Encode(w, &reserveResp)
-	logger.ResponseEx(opName, ipconfigsRequest, reserveResp, reserveResp.Response.ReturnCode, err)
+	service.logResponse(opName, ipconfigsRequest, reserveResp, reserveResp.Response.ReturnCode, err)
 }
 
 // RequestIPConfigsHandler requests multiple IPConfigs from the CNS state
@@ -347,7 +347,7 @@ func (service *HTTPRestService) RequestIPConfigsHandler(w http.ResponseWriter, r
 	defer service.publishIPStateMetrics()
 	var ipconfigsRequest cns.IPConfigsRequest
 	err := common.Decode(w, r, &ipconfigsRequest)
-	logger.Request(opName, ipconfigsRequest, err)
+	service.logRequest(opName, ipconfigsRequest, err)
 	if err != nil {
 		return
 	}
@@ -373,13 +373,13 @@ func (service *HTTPRestService) RequestIPConfigsHandler(w http.ResponseWriter, r
 	if err != nil {
 		w.Header().Set(cnsReturnCode, ipConfigsResp.Response.ReturnCode.String())
 		err = common.Encode(w, &ipConfigsResp)
-		logger.ResponseEx(opName, ipconfigsRequest, ipConfigsResp, ipConfigsResp.Response.ReturnCode, err)
+		service.logResponse(opName, ipconfigsRequest, ipConfigsResp, ipConfigsResp.Response.ReturnCode, err)
 		return
 	}
 
 	w.Header().Set(cnsReturnCode, ipConfigsResp.Response.ReturnCode.String())
 	err = common.Encode(w, &ipConfigsResp)
-	logger.ResponseEx(opName, ipconfigsRequest, ipConfigsResp, ipConfigsResp.Response.ReturnCode, err)
+	service.logResponse(opName, ipconfigsRequest, ipConfigsResp, ipConfigsResp.Response.ReturnCode, err)
 }
 
 func (service *HTTPRestService) updateEndpointState(ipconfigsRequest cns.IPConfigsRequest, podInfo cns.PodInfo, podIPInfo []cns.PodIpInfo) error {
@@ -392,7 +392,7 @@ func (service *HTTPRestService) updateEndpointStateUntransacted(ipconfigsRequest
 	if service.EndpointStateStore == nil {
 		return ErrStoreEmpty
 	}
-	logger.Printf("[updateEndpointState] Updating endpoint state for infra container %s", ipconfigsRequest.InfraContainerID)
+	service.log().Sugar().Infof("[updateEndpointState] Updating endpoint state for infra container %s", ipconfigsRequest.InfraContainerID)
 	endpointState := cloneEndpointState(service.EndpointState)
 	endpointInfo, ok := endpointState[ipconfigsRequest.InfraContainerID]
 	if !ok {
@@ -575,16 +575,16 @@ func (service *HTTPRestService) ReleaseIPConfigHandler(w http.ResponseWriter, r 
 	defer service.publishIPStateMetrics()
 	var ipconfigRequest cns.IPConfigRequest
 	err := common.Decode(w, r, &ipconfigRequest)
-	logger.Request(opName, ipconfigRequest, err)
+	service.logRequest(opName, ipconfigRequest, err)
 	if err != nil {
 		resp := cns.Response{
 			ReturnCode: types.UnexpectedError,
 			Message:    err.Error(),
 		}
-		logger.Errorf("releaseIPConfigHandler decode failed becase %v, release IP config info %s", resp.Message, ipconfigRequest)
+		service.log().Sugar().Errorf("releaseIPConfigHandler decode failed becase %v, release IP config info %s", resp.Message, ipconfigRequest)
 		w.Header().Set(cnsReturnCode, resp.ReturnCode.String())
 		err = common.Encode(w, &resp)
-		logger.ResponseEx(opName, ipconfigRequest, resp, resp.ReturnCode, err)
+		service.logResponse(opName, ipconfigRequest, resp, resp.ReturnCode, err)
 		return
 	}
 
@@ -598,7 +598,7 @@ func (service *HTTPRestService) ReleaseIPConfigHandler(w http.ResponseWriter, r 
 		}
 		w.Header().Set(cnsReturnCode, reserveResp.Response.ReturnCode.String())
 		err = common.Encode(w, &reserveResp)
-		logger.ResponseEx(opName, ipconfigRequest, reserveResp, reserveResp.Response.ReturnCode, err)
+		service.logResponse(opName, ipconfigRequest, reserveResp, reserveResp.Response.ReturnCode, err)
 		return
 	}
 
@@ -616,12 +616,12 @@ func (service *HTTPRestService) ReleaseIPConfigHandler(w http.ResponseWriter, r 
 	if err != nil {
 		w.Header().Set(cnsReturnCode, resp.Response.ReturnCode.String())
 		err = common.Encode(w, &resp)
-		logger.ResponseEx(opName, ipconfigRequest, resp, resp.Response.ReturnCode, err)
+		service.logResponse(opName, ipconfigRequest, resp, resp.Response.ReturnCode, err)
 	}
 
 	w.Header().Set(cnsReturnCode, resp.Response.ReturnCode.String())
 	err = common.Encode(w, &resp)
-	logger.ResponseEx(opName, ipconfigRequest, resp, resp.Response.ReturnCode, err)
+	service.logResponse(opName, ipconfigRequest, resp, resp.Response.ReturnCode, err)
 }
 
 // ReleaseIPConfigsHandler frees multiple IPConfigs from the CNS state
@@ -630,16 +630,16 @@ func (service *HTTPRestService) ReleaseIPConfigsHandler(w http.ResponseWriter, r
 	defer service.publishIPStateMetrics()
 	var ipconfigsRequest cns.IPConfigsRequest
 	err := common.Decode(w, r, &ipconfigsRequest)
-	logger.Request("releaseIPConfigsHandler", ipconfigsRequest, err)
+	service.logRequest("releaseIPConfigsHandler", ipconfigsRequest, err)
 	if err != nil {
 		resp := cns.Response{
 			ReturnCode: types.UnexpectedError,
 			Message:    err.Error(),
 		}
-		logger.Errorf("releaseIPConfigsHandler decode failed because %v, release IP config info %+v", resp.Message, ipconfigsRequest)
+		service.log().Sugar().Errorf("releaseIPConfigsHandler decode failed because %v, release IP config info %+v", resp.Message, ipconfigsRequest)
 		w.Header().Set(cnsReturnCode, resp.ReturnCode.String())
 		err = common.Encode(w, &resp)
-		logger.ResponseEx(opName, ipconfigsRequest, resp, resp.ReturnCode, err)
+		service.logResponse(opName, ipconfigsRequest, resp, resp.ReturnCode, err)
 		return
 	}
 
@@ -647,12 +647,12 @@ func (service *HTTPRestService) ReleaseIPConfigsHandler(w http.ResponseWriter, r
 	if err != nil {
 		w.Header().Set(cnsReturnCode, resp.Response.ReturnCode.String())
 		err = common.Encode(w, &resp)
-		logger.ResponseEx(opName, ipconfigsRequest, resp, resp.Response.ReturnCode, err)
+		service.logResponse(opName, ipconfigsRequest, resp, resp.Response.ReturnCode, err)
 	}
 
 	w.Header().Set(cnsReturnCode, resp.Response.ReturnCode.String())
 	err = common.Encode(w, &resp)
-	logger.ResponseEx(opName, ipconfigsRequest, resp, resp.Response.ReturnCode, err)
+	service.logResponse(opName, ipconfigsRequest, resp, resp.Response.ReturnCode, err)
 }
 
 func (service *HTTPRestService) removeEndpointState(podInfo cns.PodInfo) error {
@@ -665,12 +665,12 @@ func (service *HTTPRestService) removeEndpointStateUntransacted(podInfo cns.PodI
 	if service.EndpointStateStore == nil {
 		return ErrStoreEmpty
 	}
-	logger.Printf("[removeEndpointState] Removing endpoint state for infra container %s", podInfo.InfraContainerID())
+	service.log().Sugar().Infof("[removeEndpointState] Removing endpoint state for infra container %s", podInfo.InfraContainerID())
 	if err := service.deleteEndpointStateUntransacted(podInfo.InfraContainerID()); err != nil {
 		if !errors.Is(err, ErrEndpointStateNotFound) {
 			return err
 		}
-		logger.Printf("[removeEndpointState] No endpoint state found for infra container %s", podInfo.InfraContainerID())
+		service.log().Sugar().Infof("[removeEndpointState] No endpoint state found for infra container %s", podInfo.InfraContainerID())
 	}
 	return nil
 }
@@ -713,7 +713,7 @@ func (service *HTTPRestService) MarkIPAsPendingRelease(totalIpsToRelease int) (m
 		}
 	}
 
-	logger.Printf("[MarkIPAsPendingRelease] Set total ips to PendingRelease %d, expected %d", len(pendingReleasedIps), totalIpsToRelease)
+	service.log().Sugar().Infof("[MarkIPAsPendingRelease] Set total ips to PendingRelease %d, expected %d", len(pendingReleasedIps), totalIpsToRelease)
 	return pendingReleasedIps, nil
 }
 
@@ -780,7 +780,7 @@ func (service *HTTPRestService) MarkNIPsPendingRelease(n int) (map[string]cns.IP
 // TODO: Add a change so that we should only update the current state if it is different than the new state
 func (service *HTTPRestService) updateIPConfigState(ipID string, updatedState types.IPState, podInfo cns.PodInfo) (cns.IPConfigurationStatus, error) {
 	if ipConfig, found := service.PodIPConfigState[ipID]; found {
-		logger.Printf("[updateIPConfigState] Changing IpId [%s] state to [%s], podInfo [%+v]. Current config [%+v]", ipID, updatedState, podInfo, ipConfig)
+		service.log().Sugar().Infof("[updateIPConfigState] Changing IpId [%s] state to [%s], podInfo [%+v]. Current config [%+v]", ipID, updatedState, podInfo, ipConfig)
 		ipConfig.SetState(updatedState)
 		ipConfig.PodInfo = podInfo
 		service.PodIPConfigState[ipID] = ipConfig
@@ -796,28 +796,28 @@ func (service *HTTPRestService) updateIPConfigState(ipID string, updatedState ty
 func (service *HTTPRestService) MarkIpsAsAvailableUntransacted(ncID string, newHostNCVersion int) {
 	// Check whether it exist in service state and get the related nc info
 	if ncInfo, exist := service.state.ContainerStatus[ncID]; !exist {
-		logger.Errorf("Can't find NC with ID %s in service state, stop updating its pending programming IP status", ncID)
+		service.log().Sugar().Errorf("Can't find NC with ID %s in service state, stop updating its pending programming IP status", ncID)
 	} else {
 		previousHostNCVersion, err := strconv.Atoi(ncInfo.HostVersion)
 		if err != nil {
-			logger.Printf("[MarkIpsAsAvailableUntransacted] Get int value from ncInfo.HostVersion %s failed: %v, can't proceed", ncInfo.HostVersion, err)
+			service.log().Sugar().Infof("[MarkIpsAsAvailableUntransacted] Get int value from ncInfo.HostVersion %s failed: %v, can't proceed", ncInfo.HostVersion, err)
 			return
 		}
 		// We only need to handle the situation when dnc nc version is larger than programmed nc version
 		if previousHostNCVersion < newHostNCVersion {
 			for uuid, secondaryIPConfigs := range ncInfo.CreateNetworkContainerRequest.SecondaryIPConfigs {
 				if ipConfigStatus, exist := service.PodIPConfigState[uuid]; !exist {
-					logger.Errorf("IP %s with uuid as %s exist in service state Secondary IP list but can't find in PodIPConfigState", ipConfigStatus.IPAddress, uuid)
+					service.log().Sugar().Errorf("IP %s with uuid as %s exist in service state Secondary IP list but can't find in PodIPConfigState", ipConfigStatus.IPAddress, uuid)
 				} else if ipConfigStatus.GetState() == types.PendingProgramming && secondaryIPConfigs.NCVersion <= newHostNCVersion {
 					_, err := service.updateIPConfigState(uuid, types.Available, nil)
 					if err != nil {
-						logger.Errorf("Error updating IPConfig [%+v] state to Available, err: %+v", ipConfigStatus, err)
+						service.log().Sugar().Errorf("Error updating IPConfig [%+v] state to Available, err: %+v", ipConfigStatus, err)
 					}
 
 					// Following 2 sentence assign new host version to secondary ip config.
 					secondaryIPConfigs.NCVersion = newHostNCVersion
 					ncInfo.CreateNetworkContainerRequest.SecondaryIPConfigs[uuid] = secondaryIPConfigs
-					logger.Printf("Change ip %s with uuid %s from pending programming to %s, current secondary ip configs is %+v", ipConfigStatus.IPAddress, uuid, types.Available,
+					service.log().Sugar().Infof("Change ip %s with uuid %s from pending programming to %s, current secondary ip configs is %+v", ipConfigStatus.IPAddress, uuid, types.Available,
 						ncInfo.CreateNetworkContainerRequest.SecondaryIPConfigs[uuid])
 				}
 			}
@@ -843,7 +843,7 @@ func (service *HTTPRestService) HandleDebugPodContext(w http.ResponseWriter, r *
 		PodContext: service.PodIPIDByPodInterfaceKey,
 	}
 	err := common.Encode(w, &resp)
-	logger.Response(opName, resp, resp.Response.ReturnCode, err)
+	service.logResponse(opName, nil, resp, resp.Response.ReturnCode, err)
 }
 
 func (service *HTTPRestService) HandleDebugRestData(w http.ResponseWriter, r *http.Request) { //nolint
@@ -857,7 +857,7 @@ func (service *HTTPRestService) HandleDebugRestData(w http.ResponseWriter, r *ht
 		},
 	}
 	err := common.Encode(w, &resp)
-	logger.Response(opName, resp, resp.Response.ReturnCode, err)
+	service.logResponse(opName, nil, resp, resp.Response.ReturnCode, err)
 }
 
 func (service *HTTPRestService) HandleDebugIPAddresses(w http.ResponseWriter, r *http.Request) {
@@ -871,7 +871,7 @@ func (service *HTTPRestService) HandleDebugIPAddresses(w http.ResponseWriter, r 
 			},
 		}
 		err = common.Encode(w, &resp)
-		logger.ResponseEx(opName, req, resp, resp.Response.ReturnCode, err)
+		service.logResponse(opName, req, resp, resp.Response.ReturnCode, err)
 		return
 	}
 	// Get all IPConfigs matching a state and return in the response
@@ -879,7 +879,7 @@ func (service *HTTPRestService) HandleDebugIPAddresses(w http.ResponseWriter, r 
 		IPConfigurationStatus: filter.MatchAnyIPConfigState(service.PodIPConfigState, filter.PredicatesForStates(req.IPConfigStateFilter...)...),
 	}
 	err := common.Encode(w, &resp)
-	logger.ResponseEx(opName, req, resp, resp.Response.ReturnCode, err)
+	service.logResponse(opName, req, resp, resp.Response.ReturnCode, err)
 }
 
 // GetAssignedIPConfigs returns a filtered list of IPs which are in
@@ -922,7 +922,7 @@ func (service *HTTPRestService) assignIPConfig(ipconfig cns.IPConfigurationStatu
 	}
 
 	if service.PodIPIDByPodInterfaceKey[podInfo.Key()] == nil {
-		logger.Printf("IP config %v initialized", podInfo.Key())
+		service.log().Sugar().Infof("IP config %v initialized", podInfo.Key())
 		service.PodIPIDByPodInterfaceKey[podInfo.Key()] = make([]string, 0)
 	}
 
@@ -938,7 +938,7 @@ func (service *HTTPRestService) unassignIPConfig(ipconfig cns.IPConfigurationSta
 	}
 
 	delete(service.PodIPIDByPodInterfaceKey, podInfo.Key())
-	logger.Printf("[setIPConfigAsAvailable] Deleted outdated pod info %s from PodIPIDByOrchestratorContext since IP %s with ID %s will be released and set as Available",
+	service.log().Sugar().Infof("[setIPConfigAsAvailable] Deleted outdated pod info %s from PodIPIDByOrchestratorContext since IP %s with ID %s will be released and set as Available",
 		podInfo.Key(), ipconfig.IPAddress, ipconfig.ID)
 	return ipconfig, nil
 }
@@ -968,39 +968,39 @@ func (service *HTTPRestService) releaseIPConfigsUntransacted(podInfo cns.PodInfo
 		return err
 	}
 	ipsToBeReleased := make([]cns.IPConfigurationStatus, 0)
-	logger.Printf("[releaseIPConfigs] Releasing pod with key %s", podInfo.Key())
+	service.log().Sugar().Infof("[releaseIPConfigs] Releasing pod with key %s", podInfo.Key())
 	for i, ipID := range service.PodIPIDByPodInterfaceKey[podInfo.Key()] {
 		if ipID != "" {
 			ipsToBeReleased = append(ipsToBeReleased, service.PodIPConfigState[ipID])
 		} else {
-			logger.Errorf("[releaseIPConfigs] releaseIPConfigs could not find ipID at index %d for pod [%+v]", i, podInfo)
+			service.log().Sugar().Errorf("[releaseIPConfigs] releaseIPConfigs could not find ipID at index %d for pod [%+v]", i, podInfo)
 		}
 	}
 
 	failedToReleaseIP := false
 	for _, ip := range ipsToBeReleased { //nolint:gocritic // ignore copy
-		logger.Printf("[releaseIPConfigs] Releasing IP %s for pod %+v", ip.IPAddress, podInfo)
+		service.log().Sugar().Infof("[releaseIPConfigs] Releasing IP %s for pod %+v", ip.IPAddress, podInfo)
 		if _, err := service.unassignIPConfig(ip, podInfo); err != nil {
-			logger.Errorf("[releaseIPConfigs] Failed to release IP %s for pod %+v error: %+v", ip.IPAddress, podInfo, err)
+			service.log().Sugar().Errorf("[releaseIPConfigs] Failed to release IP %s for pod %+v error: %+v", ip.IPAddress, podInfo, err)
 			failedToReleaseIP = true
 			break
 		}
 
-		logger.Printf("[releaseIPConfigs] Released IP %s for pod %+v", ip.IPAddress, podInfo)
+		service.log().Sugar().Infof("[releaseIPConfigs] Released IP %s for pod %+v", ip.IPAddress, podInfo)
 	}
 
 	if failedToReleaseIP {
 		// reassigns all of the released IPs if we aren't able to release all of them
 		for _, ip := range ipsToBeReleased { //nolint:gocritic // ignore copy
 			if err := service.assignIPConfig(ip, podInfo); err != nil {
-				logger.Errorf("[releaseIPConfigs] failed to mark IPConfig [%+v] back to Assigned. err: %v", ip, err)
+				service.log().Sugar().Errorf("[releaseIPConfigs] failed to mark IPConfig [%+v] back to Assigned. err: %v", ip, err)
 			}
 		}
 		//nolint:goerr113 // return error
 		return fmt.Errorf("[releaseIPConfigs] Failed to release one or more IPs. Not releasing any IPs for pod %+v", podInfo)
 	}
 
-	logger.Printf("[releaseIPConfigs] Successfully released all IPs for pod %+v", podInfo)
+	service.log().Sugar().Infof("[releaseIPConfigs] Successfully released all IPs for pod %+v", podInfo)
 	return nil
 }
 
@@ -1015,11 +1015,11 @@ func (service *HTTPRestService) MarkExistingIPsAsPendingRelease(pendingIPIDs []s
 				return errors.Errorf("Failed to mark IP [%v] as pending, currently assigned", id)
 			}
 
-			logger.Printf("[MarkExistingIPsAsPending]: Marking IP [%+v] to PendingRelease", ipconfig)
+			service.log().Sugar().Infof("[MarkExistingIPsAsPending]: Marking IP [%+v] to PendingRelease", ipconfig)
 			ipconfig.SetState(types.PendingRelease)
 			service.PodIPConfigState[id] = ipconfig
 		} else {
-			logger.Errorf("Inconsistent state, ipconfig with ID [%v] marked as pending release, but does not exist in state", id)
+			service.log().Sugar().Errorf("Inconsistent state, ipconfig with ID [%v] marked as pending release, but does not exist in state", id)
 		}
 	}
 	return nil
@@ -1046,13 +1046,13 @@ func (service *HTTPRestService) getExistingIPConfigUntransacted(podInfo cns.PodI
 				ipConfigExists = true
 			} else {
 				errMsg := fmt.Sprintf("Failed to get existing ipconfig for pod %+v. Pod to IPID exists, but IPID to IPConfig doesn't exist, CNS State potentially corrupt", podInfo)
-				logger.Errorf("%s", errMsg) //nolint:staticcheck // will migrate to logger/v2
+				service.log().Sugar().Errorf("%s", errMsg)
 				return podIPInfo, false, errors.New(errMsg)
 			}
 		}
 	}
 
-	logger.Printf("[GetExistingIPConfig] IPConfigExists [%t] for pod [%+v]", ipConfigExists, podInfo.Key())
+	service.log().Sugar().Infof("[GetExistingIPConfig] IPConfigExists [%t] for pod [%+v]", ipConfigExists, podInfo.Key())
 	return podIPInfo, ipConfigExists, nil
 }
 
@@ -1095,7 +1095,7 @@ func (service *HTTPRestService) assignDesiredIPConfigsUntransacted(podInfo cns.P
 		case types.Assigned:
 			// This IP has already been assigned, if it is assigned to same pod add the IP to podIPInfo
 			if ipConfig.PodInfo.Key() == podInfo.Key() {
-				logger.Printf("[AssignDesiredIPConfigs]: IP Config [%+v] is already assigned to this Pod [%+v]", ipConfig, podInfo)
+				service.log().Sugar().Infof("[AssignDesiredIPConfigs]: IP Config [%+v] is already assigned to this Pod [%+v]", ipConfig, podInfo)
 				if err := service.populateIPConfigInfoUntransacted(ipConfig, &podIPInfo[numIPConfigsAssigned]); err != nil {
 					//nolint:goerr113 // return error
 					return []cns.PodIpInfo{}, fmt.Errorf("[AssignDesiredIPConfigs] Failed to assign IP %+v requested for pod %+v since the IP is already assigned to %+v", ipConfig, podInfo, ipConfig.PodInfo)
@@ -1110,7 +1110,7 @@ func (service *HTTPRestService) assignDesiredIPConfigsUntransacted(podInfo cns.P
 			// As part of reconcile, we mark IPs as Assigned which are already assigned to Pods (listed from APIServer)
 			ipConfigsToAssign = append(ipConfigsToAssign, ipConfig)
 		default:
-			logger.Errorf("[AssignDesiredIPConfigs] Desired IP is not available %+v", ipConfig)
+			service.log().Sugar().Errorf("[AssignDesiredIPConfigs] Desired IP is not available %+v", ipConfig)
 			//nolint:goerr113 // return error
 			return podIPInfo, fmt.Errorf("IP not available")
 		}
@@ -1131,12 +1131,12 @@ func (service *HTTPRestService) assignDesiredIPConfigsUntransacted(podInfo cns.P
 	// assigns all IPs that were found as available to the pod
 	for i := range ipConfigsToAssign {
 		if err := service.assignIPConfig(ipConfigsToAssign[i], podInfo); err != nil {
-			logger.Errorf("%s", err.Error()) //nolint:staticcheck // will migrate to logger/v2
+			service.log().Sugar().Errorf("%s", err.Error())
 			failedToAssignIP = true
 			break
 		}
 		if err := service.populateIPConfigInfoUntransacted(ipConfigsToAssign[i], &podIPInfo[numIPConfigsAssigned]); err != nil {
-			logger.Errorf("%s", err.Error()) //nolint:staticcheck // will migrate to logger/v2
+			service.log().Sugar().Errorf("%s", err.Error())
 			failedToAssignIP = true
 			break
 		}
@@ -1146,18 +1146,18 @@ func (service *HTTPRestService) assignDesiredIPConfigsUntransacted(podInfo cns.P
 
 	// if we were able to get at least one IP but not all of the desired IPs
 	if failedToAssignIP {
-		logger.Printf("[AssignDesiredIPConfigs] Failed to retrieve all desired IPs. Releasing all IPs that were found")
+		service.log().Info("[AssignDesiredIPConfigs] Failed to retrieve all desired IPs. Releasing all IPs that were found")
 		for i := range ipConfigsToAssign {
 			_, err := service.unassignIPConfig(ipConfigsToAssign[i], podInfo)
 			if err != nil {
-				logger.Errorf("[AssignDesiredIPConfigs] failed to mark IPConfig [%+v] back to Available. err: %v", ipConfigsToAssign[i], err)
+				service.log().Sugar().Errorf("[AssignDesiredIPConfigs] failed to mark IPConfig [%+v] back to Available. err: %v", ipConfigsToAssign[i], err)
 			}
 		}
 		//nolint:goerr113 // return error
 		return podIPInfo, fmt.Errorf("not all requested ips %v were found/available in the pool", desiredIPAddresses)
 	}
 
-	logger.Printf("[AssignDesiredIPConfigs] Successfully assigned all desired IPs for pod %+v", podInfo)
+	service.log().Sugar().Infof("[AssignDesiredIPConfigs] Successfully assigned all desired IPs for pod %+v", podInfo)
 	return podIPInfo, nil
 }
 
@@ -1234,13 +1234,13 @@ func (service *HTTPRestService) assignAvailableIPConfigsUntransacted(podInfo cns
 	// assigns all IPs in the map to the pod
 	for _, ip := range ipsToAssign { //nolint:gocritic // ignore copy
 		if err := service.assignIPConfig(ip, podInfo); err != nil {
-			logger.Errorf("%s", err.Error()) //nolint:staticcheck // will migrate to logger/v2
+			service.log().Sugar().Errorf("%s", err.Error())
 			failedToAssignIP = true
 			break
 		}
 
 		if err := service.populateIPConfigInfoUntransacted(ip, &podIPInfo[numIPConfigsAssigned]); err != nil {
-			logger.Errorf("%s", err.Error()) //nolint:staticcheck // will migrate to logger/v2
+			service.log().Sugar().Errorf("%s", err.Error())
 			failedToAssignIP = true
 			break
 		}
@@ -1249,19 +1249,18 @@ func (service *HTTPRestService) assignAvailableIPConfigsUntransacted(podInfo cns
 
 	// if we were able to find at least one IP but not enough
 	if failedToAssignIP {
-		logger.Printf("[AssignAvailableIPConfigs] failed to assign enough IPs. Releasing all IPs that were found")
+		service.log().Info("[AssignAvailableIPConfigs] failed to assign enough IPs. Releasing all IPs that were found")
 		for _, ipState := range ipsToAssign { //nolint:gocritic // ignore copy
 			_, err := service.unassignIPConfig(ipState, podInfo)
 			if err != nil {
-				logger.Errorf("[AssignAvailableIPConfigs] failed to mark IPConfig [%+v] back to Available. err: %v", ipState, err)
+				service.log().Sugar().Errorf("[AssignAvailableIPConfigs] failed to mark IPConfig [%+v] back to Available. err: %v", ipState, err)
 			}
 		}
 		//nolint:goerr113 // return error
 		return podIPInfo, fmt.Errorf("not enough IPs available, waiting on Azure CNS to allocate more")
 	}
 
-	//nolint:staticcheck // SA1019: suppress deprecated logger.Printf usage. Todo: legacy logger usage is consistent in cns repo. Migrates when all logger usage is migrated
-	logger.Printf(
+	service.log().Sugar().Infof(
 		"[AssignAvailableIPConfigs] Successfully assigned IPs for pod %+v",
 		podInfo,
 	)
@@ -1331,7 +1330,7 @@ func validateDesiredIPAddresses(desiredIPs []string) error {
 // EndpointHandlerAPI forwards the endpoint related APIs to GetEndpointHandler or UpdateEndpointHandler based on the http method
 func (service *HTTPRestService) EndpointHandlerAPI(w http.ResponseWriter, r *http.Request) {
 	opName := "endpointHandler"
-	logger.Printf("[EndpointHandlerAPI] EndpointHandlerAPI received request with http Method %s", r.Method)
+	service.log().Sugar().Infof("[EndpointHandlerAPI] EndpointHandlerAPI received request with http Method %s", r.Method)
 	// Check if CNS is managing the CNI statefile
 	if service.Options[common.OptManageEndpointState] == false {
 		response := cns.Response{
@@ -1339,7 +1338,7 @@ func (service *HTTPRestService) EndpointHandlerAPI(w http.ResponseWriter, r *htt
 			Message:    fmt.Sprintf("[EndpointHandlerAPI] EndpointHandlerAPI failed with error: %s", ErrOptManageEndpointState),
 		}
 		err := common.Encode(w, &response)
-		logger.Response(opName, response, response.ReturnCode, err)
+		service.logResponse(opName, nil, response, response.ReturnCode, err)
 		return
 	}
 	switch r.Method {
@@ -1353,13 +1352,13 @@ func (service *HTTPRestService) EndpointHandlerAPI(w http.ResponseWriter, r *htt
 		service.DeleteEndpointStateHandler(w, r)
 	default:
 		//nolint
-		logger.Errorf("[EndpointHandlerAPI] EndpointHandler API expect http Get or Patch or Delete method")
+		service.log().Error("[EndpointHandlerAPI] EndpointHandler API expect http Get or Patch or Delete method")
 	}
 }
 
 func (service *HTTPRestService) DeleteEndpointStateHandler(w http.ResponseWriter, r *http.Request) {
 	opName := "DeleteEndpointStateHandler"
-	logger.Printf("[DeleteEndpointStateHandler] DeleteEndpointState for %s", r.URL.Path) //nolint:staticcheck // reason: using deprecated call until migration to new API
+	service.log().Sugar().Infof("[DeleteEndpointStateHandler] DeleteEndpointState for %s", r.URL.Path)
 	endpointID := strings.TrimPrefix(r.URL.Path, cns.EndpointPath)
 
 	if service.EndpointStateStore == nil {
@@ -1368,7 +1367,7 @@ func (service *HTTPRestService) DeleteEndpointStateHandler(w http.ResponseWriter
 			Message:    "[DeleteEndpointStateHandler] EndpointStateStore is not initialized",
 		}
 		err := common.Encode(w, &response)
-		logger.Response(opName, response, response.ReturnCode, err) //nolint:staticcheck // reason: using deprecated call until migration to new API
+		service.logResponse(opName, nil, response, response.ReturnCode, err)
 		return
 	}
 
@@ -1385,7 +1384,7 @@ func (service *HTTPRestService) DeleteEndpointStateHandler(w http.ResponseWriter
 		}
 
 		err = common.Encode(w, &response)
-		logger.Response(opName, response, response.ReturnCode, err) //nolint:staticcheck // reason: using deprecated call until migration to new API
+		service.logResponse(opName, nil, response, response.ReturnCode, err)
 		return
 	}
 
@@ -1394,7 +1393,7 @@ func (service *HTTPRestService) DeleteEndpointStateHandler(w http.ResponseWriter
 		Message:    "[DeleteEndpointStateHandler] Endpoint state deleted successfully",
 	}
 	err = common.Encode(w, &response)
-	logger.Response(opName, response, response.ReturnCode, err) //nolint:staticcheck // reason: using deprecated call until migration to new API
+	service.logResponse(opName, nil, response, response.ReturnCode, err)
 }
 
 func (service *HTTPRestService) DeleteEndpointStateHelper(endpointID string) error {
@@ -1411,10 +1410,10 @@ func (service *HTTPRestService) DeleteEndpointStateHelper(endpointID string) err
 
 // deleteEndpointStateUntransacted requires the service lock.
 func (service *HTTPRestService) deleteEndpointStateUntransacted(endpointID string) error {
-	logger.Printf("[deleteEndpointState] Deleting Endpoint state from state file %s", endpointID) //nolint:staticcheck // reason: using deprecated call until migration to new API
+	service.log().Sugar().Infof("[deleteEndpointState] Deleting Endpoint state from state file %s", endpointID)
 	endpointKey, endpointExists := resolveEndpointStateKey(service.EndpointState, endpointID)
 	if !endpointExists {
-		logger.Printf("[deleteEndpointState] endpoint could not be found in the statefile %s", endpointID) //nolint:staticcheck // reason: using deprecated call until migration to new API
+		service.log().Sugar().Infof("[deleteEndpointState] endpoint could not be found in the statefile %s", endpointID)
 		return fmt.Errorf("[deleteEndpointState] endpoint %s: %w", endpointID, ErrEndpointStateNotFound)
 	}
 
@@ -1427,14 +1426,14 @@ func (service *HTTPRestService) deleteEndpointStateUntransacted(endpointID strin
 		return fmt.Errorf("[deleteEndpointState] failed to write endpoint state to store: %w", err)
 	}
 	service.EndpointState = endpointState
-	logger.Printf("[deleteEndpointState] successfully deleted endpoint %s from state file", endpointID) //nolint:staticcheck // reason: using deprecated call until migration to new API
+	service.log().Sugar().Infof("[deleteEndpointState] successfully deleted endpoint %s from state file", endpointID)
 	return nil
 }
 
 // GetEndpointHandler handles the incoming GetEndpoint requests with http Get method
 func (service *HTTPRestService) GetEndpointHandler(w http.ResponseWriter, r *http.Request) {
 	opName := "getEndpointState"
-	logger.Printf("[GetEndpointState] GetEndpoint for %s", r.URL.Path)
+	service.log().Sugar().Infof("[GetEndpointState] GetEndpoint for %s", r.URL.Path)
 	endpointID := strings.TrimPrefix(r.URL.Path, cns.EndpointPath)
 	endpointInfo, err := service.GetEndpointHelper(endpointID)
 	// Check if the request is valid
@@ -1455,7 +1454,7 @@ func (service *HTTPRestService) GetEndpointHandler(w http.ResponseWriter, r *htt
 		}
 		w.Header().Set(cnsReturnCode, response.Response.ReturnCode.String())
 		err = common.Encode(w, &response)
-		logger.Response(opName, response, response.Response.ReturnCode, err)
+		service.logResponse(opName, nil, response, response.Response.ReturnCode, err)
 		return
 	}
 	response := GetEndpointResponse{
@@ -1467,16 +1466,16 @@ func (service *HTTPRestService) GetEndpointHandler(w http.ResponseWriter, r *htt
 	}
 	w.Header().Set(cnsReturnCode, response.Response.ReturnCode.String())
 	err = common.Encode(w, &response)
-	logger.Response(opName, response, response.Response.ReturnCode, err)
+	service.logResponse(opName, nil, response, response.Response.ReturnCode, err)
 }
 
 // GetEndpointHelper returns the state of the given endpointId
 func (service *HTTPRestService) GetEndpointHelper(endpointID string) (*EndpointInfo, error) {
-	logger.Printf("[GetEndpointState] Get endpoint state for infra container %s", endpointID)
+	service.log().Sugar().Infof("[GetEndpointState] Get endpoint state for infra container %s", endpointID)
 
 	// Skip if a store is not provided.
 	if service.EndpointStateStore == nil {
-		logger.Printf("[GetEndpointState]  store not initialized.")
+		service.log().Info("[GetEndpointState]  store not initialized.")
 		return nil, ErrStoreEmpty
 	}
 
@@ -1485,14 +1484,14 @@ func (service *HTTPRestService) GetEndpointHelper(endpointID string) (*EndpointI
 
 		if errors.Is(err, store.ErrKeyNotFound) {
 			// Nothing to retrieve.
-			logger.Printf("[GetEndpointState]  No endpoint state to retrieve.\n")
+			service.log().Info("[GetEndpointState]  No endpoint state to retrieve.\n")
 		} else {
-			logger.Errorf("[GetEndpointState]  Failed to retrieve state, err:%v", err)
+			service.log().Sugar().Errorf("[GetEndpointState]  Failed to retrieve state, err:%v", err)
 		}
 		return nil, ErrEndpointStateNotFound
 	}
 	if endpointKey, ok := resolveEndpointStateKey(service.EndpointState, endpointID); ok {
-		logger.Warnf("[GetEndpointState] Found existing endpoint state for container %s", endpointKey) //nolint:staticcheck // global logger migration is outside this change
+		service.log().Sugar().Warnf("[GetEndpointState] Found existing endpoint state for container %s", endpointKey)
 		return service.EndpointState[endpointKey], nil
 	}
 	return nil, ErrEndpointStateNotFound
@@ -1501,12 +1500,12 @@ func (service *HTTPRestService) GetEndpointHelper(endpointID string) (*EndpointI
 // UpdateEndpointHandler handles the incoming UpdateEndpoint requests with http Patch method
 func (service *HTTPRestService) UpdateEndpointHandler(w http.ResponseWriter, r *http.Request) {
 	opName := "UpdateEndpointHandler"
-	logger.Printf("[updateEndpoint] updateEndpoint for %s", r.URL.Path)
+	service.log().Sugar().Infof("[updateEndpoint] updateEndpoint for %s", r.URL.Path)
 
 	var req map[string]*IPInfo
 	err := common.Decode(w, r, &req)
 	endpointID := strings.TrimPrefix(r.URL.Path, cns.EndpointPath)
-	logger.Request(opName, &req, err)
+	service.logRequest(opName, &req, err)
 	// Check if the request is valid
 	if err != nil {
 		response := cns.Response{
@@ -1515,7 +1514,7 @@ func (service *HTTPRestService) UpdateEndpointHandler(w http.ResponseWriter, r *
 		}
 		w.Header().Set(cnsReturnCode, response.ReturnCode.String())
 		err = common.Encode(w, &response)
-		logger.Response(opName, response, response.ReturnCode, err)
+		service.logResponse(opName, nil, response, response.ReturnCode, err)
 		return
 	}
 	if err = verifyUpdateEndpointStateRequest(req); err != nil {
@@ -1525,7 +1524,7 @@ func (service *HTTPRestService) UpdateEndpointHandler(w http.ResponseWriter, r *
 		}
 		w.Header().Set(cnsReturnCode, response.ReturnCode.String())
 		err = common.Encode(w, &response)
-		logger.Response(opName, response, response.ReturnCode, err)
+		service.logResponse(opName, nil, response, response.ReturnCode, err)
 		return
 	}
 	// Update the endpoint state
@@ -1537,7 +1536,7 @@ func (service *HTTPRestService) UpdateEndpointHandler(w http.ResponseWriter, r *
 		}
 		w.Header().Set(cnsReturnCode, response.ReturnCode.String())
 		err = common.Encode(w, &response)
-		logger.Response(opName, response, response.ReturnCode, err)
+		service.logResponse(opName, nil, response, response.ReturnCode, err)
 		return
 	}
 	response := cns.Response{
@@ -1546,7 +1545,7 @@ func (service *HTTPRestService) UpdateEndpointHandler(w http.ResponseWriter, r *
 	}
 	w.Header().Set(cnsReturnCode, response.ReturnCode.String())
 	err = common.Encode(w, &response)
-	logger.Response(opName, response, response.ReturnCode, err)
+	service.logResponse(opName, nil, response, response.ReturnCode, err)
 }
 
 // UpdateEndpointHelper updates the state of the given endpointId with HNSId, VethName or other InterfaceInfo fields
@@ -1568,13 +1567,13 @@ func (service *HTTPRestService) updateEndpointUntransacted(endpointID string, re
 	if blocked {
 		return fmt.Errorf("%w for infra container %s", ErrEndpointDeleteIntent, endpointID)
 	}
-	logger.Printf("[updateEndpoint] Updating endpoint state for infra container %s", endpointID)
+	service.log().Sugar().Infof("[updateEndpoint] Updating endpoint state for infra container %s", endpointID)
 	endpointState := cloneEndpointState(service.EndpointState)
 	endpointInfo, endpointExist := endpointState[endpointID]
 	// create a new entry in case the ednpoint does not exist in the statefile.
 	// this applies to the ACI scenario when the endpoint is not added to the statefile when the goalstate is sent to CNI
 	if !endpointExist {
-		logger.Printf("[updateEndpoint] endpoint could not be found in the statefile %s, new entry is being added", endpointID)
+		service.log().Sugar().Infof("[updateEndpoint] endpoint could not be found in the statefile %s, new entry is being added", endpointID)
 		endpointInfo = &EndpointInfo{PodName: "", PodNamespace: "", IfnameToIPMap: make(map[string]*IPInfo)}
 		endpointState[endpointID] = endpointInfo
 	}
@@ -1588,7 +1587,7 @@ func (service *HTTPRestService) updateEndpointUntransacted(endpointID string, re
 		return fmt.Errorf("[updateEndpoint] failed to write endpoint state to store for pod %s :  %w", endpointInfo.PodName, err)
 	}
 	service.EndpointState = endpointState
-	logger.Printf("[updateEndpoint] successfully write the state to the file %s", endpointID)
+	service.log().Sugar().Infof("[updateEndpoint] successfully write the state to the file %s", endpointID)
 	return nil
 }
 
@@ -1603,31 +1602,31 @@ func updateIPInfoMap(iPInfo map[string]*IPInfo, interfaceInfo *IPInfo, ifName, e
 			delete(iPInfo, "")
 		}
 	}
-	logger.Printf("[updateEndpoint] Found existing endpoint state for infra container %s with  %s , [%+v]", endpointID, ifName, interfaceInfo)
+	zap.S().Infof("[updateEndpoint] Found existing endpoint state for infra container %s with  %s , [%+v]", endpointID, ifName, interfaceInfo)
 	if interfaceInfo.HnsEndpointID != "" {
 		iPInfo[ifName].HnsEndpointID = interfaceInfo.HnsEndpointID
-		logger.Printf("[updateEndpoint] update the endpoint %s with HNSID  %s", endpointID, interfaceInfo.HnsEndpointID)
+		zap.S().Infof("[updateEndpoint] update the endpoint %s with HNSID  %s", endpointID, interfaceInfo.HnsEndpointID)
 	}
 	if interfaceInfo.HnsNetworkID != "" {
 		iPInfo[ifName].HnsNetworkID = interfaceInfo.HnsNetworkID
-		logger.Printf("[updateEndpoint] update the endpoint %s with HnsNetworkID  %s", endpointID, interfaceInfo.HnsEndpointID)
+		zap.S().Infof("[updateEndpoint] update the endpoint %s with HnsNetworkID  %s", endpointID, interfaceInfo.HnsEndpointID)
 	}
 	if interfaceInfo.HostVethName != "" {
 		iPInfo[ifName].HostVethName = interfaceInfo.HostVethName
-		logger.Printf("[updateEndpoint] update the endpoint %s with vethName  %s", endpointID, interfaceInfo.HostVethName)
+		zap.S().Infof("[updateEndpoint] update the endpoint %s with vethName  %s", endpointID, interfaceInfo.HostVethName)
 	}
 	if interfaceInfo.NICType != "" {
 		iPInfo[ifName].NICType = interfaceInfo.NICType
-		logger.Printf("[updateEndpoint] update the endpoint %s with NICType  %s", endpointID, interfaceInfo.NICType)
+		zap.S().Infof("[updateEndpoint] update the endpoint %s with NICType  %s", endpointID, interfaceInfo.NICType)
 	}
 	if interfaceInfo.MacAddress != "" {
 		iPInfo[ifName].MacAddress = interfaceInfo.MacAddress
-		logger.Printf("[updateEndpoint] update the endpoint %s with MacAddress  %s", endpointID, interfaceInfo.MacAddress)
+		zap.S().Infof("[updateEndpoint] update the endpoint %s with MacAddress  %s", endpointID, interfaceInfo.MacAddress)
 	}
 
 	if interfaceInfo.NetworkContainerID != "" {
 		iPInfo[ifName].NetworkContainerID = interfaceInfo.NetworkContainerID
-		logger.Printf("[updateEndpoint] update the endpoint %s with NetworkContainerID  %s", endpointID, interfaceInfo.NetworkContainerID) //nolint
+		zap.S().Infof("[updateEndpoint] update the endpoint %s with NetworkContainerID  %s", endpointID, interfaceInfo.NetworkContainerID) //nolint
 	}
 
 	if len(interfaceInfo.IPv4) > 0 {

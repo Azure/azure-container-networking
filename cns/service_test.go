@@ -22,22 +22,16 @@ import (
 	"time"
 
 	"github.com/Azure/azure-container-networking/cns/common"
-	"github.com/Azure/azure-container-networking/cns/logger"
-	loggerv2 "github.com/Azure/azure-container-networking/cns/logger/v2"
 	acn "github.com/Azure/azure-container-networking/common"
 	serverTLS "github.com/Azure/azure-container-networking/server/tls"
 	"github.com/Azure/azure-container-networking/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.uber.org/zap"
 )
 
 const testTLSHostname = "localhost"
 
 func TestTLSBindAddress(t *testing.T) {
-	previousLogger := logger.Log
-	logger.Log = loggerv2.AsV1(zap.NewNop(), func() {})
-	t.Cleanup(func() { logger.Log = previousLogger })
 	certPath := createTestCertificate(t)
 	settings := serverTLS.TlsSettings{TLSCertificatePath: certPath, MinTLSVersion: "TLS 1.3"}
 	serverConfig, err := getTLSConfigFromFile(settings)
@@ -107,7 +101,6 @@ func TestTLSBindAddress(t *testing.T) {
 }
 
 func TestNewService(t *testing.T) {
-	logger.InitLogger("azure-cns.log", 0, 0, "/")
 	mockStore := store.NewMockStore("test")
 
 	config := &common.ServiceConfig{
@@ -403,11 +396,6 @@ func TestMtlsRootCAsFromCertificate(t *testing.T) {
 }
 
 func TestGetTLSConfigFromFileCAPath(t *testing.T) {
-	previousLogger := logger.Log
-	logger.Log = loggerv2.AsV1(zap.NewNop(), func() {})
-	t.Cleanup(func() {
-		logger.Log = previousLogger
-	})
 	certPath := createTestCertificate(t)
 	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)

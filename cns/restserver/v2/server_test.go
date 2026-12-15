@@ -12,11 +12,11 @@ import (
 	"github.com/Azure/azure-container-networking/cns"
 	"github.com/Azure/azure-container-networking/cns/common"
 	"github.com/Azure/azure-container-networking/cns/fakes"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/restserver"
 	acncommon "github.com/Azure/azure-container-networking/common"
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 )
 
 // TestStartServices will test three scenarios:
@@ -26,7 +26,6 @@ import (
 func TestStartServerWithCNSPort(t *testing.T) {
 	var err error
 
-	logger.InitLogger("testlogs", 0, 0, "./")
 	cnsPort := "8000"
 
 	// Create the service with -p 8000
@@ -37,8 +36,6 @@ func TestStartServerWithCNSPort(t *testing.T) {
 
 func TestStartServerWithCNSURL(t *testing.T) {
 	var err error
-
-	logger.InitLogger("testlogs", 0, 0, "./")
 
 	// Create the service with -c "localhost:8000"
 	cnsURL := "tcp://localhost:8500"
@@ -71,13 +68,13 @@ func startService(cnsPort, cnsURL string) error {
 
 		err = service.Init(&config)
 		if err != nil {
-			logger.Errorf("Failed to Init CNS, err:%v.\n", err)
+			zap.S().Errorf("Failed to Init CNS, err:%v.\n", err)
 			return errors.Wrap(err, "Failed to Init CNS")
 		}
 
 		err = service.Start(&config)
 		if err != nil {
-			logger.Errorf("Failed to start CNS, err:%v.\n", err)
+			zap.S().Errorf("Failed to start CNS, err:%v.\n", err)
 			return errors.Wrap(err, "Failed to Start CNS")
 		}
 	}
@@ -105,11 +102,6 @@ func startService(cnsPort, cnsURL string) error {
 }
 
 func TestServerOmitsTCPIPAMRoutesWhenUnixSocketEnabled(t *testing.T) {
-	if logger.Log == nil {
-		log, err := logger.New("testlogs", 0, 0, t.TempDir()+"/") //nolint:staticcheck // existing handlers require the global logger
-		require.NoError(t, err)
-		logger.Log = log
-	}
 	config := common.ServiceConfig{IPAMSocket: true}
 	service, err := restserver.NewHTTPRestService(&config, &fakes.WireserverClientFake{}, nil, nil, nil, nil, nil, nil, nil)
 	require.NoError(t, err)

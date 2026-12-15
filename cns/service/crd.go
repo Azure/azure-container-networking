@@ -6,7 +6,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/Azure/azure-container-networking/cns"
@@ -20,7 +19,6 @@ import (
 	nicncctrl "github.com/Azure/azure-container-networking/cns/kubecontroller/nicnetworkconfig"
 	nncctrl "github.com/Azure/azure-container-networking/cns/kubecontroller/nodenetworkconfig"
 	podctrl "github.com/Azure/azure-container-networking/cns/kubecontroller/pod"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/middlewares"
 	"github.com/Azure/azure-container-networking/cns/restserver"
 	cnipodprovider "github.com/Azure/azure-container-networking/cns/stateprovider/cni"
@@ -55,7 +53,6 @@ const (
 )
 
 func initializeCRD(ctx context.Context, z *zap.Logger, service *restserver.HTTPRestService, cnsconfig *configuration.CNSConfig) error {
-	logger.Log.SetAPIServer(os.Getenv("KUBERNETES_SERVICE_HOST"))
 	ctrllog.SetLogger(zapr.NewLogger(z))
 
 	if err := cnipodprovider.WriteObjectToCNIStatefile(); err != nil {
@@ -67,7 +64,7 @@ func initializeCRD(ctx context.Context, z *zap.Logger, service *restserver.HTTPR
 	if cnsconfig.ManageEndpointState {
 		cns.GlobalPodInfoScheme = cns.InfraIDPodInfoScheme
 	}
-	logger.Log.Printf("Set GlobalPodInfoScheme %v (InitializeFromCNI=%t)", cns.GlobalPodInfoScheme, cnsconfig.InitializeFromCNI)
+	z.Sugar().Infof("Set GlobalPodInfoScheme %v (InitializeFromCNI=%t)", cns.GlobalPodInfoScheme, cnsconfig.InitializeFromCNI)
 
 	if err := InitializeCRDState(ctx, z, service, cnsconfig); err != nil {
 		return fmt.Errorf("Failed to start CRD Controller, err:%w.\n", err) //nolint:revive,staticcheck // Preserve the startup log message.
@@ -76,15 +73,15 @@ func initializeCRD(ctx context.Context, z *zap.Logger, service *restserver.HTTPR
 	// InitializeCRDState can enable SwiftV2 from the node label.
 	if cnsconfig.EnableSwiftV2 {
 		// No-op for linux, mapping is set for windows in aks swiftv2 scenario
-		logger.Log.Printf("Fetching backend nics for the node")
+		z.Info("Fetching backend nics for the node")
 		if err := service.SavePnpIDMacaddressMapping(ctx); err != nil {
-			logger.Log.Errorf("Failed to fetch PnpIDMacaddress mapping: %v", err)
+			z.Sugar().Errorf("Failed to fetch PnpIDMacaddress mapping: %v", err)
 		}
 
 		// No-op for linux, setting primary macaddress if VF is enabled on the nics for aks swiftv2 windows
-		logger.Log.Printf("Setting VF for accelnet nics if feature is enabled (only on windows VM & swiftV2 scenario)")
+		z.Info("Setting VF for accelnet nics if feature is enabled (only on windows VM & swiftV2 scenario)")
 		if err := service.SetVFForAccelnetNICs(); err != nil { //nolint:contextcheck // The existing NIC API does not accept a context.
-			logger.Log.Errorf("Failed to set VF for accelnet NICs: %v", err)
+			z.Sugar().Errorf("Failed to set VF for accelnet NICs: %v", err)
 		}
 	}
 	return nil
@@ -156,7 +153,7 @@ func InitializeCRDState(ctx context.Context, z *zap.Logger, httpRestService *res
 	// build default clientset.
 	kubeConfig, err := ctrl.GetConfig()
 	if err != nil {
-		logger.Log.Errorf("[Azure CNS] Failed to get kubeconfig for request controller: %v", err)
+		z.Sugar().Errorf("[Azure CNS] Failed to get kubeconfig for request controller: %v", err)
 		return errors.Wrap(err, "failed to get kubeconfig")
 	}
 	kubeConfig.UserAgent = "azure-cns-" + version
@@ -207,7 +204,7 @@ func InitializeCRDState(ctx context.Context, z *zap.Logger, httpRestService *res
 	}
 
 	initializerWrapper := func(nnc *v1alpha.NodeNetworkConfig) error {
-		logger.Log.Printf("Reconciling initial CNS state")
+		z.Info("Reconciling initial CNS state")
 		if initErr := reconcileInitialCNSState(nnc, httpRestService, podInfoByIPProvider, cnsconfig.EnableSwiftV2, cnsconfig.IPv6PrefixClamp); initErr != nil {
 			return initErr
 		}
@@ -388,12 +385,12 @@ func InitializeCRDState(ctx context.Context, z *zap.Logger, httpRestService *res
 	// start the pool Monitor before the Reconciler, since it needs to be ready to receive an
 	// NodeNetworkConfig update by the time the Reconciler tries to send it.
 	go func() {
-		logger.Log.Printf("Starting IPAM Pool Monitor")
+		z.Info("Starting IPAM Pool Monitor")
 		if e := poolMonitor.Start(ctx); e != nil {
-			logger.Log.Errorf("[Azure CNS] Failed to start pool monitor with err: %v", e)
+			z.Sugar().Errorf("[Azure CNS] Failed to start pool monitor with err: %v", e)
 		}
 	}()
-	logger.Log.Printf("initialized and started IPAM pool monitor")
+	z.Info("initialized and started IPAM pool monitor")
 
 	if ciliumNodePublisher != nil {
 		go ciliumNodePublisher.Run(ctx)
@@ -409,32 +406,39 @@ func InitializeCRDState(ctx context.Context, z *zap.Logger, httpRestService *res
 	// "manager already started". If the Manager returns AT ALL, we must exit the process and
 	// let the kubelet restart the pod (or rebuild world, but exiting is more reliable).
 	go func() {
-		logger.Log.Printf("Starting controller-manager.")
+		z.Info("Starting controller-manager.")
 		if err := manager.Start(ctx); err != nil {
-			logger.Log.Errorf("Failed to start controller-manager: %v", err)
-			os.Exit(1)
+			select {
+			case rootErrCh <- errors.Wrap(err, "start controller-manager"):
+			case <-ctx.Done():
+			}
+			return
 		}
-		logger.Log.Printf("Stopped controller-manager.")
+		z.Info("Stopped controller-manager.")
 	}()
-	logger.Log.Printf("Initialized controller-manager.")
+	z.Info("Initialized controller-manager.")
 	for {
-		logger.Log.Printf("Waiting for NodeNetworkConfig reconciler to start.")
+		z.Info("Waiting for NodeNetworkConfig reconciler to start.")
 		// wait for the Reconciler to run once on a NNC that was made for this Node.
 		// the nncReadyCtx has a timeout of 15 minutes, after which we will consider
 		// this false and the NNC Reconciler stuck/failed, log and retry.
 		nncReadyCtx, cancel := context.WithTimeout(ctx, 15*time.Minute) // nolint // it will time out and not leak
-		if started, err := nncReconciler.Started(nncReadyCtx); !started {
-			logger.Log.Errorf("NNC reconciler has not started, does the NNC exist? err: %v", err)
+		started, err := nncReconciler.Started(nncReadyCtx)
+		cancel()
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
+		if !started {
+			z.Sugar().Errorf("NNC reconciler has not started, does the NNC exist? err: %v", err)
 			nncReconcilerStartFailures.Inc()
 			continue
 		}
-		logger.Log.Printf("NodeNetworkConfig reconciler has started.")
-		cancel()
+		z.Info("NodeNetworkConfig reconciler has started.")
 		break
 	}
 
 	go func() {
-		logger.Log.Printf("Starting SyncHostNCVersion loop.")
+		z.Info("Starting SyncHostNCVersion loop.")
 		// Periodically poll vfp programmed NC version from NMAgent
 		tickerChannel := time.Tick(time.Duration(cnsconfig.SyncHostNCVersionIntervalMs) * time.Millisecond)
 		for {
@@ -444,11 +448,11 @@ func InitializeCRDState(ctx context.Context, z *zap.Logger, httpRestService *res
 				httpRestService.SyncHostNCVersion(timedCtx, cnsconfig.ChannelMode)
 				cancel()
 			case <-ctx.Done():
-				logger.Log.Printf("Stopping SyncHostNCVersion loop.")
+				z.Info("Stopping SyncHostNCVersion loop.")
 				return
 			}
 		}
 	}()
-	logger.Log.Printf("Initialized SyncHostNCVersion loop.")
+	z.Info("Initialized SyncHostNCVersion loop.")
 	return nil
 }

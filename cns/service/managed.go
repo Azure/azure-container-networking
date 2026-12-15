@@ -14,10 +14,10 @@ import (
 
 	"github.com/Azure/azure-container-networking/cns"
 	"github.com/Azure/azure-container-networking/cns/configuration"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	acn "github.com/Azure/azure-container-networking/common"
 	"github.com/avast/retry-go/v4"
 	"github.com/pkg/errors"
+	"go.uber.org/zap"
 )
 
 const (
@@ -67,7 +67,7 @@ type httpDoer interface {
 
 // RegisterNode - Tries to register node with DNC when CNS is started in managed DNC mode
 func registerNode(ctx context.Context, httpClient httpDoer, httpRestService cns.HTTPService, dncEP, infraVnet, nodeID string, ni NodeInterrogator) error {
-	logger.Log.Printf("[Azure CNS] Registering node %s with Infrastructure Network: %s PrivateEndpoint: %s", nodeID, infraVnet, dncEP)
+	zap.S().Infof("[Azure CNS] Registering node %s with Infrastructure Network: %s PrivateEndpoint: %s", nodeID, infraVnet, dncEP)
 
 	var (
 		numCPU              = runtime.NumCPU()
@@ -104,7 +104,7 @@ func sendRegisterNodeRequest(ctx context.Context, httpClient httpDoer, httpRestS
 	var body bytes.Buffer
 	err := json.NewEncoder(&body).Encode(nodeRegisterRequest) //nolint:musttag // DNC uses the existing Go field names.
 	if err != nil {
-		logger.Log.Errorf("Failed to register node while encoding json failed with non-retryable err %v", err)
+		zap.S().Errorf("Failed to register node while encoding json failed with non-retryable err %v", err)
 		return errors.Wrap(retry.Unrecoverable(err), "failed to sendRegisterNodeRequest")
 	}
 
@@ -123,18 +123,18 @@ func sendRegisterNodeRequest(ctx context.Context, httpClient httpDoer, httpRestS
 
 	if response.StatusCode != http.StatusOK {
 		err = fmt.Errorf("%w %d", errDNCRegistration, response.StatusCode)
-		logger.Log.Errorf("%s", err.Error())
+		zap.S().Errorf("%s", err.Error())
 		return errors.Wrap(err, "failed to sendRegisterNodeRequest")
 	}
 
 	var req cns.SetOrchestratorTypeRequest
 	err = json.NewDecoder(response.Body).Decode(&req) //nolint:musttag // DNC uses the existing Go field names.
 	if err != nil {
-		logger.Log.Errorf("decoding Node Register response json failed with err %v", err)
+		zap.S().Errorf("decoding Node Register response json failed with err %v", err)
 		return errors.Wrap(err, "failed to sendRegisterNodeRequest")
 	}
 	httpRestService.SetNodeOrchestrator(&req)
 
-	logger.Log.Printf("[Azure CNS] Node Registered")
+	zap.L().Info("[Azure CNS] Node Registered")
 	return nil
 }

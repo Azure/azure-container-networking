@@ -13,7 +13,6 @@ data:
       "EnableCNIConflistGeneration": true,
       "EnableIPAMv2": true,
       "EnableK8sDevicePlugin": true,
-      "EnableLoggerV2": true,
       "EnableStateMigration": true,
       "EnableSubnetScarcity": false,
       "InitializeFromCNI": false,

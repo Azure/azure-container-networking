@@ -13,14 +13,11 @@ import (
 type ETWConfig struct {
 	EventName    string          `json:"eventname"`
 	Level        string          `json:"level"`
-	level        zapcore.Level   `json:"-"`
 	ProviderName string          `json:"providername"`
 	Fields       []zapcore.Field `json:"fields"`
 }
 
-// UnmarshalJSON implements json.Unmarshaler for the Config.
-// It only differs from the default by parsing the
-// Level string into a zapcore.Level and setting the level field.
+// UnmarshalJSON rejects invalid levels before CNS starts.
 func (cfg *ETWConfig) UnmarshalJSON(data []byte) error {
 	type Alias ETWConfig
 	aux := &struct {
@@ -31,11 +28,10 @@ func (cfg *ETWConfig) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return errors.Wrap(err, "failed to unmarshal ETWConfig")
 	}
-	lvl, err := zapcore.ParseLevel(cfg.Level)
+	_, err := zapcore.ParseLevel(cfg.Level)
 	if err != nil {
 		return errors.Wrap(err, "failed to parse ETWConfig Level")
 	}
-	cfg.level = lvl
 	return nil
 }
 
@@ -45,6 +41,13 @@ func ETWCore(cfg *ETWConfig) (zapcore.Core, func(), error) {
 	encoderConfig := zap.NewProductionEncoderConfig()
 	encoderConfig.EncodeTime = zapcore.ISO8601TimeEncoder
 	jsonEncoder := zapcore.NewJSONEncoder(encoderConfig)
-	core, closer, err := zapetw.New(cfg.ProviderName, cfg.EventName, &ctrlzap.KubeAwareEncoder{Encoder: jsonEncoder}, cfg.level)
-	return core.With(cfg.Fields), closer, err //nolint:wrapcheck // ignore
+	level, err := zapcore.ParseLevel(cfg.Level)
+	if err != nil {
+		return nil, nil, errors.Wrap(err, "invalid ETW level")
+	}
+	core, closer, err := zapetw.New(cfg.ProviderName, cfg.EventName, &ctrlzap.KubeAwareEncoder{Encoder: jsonEncoder}, level)
+	if err != nil {
+		return nil, nil, errors.Wrap(err, "create ETW core")
+	}
+	return core.With(cfg.Fields), closer, nil
 }

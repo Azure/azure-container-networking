@@ -9,11 +9,11 @@ import (
 
 	"github.com/Azure/azure-container-networking/cns"
 	"github.com/Azure/azure-container-networking/cns/configuration"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/multitenantcontroller"
 	"github.com/Azure/azure-container-networking/cns/multitenantcontroller/multitenantoperator"
 	"github.com/Azure/azure-container-networking/cns/restserver"
 	"github.com/pkg/errors"
+	"go.uber.org/zap"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -36,7 +36,7 @@ func InitializeMultiTenantController(ctx context.Context, httpRestServiceImpl *r
 	// Create multiTenantController.
 	multiTenantController, err = multitenantoperator.New(httpRestServiceImpl, kubeConfig, cnsconfig.EnableIPv6Multitenancy)
 	if err != nil {
-		logger.Log.Errorf("Failed to create multiTenantController:%v", err)
+		zap.S().Errorf("Failed to create multiTenantController:%v", err)
 		return err //nolint:wrapcheck // The caller logs the controller startup error.
 	}
 
@@ -44,9 +44,9 @@ func InitializeMultiTenantController(ctx context.Context, httpRestServiceImpl *r
 	go func() {
 		for {
 			if err := multiTenantController.Start(ctx); err != nil {
-				logger.Log.Errorf("Failed to start multiTenantController: %v", err)
+				zap.S().Errorf("Failed to start multiTenantController: %v", err)
 			} else {
-				logger.Log.Printf("Exiting multiTenantController")
+				zap.L().Info("Exiting multiTenantController")
 				return
 			}
 
@@ -56,16 +56,16 @@ func InitializeMultiTenantController(ctx context.Context, httpRestServiceImpl *r
 	}()
 	for {
 		if multiTenantController.IsStarted() {
-			logger.Log.Printf("MultiTenantController is started")
+			zap.L().Info("MultiTenantController is started")
 			break
 		}
 
-		logger.Log.Printf("Waiting for multiTenantController to start...")
+		zap.L().Info("Waiting for multiTenantController to start...")
 		time.Sleep(time.Millisecond * 500)
 	}
 
 	// TODO: do we need this to be running?
-	logger.Log.Printf("Starting SyncHostNCVersion")
+	zap.L().Info("Starting SyncHostNCVersion")
 	go func() {
 		// Periodically poll vfp programmed NC version from NMAgent
 		tickerChannel := time.Tick(time.Duration(cnsconfig.SyncHostNCVersionIntervalMs) * time.Millisecond)

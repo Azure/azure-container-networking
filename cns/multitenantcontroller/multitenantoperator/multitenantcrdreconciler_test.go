@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 
 	"github.com/Azure/azure-container-networking/cns"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/multitenantcontroller/mockclients"
 	cnstypes "github.com/Azure/azure-container-networking/cns/types"
 	ncapi "github.com/Azure/azure-container-networking/crd/multitenantnetworkcontainer/api/v1alpha1"
@@ -45,7 +44,6 @@ var _ = Describe("multiTenantCrdReconciler", func() {
 	}
 
 	BeforeEach(func() {
-		logger.InitLogger("multiTenantCrdReconciler", 0, 0, "")
 		mockCtl = gomock.NewController(GinkgoT())
 		kubeClient = mockclients.NewMockClient(mockCtl)
 		cnsRestService = mockclients.NewMockcnsRESTservice(mockCtl)

@@ -10,13 +10,13 @@ import (
 
 	"github.com/Azure/azure-container-networking/aitelemetry"
 	"github.com/Azure/azure-container-networking/cns"
-	"github.com/Azure/azure-container-networking/cns/logger"
+	"github.com/Azure/azure-container-networking/cns/logger/v2"
 	"github.com/Azure/azure-container-networking/cns/restserver"
 	"github.com/Azure/azure-container-networking/cns/types"
 )
 
 // SendHeartBeat emits node metrics periodically
-func SendHeartBeat(ctx context.Context, heartbeatInterval time.Duration, nmagentMonitor *restserver.NMAgentMonitor, channelMode string) {
+func SendHeartBeat(ctx context.Context, heartbeatInterval time.Duration, nmagentMonitor *restserver.NMAgentMonitor, channelMode string, telemetry *logger.Telemetry) {
 	ticker := time.NewTicker(heartbeatInterval)
 	defer ticker.Stop()
 	for {
@@ -43,7 +43,7 @@ func SendHeartBeat(ctx context.Context, heartbeatInterval time.Duration, nmagent
 					metric.CustomDimensions[logger.HomeAZErrorMsgStr] = getHomeAzResp.Response.Message
 				}
 			}
-			logger.SendMetric(metric)
+			telemetry.TrackMetric(metric)
 		}
 	}
 }

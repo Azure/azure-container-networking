@@ -4,9 +4,9 @@ import (
 	"context"
 
 	"github.com/Azure/azure-container-networking/cns"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	cnstypes "github.com/Azure/azure-container-networking/cns/types"
 	"github.com/pkg/errors"
+	"go.uber.org/zap"
 	"golang.org/x/exp/maps"
 )
 
@@ -21,7 +21,7 @@ func ReconcileInitialCNSState(_ context.Context, ipamReconciler ipamReconciler, 
 		return 0, errors.Wrap(err, "provider failed to provide PodInfoByIP")
 	}
 
-	logger.Printf("Reconciling initial CNS state with %d IPs", len(podInfoByIP))
+	zap.S().Infof("Reconciling initial CNS state with %d IPs", len(podInfoByIP))
 
 	// Create a network container request that holds all the IPs from PodInfoByIP
 	secondaryIPs := maps.Keys(podInfoByIP)

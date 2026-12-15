@@ -17,18 +17,13 @@ type Config struct {
 }
 
 func (c *Config) normalize() {
-	if c.ETW != nil {
-		if c.ETW.EventName == "" {
-			c.ETW.EventName = "AzureCNS"
-		}
-		if c.ETW.ProviderName == "" {
-			c.ETW.ProviderName = "ACN-Monitoring"
-		}
+	if c.ETW == nil {
+		c.ETW = &cores.ETWConfig{Level: "debug"}
 	}
-}
-
-func (c *Config) AppendETWFields(fields []zapcore.Field) {
-	if c.ETW != nil {
-		c.ETW.Fields = append(c.ETW.Fields, fields...)
+	if c.ETW.EventName == "" {
+		c.ETW.EventName = "AzureCNS"
+	}
+	if c.ETW.ProviderName == "" {
+		c.ETW.ProviderName = "ACN-Monitoring"
 	}
 }

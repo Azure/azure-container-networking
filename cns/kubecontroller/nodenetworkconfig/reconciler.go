@@ -5,12 +5,12 @@ import (
 	"sync"
 
 	"github.com/Azure/azure-container-networking/cns"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/restserver"
 	cnstypes "github.com/Azure/azure-container-networking/cns/types"
 	"github.com/Azure/azure-container-networking/crd/nodenetworkconfig"
 	"github.com/Azure/azure-container-networking/crd/nodenetworkconfig/api/v1alpha"
 	"github.com/pkg/errors"
+	"go.uber.org/zap"
 	v1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -85,14 +85,14 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 	if err != nil {
 		if apierrors.IsNotFound(err) {
 			hasNNC.Set(0)
-			logger.Printf("[cns-rc] CRD not found, ignoring %v", err)
+			zap.S().Infof("[cns-rc] CRD not found, ignoring %v", err)
 			return reconcile.Result{}, errors.Wrapf(client.IgnoreNotFound(err), "NodeNetworkConfig %v not found", req.NamespacedName)
 		}
-		logger.Errorf("[cns-rc] Error retrieving CRD from cache : %v", err)
+		zap.S().Errorf("[cns-rc] Error retrieving CRD from cache : %v", err)
 		return reconcile.Result{}, errors.Wrapf(err, "failed to get NodeNetworkConfig %v", req.NamespacedName)
 	}
 	hasNNC.Set(1)
-	logger.Printf("[cns-rc] CRD Spec: %+v", nnc.Spec)
+	zap.S().Infof("[cns-rc] CRD Spec: %+v", nnc.Spec)
 
 	ipAssignments := 0
 
@@ -110,7 +110,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 	// call initFunc on first reconcile and never again
 	if r.initializer != nil {
 		if err := r.initializer(nnc); err != nil {
-			logger.Errorf("[cns-rc] initializer failed during reconcile: %v", err)
+			zap.S().Errorf("[cns-rc] initializer failed during reconcile: %v", err)
 			return reconcile.Result{}, errors.Wrap(err, "initializer failed during reconcile")
 		}
 		r.initializer = nil
@@ -125,7 +125,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 		if r.nodeIP != "" {
 			if r.nodeIP != nnc.Status.NetworkContainers[i].NodeIP {
 				// skip this NC since it was created for a different node
-				logger.Printf("[cns-rc] skipping network container %s found in NNC because node IP doesn't match, got %s, expected %s",
+				zap.S().Infof("[cns-rc] skipping network container %s found in NNC because node IP doesn't match, got %s, expected %s",
 					nnc.Status.NetworkContainers[i].ID, nnc.Status.NetworkContainers[i].NodeIP, r.nodeIP)
 				continue
 			}
@@ -150,7 +150,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 		}
 
 		if err != nil {
-			logger.Errorf("[cns-rc] failed to generate CreateNCRequest from NC: %v, assignmentMode %s", err,
+			zap.S().Errorf("[cns-rc] failed to generate CreateNCRequest from NC: %v, assignmentMode %s", err,
 				nnc.Status.NetworkContainers[i].AssignmentMode)
 			return reconcile.Result{}, errors.Wrapf(err, "failed to generate CreateNCRequest from NC "+
 				"assignmentMode %s", nnc.Status.NetworkContainers[i].AssignmentMode)
@@ -169,7 +169,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 	// apply all NCs of the NNC together, so that a failure leaves CNS state unchanged
 	responseCode := r.cnscli.CreateOrUpdateNetworkContainersInternal(goals)
 	if err := restserver.ResponseCodeToError(responseCode); err != nil {
-		logger.Errorf("[cns-rc] Error creating or updating NCs in reconcile: %v", err) //nolint:staticcheck // will migrate to logger/v2
+		zap.S().Errorf("[cns-rc] Error creating or updating NCs in reconcile: %v", err)
 		return reconcile.Result{}, errors.Wrap(err, "failed to create or update network containers")
 	}
 
@@ -186,7 +186,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 	// we have received and pushed an NNC update, we are "Started"
 	r.once.Do(func() {
 		close(r.started)
-		logger.Printf("[cns-rc] CNS NNC Reconciler Started")
+		zap.L().Info("[cns-rc] CNS NNC Reconciler Started")
 	})
 	return reconcile.Result{}, nil
 }

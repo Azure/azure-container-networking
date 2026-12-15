@@ -5,13 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"reflect"
 	"testing"
 
 	"github.com/Azure/azure-container-networking/cns"
 	"github.com/Azure/azure-container-networking/cns/configuration"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/middlewares/mock"
 	"github.com/Azure/azure-container-networking/crd/multitenancy/api/v1alpha1"
 	"github.com/Azure/azure-container-networking/network/policy"
@@ -23,11 +21,6 @@ import (
 )
 
 var errDefaultHandler = errors.New("default handler failed")
-
-func TestMain(m *testing.M) {
-	logger.InitLogger("testlogs", 0, 0, "./")
-	os.Exit(m.Run())
-}
 
 func TestIPConfigsRequestHandlerWrapperScheduledWithDRA(t *testing.T) {
 	middleware := K8sSWIFTv2Middleware{Cli: mock.NewClient()}

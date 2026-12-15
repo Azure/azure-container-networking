@@ -6,7 +6,7 @@ package common
 import (
 	"errors"
 
-	"github.com/Azure/azure-container-networking/cns/logger"
+	"github.com/Azure/azure-container-networking/cns/logger/v2"
 	acn "github.com/Azure/azure-container-networking/common"
 	"github.com/Azure/azure-container-networking/server/tls"
 	"github.com/Azure/azure-container-networking/store"
@@ -35,6 +35,7 @@ type ServiceAPI interface {
 
 // ServiceConfig specifies common configuration.
 type ServiceConfig struct {
+	Telemetry   *logger.Telemetry
 	Name        string
 	Version     string
 	Listener    *acn.Listener
@@ -56,7 +57,7 @@ type server struct {
 
 // NewService creates a new Service object.
 func NewService(name, version, channelMode string, store store.KeyValueStore) (*Service, error) {
-	logger.Debugf("[Azure CNS] Going to create a service object with name: %v. version: %v.", name, version)
+	zap.S().Debugf("[Azure CNS] Going to create a service object with name: %v. version: %v.", name, version)
 
 	svc := &Service{
 		Name:        name,
@@ -66,7 +67,7 @@ func NewService(name, version, channelMode string, store store.KeyValueStore) (*
 		Store:       store,
 	}
 
-	logger.Debugf("[Azure CNS] Finished creating service object with name: %v. version: %v. managed: %s", name, version, channelMode)
+	zap.S().Debugf("[Azure CNS] Finished creating service object with name: %v. version: %v. managed: %s", name, version, channelMode)
 	return svc, nil
 }
 
@@ -74,11 +75,8 @@ func NewService(name, version, channelMode string, store store.KeyValueStore) (*
 func (service *Service) Initialize(config *ServiceConfig) error {
 	if config == nil {
 		err := "[Azure CNS Errror] Initialize called with nil ServiceConfig."
-		logger.Errorf("%s", err) //nolint:staticcheck // will migrate to logger/v2
 		return errors.New(err)
 	}
-
-	logger.Debugf("[Azure CNS] Going to initialize the service: %+v with config: %+v.", service, config)
 
 	service.ErrChan = config.ErrChan
 	service.Store = config.Store
@@ -86,7 +84,9 @@ func (service *Service) Initialize(config *ServiceConfig) error {
 	service.ChannelMode = config.ChannelMode
 	service.Logger = config.Logger
 
-	logger.Debugf("[Azure CNS] nitialized service: %+v with config: %+v.", service, config)
+	if service.Logger != nil {
+		service.Logger.Debug("service initialized", zap.String("name", service.Name), zap.String("channelMode", service.ChannelMode))
+	}
 
 	return nil
 }

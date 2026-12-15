@@ -8,10 +8,10 @@ import (
 	"github.com/Azure/azure-container-networking/cni/api"
 	"github.com/Azure/azure-container-networking/cni/client"
 	"github.com/Azure/azure-container-networking/cns"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/restserver"
 	"github.com/Azure/azure-container-networking/store"
 	"github.com/pkg/errors"
+	"go.uber.org/zap"
 	kexec "k8s.io/utils/exec"
 )
 
@@ -92,7 +92,7 @@ func migrateCNISate(exec kexec.Interface) (map[string]*restserver.EndpointInfo, 
 // into a EndpointInfo map, using the containerID as keys in the map.
 // The map then will be saved on CNS endpoint state
 func cniStateToCnsEndpointState(state *api.AzureCNIState) map[string]*restserver.EndpointInfo {
-	logger.Printf("Generating CNS Endpoint State")
+	zap.L().Info("Generating CNS Endpoint State")
 	endpointState := map[string]*restserver.EndpointInfo{}
 	for epID, endpoint := range state.ContainerInterfaces {
 		endpointInfo := &restserver.EndpointInfo{PodName: endpoint.PodName, PodNamespace: endpoint.PodNamespace, IfnameToIPMap: make(map[string]*restserver.IPInfo)}
@@ -110,7 +110,7 @@ func cniStateToCnsEndpointState(state *api.AzureCNIState) map[string]*restserver
 		endpointID, Ifname := extractEndpointInfo(epID, endpoint.ContainerID)
 		endpointInfo.IfnameToIPMap[Ifname] = ipInfo
 		endpointState[endpointID] = endpointInfo
-		logger.Printf("CNS endpoint state extracted from CNI: [%+v]", *endpointInfo)
+		zap.S().Infof("CNS endpoint state extracted from CNI: [%+v]", *endpointInfo)
 	}
 	return endpointState
 }

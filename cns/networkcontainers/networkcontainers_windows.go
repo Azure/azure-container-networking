@@ -15,10 +15,10 @@ import (
 	"sync"
 
 	"github.com/Azure/azure-container-networking/cns"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/common"
 	"github.com/Azure/azure-container-networking/log"
 	"github.com/containernetworking/cni/libcni"
+	"go.uber.org/zap"
 )
 
 const (
@@ -30,7 +30,7 @@ var loopbackOperationLock = &sync.Mutex{}
 func createOrUpdateInterface(createNetworkContainerRequest cns.CreateNetworkContainerRequest) error {
 	// Create Operation is only supported for WebApps only on Windows
 	if createNetworkContainerRequest.NetworkContainerType != cns.WebApps {
-		logger.Printf("[Azure CNS] Operation not supported for container type %v", createNetworkContainerRequest.NetworkContainerType)
+		zap.S().Infof("[Azure CNS] Operation not supported for container type %v", createNetworkContainerRequest.NetworkContainerType)
 		return nil
 	}
 
@@ -63,7 +63,7 @@ func setWeakHostOnInterface(ipAddress, ncID string) error {
 
 	interfaces, err := net.Interfaces()
 	if err != nil {
-		logger.Printf("[Azure CNS] Unable to retrieve interfaces on machine. %+v", err)
+		zap.S().Infof("[Azure CNS] Unable to retrieve interfaces on machine. %+v", err)
 		return err
 	}
 
@@ -74,7 +74,7 @@ func setWeakHostOnInterface(ipAddress, ncID string) error {
 			addrStr := addr.String()
 			ipv4Addr, _, err := net.ParseCIDR(addrStr)
 			if err != nil {
-				logger.Printf("[Azure CNS] Unable to parse ip address on the interface %v.", err)
+				zap.S().Infof("[Azure CNS] Unable to parse ip address on the interface %v.", err)
 				continue
 			}
 			add := ipv4Addr.String()
@@ -91,7 +91,7 @@ func setWeakHostOnInterface(ipAddress, ncID string) error {
 
 	if targetIface == nil {
 		errval := "[Azure CNS] Was not able to find the interface with ip " + ipAddress + " to enable weak host send/receive"
-		logger.Printf("%s", errval) //nolint:staticcheck // SA1019: file predates the cns/logger/v2 migration
+		zap.S().Infof("%s", errval)
 		return errors.New(errval)
 	}
 
@@ -109,16 +109,16 @@ func setWeakHostOnInterface(ipAddress, ncID string) error {
 		"true",
 	}
 
-	logger.Printf("[Azure CNS] Going to enable weak host send/receive on interface: %v for NC: %s", args, ncID)
+	zap.S().Infof("[Azure CNS] Going to enable weak host send/receive on interface: %v for NC: %s", args, ncID)
 	c := exec.Command("cmd", args...)
 
 	bytes, err := c.Output()
 
 	if err == nil {
-		logger.Printf("[Azure CNS] Successfully updated weak host send/receive for NC: %s on interface %v",
+		zap.S().Infof("[Azure CNS] Successfully updated weak host send/receive for NC: %s on interface %v",
 			ncID, string(bytes))
 	} else {
-		logger.Printf("[Azure CNS] Failed to update weak host send/receive for NC: %s. Error: %v. Output: %v",
+		zap.S().Infof("[Azure CNS] Failed to update weak host send/receive for NC: %s. Error: %v. Output: %v",
 			ncID, err.Error(), string(bytes))
 		return err
 	}
@@ -137,12 +137,12 @@ func createOrUpdateWithOperation(adapterName string, ipConfig cns.IPConfiguratio
 	}
 
 	ipv4AddrCidr := fmt.Sprintf("%v/%d", ipConfig.IPSubnet.IPAddress, ipConfig.IPSubnet.PrefixLength)
-	logger.Printf("[Azure CNS] Created ipv4Cidr as %v", ipv4AddrCidr)
+	zap.S().Infof("[Azure CNS] Created ipv4Cidr as %v", ipv4AddrCidr)
 	ipv4Addr, _, err := net.ParseCIDR(ipv4AddrCidr)
 	ipv4NetInt := net.CIDRMask((int)(ipConfig.IPSubnet.PrefixLength), 32)
-	logger.Printf("[Azure CNS] Created netmask as %v", ipv4NetInt)
+	zap.S().Infof("[Azure CNS] Created netmask as %v", ipv4NetInt)
 	ipv4NetStr := fmt.Sprintf("%d.%d.%d.%d", ipv4NetInt[0], ipv4NetInt[1], ipv4NetInt[2], ipv4NetInt[3])
-	logger.Printf("[Azure CNS] Created netmask in string format %v", ipv4NetStr)
+	zap.S().Infof("[Azure CNS] Created netmask in string format %v", ipv4NetStr)
 
 	args := []string{
 		"/C", acnBinaryPath, "/logpath", log.GetLogDirectory(),
@@ -165,7 +165,7 @@ func createOrUpdateWithOperation(adapterName string, ipConfig cns.IPConfiguratio
 	c := exec.Command("cmd", args...)
 
 	loopbackOperationLock.Lock()
-	logger.Printf("[Azure CNS] Going to create/update network loopback adapter: %v", args)
+	zap.S().Infof("[Azure CNS] Going to create/update network loopback adapter: %v", args)
 	bytes, err := c.Output()
 	if err == nil && setWeakHost {
 		err = setWeakHostOnInterface(primaryInterfaceIdentifier, adapterName)
@@ -173,10 +173,10 @@ func createOrUpdateWithOperation(adapterName string, ipConfig cns.IPConfiguratio
 	loopbackOperationLock.Unlock()
 
 	if err == nil {
-		logger.Printf("[Azure CNS] Successfully created network loopback adapter with name: %s and IP config: %+v. Output:%v.",
+		zap.S().Infof("[Azure CNS] Successfully created network loopback adapter with name: %s and IP config: %+v. Output:%v.",
 			adapterName, ipConfig, string(bytes))
 	} else {
-		logger.Printf("[Azure CNS] Failed to create network loopback adapter with name: %s and IP config: %+v."+
+		zap.S().Infof("[Azure CNS] Failed to create network loopback adapter with name: %s and IP config: %+v."+
 			" Error: %v. Output: %v", adapterName, ipConfig, err, string(bytes))
 	}
 
@@ -204,15 +204,15 @@ func deleteInterface(interfaceName string) error {
 	c := exec.Command("cmd", args...)
 
 	loopbackOperationLock.Lock()
-	logger.Printf("[Azure CNS] Going to delete network loopback adapter: %v", args)
+	zap.S().Infof("[Azure CNS] Going to delete network loopback adapter: %v", args)
 	bytes, err := c.Output()
 	loopbackOperationLock.Unlock()
 
 	if err == nil {
-		logger.Printf("[Azure CNS] Successfully deleted loopack adapter with name: %s. Output: %v.",
+		zap.S().Infof("[Azure CNS] Successfully deleted loopack adapter with name: %s. Output: %v.",
 			interfaceName, string(bytes))
 	} else {
-		logger.Printf("[Azure CNS] Failed to delete loopback adapter with name: %s. Error:%v. Output:%v",
+		zap.S().Infof("[Azure CNS] Failed to delete loopback adapter with name: %s. Error:%v. Output:%v",
 			interfaceName, err.Error(), string(bytes))
 	}
 
@@ -229,18 +229,18 @@ func configureNetworkContainerNetworking(operation, podName, podNamespace, docke
 			{k8sPodNameStr, podName},
 		},
 	}
-	logger.Printf("[Azure CNS] run time conf info %+v", cniRtConf)
+	zap.S().Infof("[Azure CNS] run time conf info %+v", cniRtConf)
 
 	netConfig, err := getNetworkConfig(netPluginConfig.networkConfigPath)
 	if err != nil {
-		logger.Printf("[Azure CNS] Failed to build network configuration with error %v", err)
+		zap.S().Infof("[Azure CNS] Failed to build network configuration with error %v", err)
 		return err
 	}
 
-	logger.Printf("[Azure CNS] network configuration info %v", string(netConfig))
+	zap.S().Infof("[Azure CNS] network configuration info %v", string(netConfig))
 
 	if err = execPlugin(cniRtConf, netConfig, operation, netPluginConfig.path); err != nil {
-		logger.Printf("[Azure CNS] Failed to invoke CNI with %s operation on docker container %s with error %v", operation, dockerContainerid, err)
+		zap.S().Infof("[Azure CNS] Failed to invoke CNI with %s operation on docker container %s with error %v", operation, dockerContainerid, err)
 	}
 
 	return err
