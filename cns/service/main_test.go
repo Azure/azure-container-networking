@@ -3,20 +3,29 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Azure/azure-container-networking/cns"
 	"github.com/Azure/azure-container-networking/cns/fakes"
 	"github.com/Azure/azure-container-networking/cns/logger"
+	"github.com/Azure/azure-container-networking/crd/multitenancy"
 	mtv1alpha1 "github.com/Azure/azure-container-networking/crd/multitenancy/api/v1alpha1"
 	"github.com/Azure/azure-container-networking/nmagent"
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/rest"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // MockHTTPClient is a mock implementation of HTTPClient
@@ -90,9 +99,11 @@ func (m *mockIMDSClient) GetVMUniqueID(_ context.Context) (string, error) {
 type mockNMAgentClient struct {
 	homeAzResponse nmagent.AzResponse
 	err            error
+	calls          int
 }
 
 func (m *mockNMAgentClient) GetHomeAz(_ context.Context) (nmagent.AzResponse, error) {
+	m.calls++
 	return m.homeAzResponse, m.err
 }
 
@@ -100,6 +111,20 @@ func (m *mockNMAgentClient) GetHomeAz(_ context.Context) (nmagent.AzResponse, er
 type mockNodeInfoClient struct {
 	createdNodeInfo *mtv1alpha1.NodeInfo
 	err             error
+	storedHomeAZ    string
+	getErr          error
+	getCalls        int
+}
+
+func (m *mockNodeInfoClient) Get(_ context.Context, name string) (*mtv1alpha1.NodeInfo, error) {
+	m.getCalls++
+	if m.getErr != nil {
+		return nil, m.getErr
+	}
+	if m.storedHomeAZ == "" {
+		return nil, errors.Wrap(apierrors.NewNotFound(schema.GroupResource{Resource: "nodeinfo"}, name), "get NodeInfo")
+	}
+	return &mtv1alpha1.NodeInfo{Spec: mtv1alpha1.NodeInfoSpec{HomeAZ: m.storedHomeAZ}}, nil
 }
 
 func (m *mockNodeInfoClient) CreateOrUpdate(_ context.Context, nodeInfo *mtv1alpha1.NodeInfo, _ string) error {
@@ -229,6 +254,123 @@ func TestBuildNodeInfoSpec_WithHomeAZ(t *testing.T) {
 			if exp.VMUniqueID != got.VMUniqueID {
 				t.Error("received NodeInfo VMUniqueID differs from expected: exp:", exp.VMUniqueID, "got:", got.VMUniqueID)
 			}
+		})
+	}
+}
+
+func TestBuildAndCreateNodeInfo_StoredHomeAZ(t *testing.T) {
+	const (
+		confirmedAZ   = "AZ01"
+		placeholderAZ = "AZ00"
+	)
+	tests := []struct {
+		name        string
+		storedAZ    string
+		responseAZ  uint
+		lookupErr   error
+		readErr     error
+		writeErr    error
+		wantAZ      string
+		wantErr     error
+		wantLookups int
+	}{
+		{name: "zero cannot clear confirmed zone", storedAZ: confirmedAZ, wantAZ: confirmedAZ},
+		{name: "different zone cannot replace confirmed zone", storedAZ: confirmedAZ, responseAZ: 2, wantAZ: confirmedAZ},
+		{name: "same zone is retained", storedAZ: confirmedAZ, responseAZ: 1, wantAZ: confirmedAZ},
+		{name: "lookup failure cannot discard confirmed zone", storedAZ: confirmedAZ, lookupErr: assert.AnError, wantAZ: confirmedAZ},
+		{name: "invalid response cannot replace confirmed zone", storedAZ: confirmedAZ, responseAZ: 100, wantAZ: confirmedAZ},
+		{name: "highest confirmed zone is retained", storedAZ: "AZ99", responseAZ: 1, wantAZ: "AZ99"},
+		{name: "placeholder is retained on zero", storedAZ: placeholderAZ, wantAZ: placeholderAZ, wantLookups: 1},
+		{name: "placeholder can become confirmed", storedAZ: placeholderAZ, responseAZ: 2, wantAZ: "AZ02", wantLookups: 1},
+		{name: "first registration discovers zone", responseAZ: 2, wantAZ: "AZ02", wantLookups: 1},
+		{name: "missing NodeInfo and zero leave zone absent", wantLookups: 1},
+		{name: "initial lookup errors remain fatal", lookupErr: assert.AnError, wantErr: assert.AnError, wantLookups: 1},
+		{name: "read errors remain fatal", readErr: assert.AnError, wantErr: assert.AnError},
+		{name: "write errors remain fatal", storedAZ: confirmedAZ, writeErr: assert.AnError, wantErr: assert.AnError},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			nodeInfoCli := &mockNodeInfoClient{storedHomeAZ: tt.storedAZ, getErr: tt.readErr, err: tt.writeErr}
+			nmaCli := &mockNMAgentClient{homeAzResponse: nmagent.AzResponse{HomeAz: tt.responseAZ}, err: tt.lookupErr}
+			node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "test-node", UID: "test-uid"}}
+			err := buildAndCreateNodeInfo(t.Context(), &mockIMDSClient{vmUniqueID: "test-vm"}, nmaCli, nodeInfoCli, node)
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+				if tt.readErr != nil || tt.lookupErr != nil {
+					require.Nil(t, nodeInfoCli.createdNodeInfo)
+				}
+			} else {
+				require.NoError(t, err)
+				require.NotNil(t, nodeInfoCli.createdNodeInfo)
+				assert.Equal(t, tt.wantAZ, nodeInfoCli.createdNodeInfo.Spec.HomeAZ)
+				assert.Equal(t, "test-vm", nodeInfoCli.createdNodeInfo.Spec.VMUniqueID)
+			}
+			assert.Equal(t, 1, nodeInfoCli.getCalls)
+			assert.Equal(t, tt.wantLookups, nmaCli.calls)
+		})
+	}
+}
+
+func TestBuildAndCreateNodeInfo_ApplyPreservesHomeAZ(t *testing.T) {
+	const storedAZ = "AZ01"
+	gvk := mtv1alpha1.GroupVersion.WithKind("NodeInfo")
+	for _, tt := range []struct {
+		name       string
+		responseAZ uint
+		lookupErr  error
+	}{
+		{name: "zero"},
+		{name: "different zone", responseAZ: 2},
+		{name: "invalid zone", responseAZ: 100},
+		{name: "lookup failure", lookupErr: assert.AnError},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			stored := &mtv1alpha1.NodeInfo{
+				TypeMeta:   metav1.TypeMeta{APIVersion: gvk.GroupVersion().String(), Kind: gvk.Kind},
+				ObjectMeta: metav1.ObjectMeta{Name: "test-node"},
+				Spec:       mtv1alpha1.NodeInfoSpec{VMUniqueID: "test-vm", HomeAZ: storedAZ},
+			}
+			var getCalls, applyCalls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.Method {
+				case http.MethodGet:
+					getCalls.Add(1)
+					assert.NoError(t, json.NewEncoder(w).Encode(stored))
+				case http.MethodPost:
+					w.WriteHeader(http.StatusConflict)
+					assert.NoError(t, json.NewEncoder(w).Encode(apierrors.NewAlreadyExists(
+						schema.GroupResource{Group: gvk.Group, Resource: "nodeinfo"}, stored.Name).ErrStatus))
+				case http.MethodPatch:
+					applyCalls.Add(1)
+					assert.Equal(t, "application/apply-patch+yaml", r.Header.Get("Content-Type"))
+					assert.Equal(t, "azure-cns", r.URL.Query().Get("fieldManager"))
+					assert.Equal(t, "true", r.URL.Query().Get("force"))
+					var applied mtv1alpha1.NodeInfo
+					if err := json.NewDecoder(r.Body).Decode(&applied); !assert.NoError(t, err) {
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					assert.Equal(t, storedAZ, applied.Spec.HomeAZ, "apply must not omit or replace the stored HomeAZ")
+					assert.Equal(t, stored.Spec.VMUniqueID, applied.Spec.VMUniqueID)
+					assert.NoError(t, json.NewEncoder(w).Encode(stored))
+				default:
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL)
+					w.WriteHeader(http.StatusMethodNotAllowed)
+				}
+			}))
+			t.Cleanup(server.Close)
+			mapper := meta.NewDefaultRESTMapper([]schema.GroupVersion{mtv1alpha1.GroupVersion})
+			mapper.Add(gvk, meta.RESTScopeRoot)
+			cli, err := client.New(&rest.Config{Host: server.URL}, client.Options{Scheme: multitenancy.Scheme, Mapper: mapper})
+			require.NoError(t, err)
+			nmaCli := &mockNMAgentClient{homeAzResponse: nmagent.AzResponse{HomeAz: tt.responseAZ}, err: tt.lookupErr}
+			node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: stored.Name, UID: "test-uid"}}
+			require.NoError(t, buildAndCreateNodeInfo(t.Context(), &mockIMDSClient{vmUniqueID: stored.Spec.VMUniqueID},
+				nmaCli, &multitenancy.NodeInfoClient{Cli: cli}, node))
+			assert.Equal(t, int32(1), getCalls.Load())
+			assert.Equal(t, int32(1), applyCalls.Load())
+			assert.Zero(t, nmaCli.calls)
 		})
 	}
 }
