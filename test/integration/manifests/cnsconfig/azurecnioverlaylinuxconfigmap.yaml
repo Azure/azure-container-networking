@@ -27,7 +27,6 @@ data:
       "CNIConflistScenario": "v4overlay",
       "EnableAsyncPodDelete": true,
       "EnableCNIConflistGeneration": true,
-      "EnableIPAMv2": true,
       "EnableOverlayBlackholeRoutes": true,
       "EnableStateMigration": false,
       "EnableSubnetScarcity": false,
