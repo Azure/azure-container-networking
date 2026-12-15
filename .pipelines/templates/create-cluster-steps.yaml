@@ -1,4 +1,5 @@
 parameters:
+  clusterCreateRetries: 2
   clusterType: ""
   clusterName: "" # Recommended to pass in unique identifier
   vmSize: ""
@@ -11,6 +12,7 @@ parameters:
 
 steps:
   - task: AzureCLI@2
+    retryCountOnTaskFailure: ${{ parameters.clusterCreateRetries }}
     inputs:
       azureSubscription: $(BUILD_VALIDATIONS_SERVICE_CONNECTION)
       scriptLocation: "inlineScript"
@@ -18,6 +20,15 @@ steps:
       addSpnToEnvironment: true
       inlineScript: |
         set -e
+        # Pipeline variables are exported as environment variables by Azure Pipelines.
+        # Cap the window at Bash RANDOM's range; unset or zero disables staggering.
+        jitter_window="${CLUSTER_CREATE_JITTER_SECONDS:-0}"
+        if ! [[ "$jitter_window" =~ ^[0-9]{1,5}$ ]] || (( 10#$jitter_window > 32768 )); then
+          echo "##vso[task.logissue type=error]CLUSTER_CREATE_JITTER_SECONDS must be an integer from 0 to 32768."
+          exit 1
+        fi
+        jitter_window=$((10#$jitter_window))
+
         echo "Check az version"
         az version
 
@@ -49,6 +60,12 @@ steps:
           echo "Cluster teardown completed. Proceeding with recreation..."
         else
           echo "Cluster ${{ parameters.clusterName }} does not exist. Proceeding with creation..."
+        fi
+
+        if (( jitter_window > 0 )); then
+          delay=$((RANDOM % jitter_window))
+          echo "Delaying cluster creation by ${delay}s (window: ${jitter_window}s)."
+          sleep "$delay"
         fi
 
         make -C ./hack/aks ${{ parameters.clusterType }} \
