@@ -30,7 +30,6 @@ data:
       "EnableIPAMv2": true,
       "EnableOverlayBlackholeRoutes": true,
       "EnableStateMigration": false,
-      "EnableSubnetScarcity": false,
       "InitializeFromCNI": false,
       "ManageEndpointState": true,
       "ProgramSNATIPTables": false
