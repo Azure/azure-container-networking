@@ -201,10 +201,10 @@ func (client *SecondaryEndpointClient) ConfigureContainerInterfacesAndRoutes(epI
 		}
 		// Transient: a Discover can be lost before the interface has carrier. Log at
 		// Warn since the retry usually succeeds; the final failure is returned below.
-		logger.Warn("DHCP discover attempt failed, will retry",
-			zap.Int("attempt", attempt), zap.Int("maxAttempts", dhcpDiscoverAttempts),
-			zap.String("ifName", epInfo.IfName), zap.Error(err))
 		if attempt < dhcpDiscoverAttempts {
+			logger.Warn("DHCP discover attempt failed, will retry",
+				zap.Int("attempt", attempt), zap.Int("maxAttempts", dhcpDiscoverAttempts),
+				zap.String("ifName", epInfo.IfName), zap.Error(err))
 			time.Sleep(dhcpDiscoverRetryDelay)
 		}
 	}
