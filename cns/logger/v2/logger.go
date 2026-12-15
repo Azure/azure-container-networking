@@ -88,7 +88,7 @@ func New(cfg Config, out Output, t *Telemetry, metadata []zap.Field) (*zap.Logge
 	if t != nil {
 		t.events = zap.New(platform).With(zap.Int("pid", os.Getpid())).With(out.Fields...)
 		if cfg.AppInsights != nil && t.Client != nil && !t.DisableTrace {
-			ai := cores.ApplicationInsightsCore(cfg.AppInsights, cfg.level, t.trackTrace, t.Client.Flush)
+			ai := cores.ApplicationInsightsCore(cfg.AppInsights, t.trackTrace, t.Client.Flush)
 			sinks = append(sinks, ai.With(metadata))
 		}
 	}

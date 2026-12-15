@@ -535,7 +535,6 @@ func run() (exitCode int) {
 
 func startPodDeleteWatcher(ctx context.Context, z *zap.Logger, cnsconfig *configuration.CNSConfig) {
 	z.Info("AsyncPodDelete is enabled")
-	z.Info("AsyncPodDelete is enabled")
 	asyncDeleteSocketPath := ""
 	if cnsconfig.EnableIPAMUnixSocket {
 		asyncDeleteSocketPath = restserver.IPAMUnixSocketPath
@@ -546,7 +545,6 @@ func startPodDeleteWatcher(ctx context.Context, z *zap.Logger, cnsconfig *config
 	}
 	go func() {
 		_ = retry.Do(func() error {
-			z.Info("starting fsnotify watcher to process missed Pod deletes")
 			z.Info("starting fsnotify watcher to process missed Pod deletes")
 			var endpointCleanup fsnotify.ReleaseIPsClient = client
 			// Stateless CNI also removes the HNS endpoint when it releases IPs.

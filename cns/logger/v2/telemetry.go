@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	ai "github.com/Azure/azure-container-networking/aitelemetry"
+	"github.com/microsoft/ApplicationInsights-Go/appinsights"
 	"go.uber.org/zap"
 )
 
@@ -49,16 +50,26 @@ func (t *Telemetry) SetAPIServer(host string) {
 func (t *Telemetry) properties(fields map[string]string) map[string]string {
 	props := make(map[string]string, len(fields)+4)
 	maps.Copy(props, fields)
-	t.mu.RLock()
-	maps.Copy(props, t.dimensions)
-	t.mu.RUnlock()
+	t.addDimensions(props)
 	return props
 }
 
-func (t *Telemetry) trackTrace(report ai.Report) {
-	report.CustomDimensions = t.properties(report.CustomDimensions)
-	report.Context = report.CustomDimensions["NodeID"]
-	t.Client.TrackLog(report)
+func (t *Telemetry) addDimensions(props map[string]string) {
+	t.mu.RLock()
+	maps.Copy(props, t.dimensions)
+	t.mu.RUnlock()
+}
+
+func (t *Telemetry) trackTrace(trace *appinsights.TraceTelemetry) {
+	trace.Properties["Level"] = trace.SeverityLevel.String()
+	t.addDimensions(trace.Properties)
+	t.Client.TrackLog(ai.Report{
+		Message:          trace.Message,
+		Level:            trace.SeverityLevel,
+		Tags:             trace.Tags,
+		CustomDimensions: trace.Properties,
+		Context:          trace.Properties["NodeID"],
+	})
 }
 
 func (t *Telemetry) TrackEvent(event ai.Event) {

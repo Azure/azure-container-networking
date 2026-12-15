@@ -5,7 +5,7 @@ go 1.26.6
 toolchain go1.27.5
 
 require (
-	github.com/Azure/azure-container-networking/zapai v0.0.3
+	github.com/Azure/azure-container-networking/zapai v0.0.3-0.20261215212126-ebf89cb40300
 	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.24.0
 	github.com/Azure/azure-sdk-for-go/sdk/azidentity v1.15.0
 	github.com/Azure/azure-sdk-for-go/sdk/keyvault/azsecrets v0.12.0
