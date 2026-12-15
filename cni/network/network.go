@@ -69,14 +69,13 @@ const (
 	nmAgentSnatAndDnsSupportAPI = "NetworkManagementDNSSupport"
 )
 
-// cnsRequestTimeout returns the CNS client timeout configured in the network config,
-// falling back to defaultRequestTimeout when unset.
-func cnsRequestTimeout(nwCfg *cni.NetworkConfig) time.Duration {
-	if nwCfg == nil || nwCfg.CNSRequestTimeoutSeconds <= 0 {
+// cnsRequestTimeout returns the CNS client timeout for the configured seconds.
+// Unset uses defaultRequestTimeout; 0 means no timeout.
+func cnsRequestTimeout(seconds *int) time.Duration {
+	if seconds == nil {
 		return defaultRequestTimeout
 	}
-
-	return time.Duration(nwCfg.CNSRequestTimeoutSeconds) * time.Second
+	return time.Duration(*seconds) * time.Second
 }
 
 // Wire Server addresses per environment.
@@ -435,8 +434,6 @@ func (plugin *NetPlugin) Add(args *cniSkel.CmdArgs) error {
 		return err
 	}
 
-	plugin.nm.SetCNSRequestTimeout(cnsRequestTimeout(nwCfg))
-
 	// Parse Pod arguments.
 	k8sPodName, k8sNamespace, err := plugin.getPodInfo(args.Args)
 	if err != nil {
@@ -543,7 +540,7 @@ func (plugin *NetPlugin) Add(args *cniSkel.CmdArgs) error {
 		}
 	}
 
-	cnsClient, err := cnscli.NewWithUnixSocket(nwCfg.CNSUrl, nwCfg.CNSSocketPath, cnsRequestTimeout(nwCfg))
+	cnsClient, err := cnscli.NewWithUnixSocket(nwCfg.CNSUrl, nwCfg.CNSSocketPath, cnsRequestTimeout(nwCfg.CNSRequestTimeoutSeconds))
 	if err != nil {
 		return fmt.Errorf("failed to create cns client with error: %w", err)
 	}
@@ -659,7 +656,7 @@ func (plugin *NetPlugin) Add(args *cniSkel.CmdArgs) error {
 		//	ipamAddResult.interfaceInfo[ifIndex].IPConfigs, epInfo.Data[network.VlanIDKey], k8sPodName, k8sNamespace, plugin.nm.GetNumberOfEndpoints("", nwCfg.Name)))
 		endpointIndex++
 	}
-	cnsclient, err := cnscli.New(nwCfg.CNSUrl, cnsRequestTimeout(nwCfg))
+	cnsclient, err := cnscli.New(nwCfg.CNSUrl, cnsRequestTimeout(nwCfg.CNSRequestTimeoutSeconds))
 	if err != nil {
 		return errors.Wrap(err, "failed to create cns client")
 	}
@@ -1092,8 +1089,6 @@ func (plugin *NetPlugin) Delete(args *cniSkel.CmdArgs) error {
 		return err
 	}
 
-	plugin.nm.SetCNSRequestTimeout(cnsRequestTimeout(nwCfg))
-
 	// Parse Pod arguments.
 	if k8sPodName, k8sNamespace, err = plugin.getPodInfo(args.Args); err != nil {
 		logger.Error("Failed to get POD info", zap.Error(err))
@@ -1119,7 +1114,7 @@ func (plugin *NetPlugin) Delete(args *cniSkel.CmdArgs) error {
 	if plugin.ipamInvoker == nil {
 		switch nwCfg.IPAM.Type {
 		case network.AzureCNS:
-			cnsClient, cnsErr := cnscli.NewWithUnixSocket("", nwCfg.CNSSocketPath, cnsRequestTimeout(nwCfg))
+			cnsClient, cnsErr := cnscli.NewWithUnixSocket("", nwCfg.CNSSocketPath, cnsRequestTimeout(nwCfg.CNSRequestTimeoutSeconds))
 			if cnsErr != nil {
 				logger.Error("failed to create cns client", zap.Error(cnsErr))
 				return errors.Wrap(cnsErr, "failed to create cns client")
@@ -1378,7 +1373,7 @@ func (plugin *NetPlugin) Update(args *cniSkel.CmdArgs) error {
 		return plugin.Errorf("%s", err.Error())
 	}
 
-	cnsclient, err := cnscli.New(nwCfg.CNSUrl, cnsRequestTimeout(nwCfg))
+	cnsclient, err := cnscli.New(nwCfg.CNSUrl, cnsRequestTimeout(nwCfg.CNSRequestTimeoutSeconds))
 	if err != nil {
 		logger.Error("failed to initialized cns client",
 			zap.String("url", nwCfg.CNSUrl),

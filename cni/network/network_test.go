@@ -1918,20 +1918,20 @@ func TestWireServerAddressForEnv(t *testing.T) {
 }
 
 func TestCNSRequestTimeout(t *testing.T) {
+	zero, thirty := 0, 30
 	tests := []struct {
 		name     string
-		cfg      *cni.NetworkConfig
+		seconds  *int
 		expected time.Duration
 	}{
-		{name: "nil config uses default", cfg: nil, expected: defaultRequestTimeout},
-		{name: "unset uses default", cfg: &cni.NetworkConfig{}, expected: defaultRequestTimeout},
-		{name: "negative uses default", cfg: &cni.NetworkConfig{CNSRequestTimeoutSeconds: -5}, expected: defaultRequestTimeout},
-		{name: "configured value is used", cfg: &cni.NetworkConfig{CNSRequestTimeoutSeconds: 30}, expected: 30 * time.Second},
+		{name: "unset uses default", seconds: nil, expected: defaultRequestTimeout},
+		{name: "zero disables timeout", seconds: &zero, expected: 0},
+		{name: "configured value is used", seconds: &thirty, expected: 30 * time.Second},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.expected, cnsRequestTimeout(tt.cfg))
+			assert.Equal(t, tt.expected, cnsRequestTimeout(tt.seconds))
 		})
 	}
 }
