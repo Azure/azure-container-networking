@@ -22,6 +22,8 @@ var errUnknownConflistScenario = errors.New("unable to generate cni conflist for
 type cniConflistScenario string
 
 const (
+	scenarioV4Overlay             cniConflistScenario = "v4overlay"
+	scenarioDualStackOverlay      cniConflistScenario = "dualStackOverlay"
 	scenarioOverlay               cniConflistScenario = "overlay"
 	scenarioCilium                cniConflistScenario = "cilium"
 	scenarioSWIFT                 cniConflistScenario = "swift"
@@ -49,7 +51,7 @@ func newConflistGenerator(cnsconfig *configuration.CNSConfig, path, scenario str
 	}
 
 	switch cniConflistScenario(scenario) {
-	case scenarioOverlay:
+	case scenarioOverlay, scenarioV4Overlay, scenarioDualStackOverlay:
 		return &cniconflist.OverlayGenerator{Writer: writer, CNSSocketPath: cnsSocketPath}, nil
 	case scenarioCilium:
 		return &cniconflist.CiliumGenerator{Writer: writer, CNSSocketPath: cnsSocketPath}, nil
