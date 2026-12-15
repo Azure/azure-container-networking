@@ -31,7 +31,5 @@ data:
       "EnableOverlayBlackholeRoutes": true,
       "EnableStateMigration": false,
       "EnableSubnetScarcity": false,
-      "InitializeFromCNI": true,
-      "ManageEndpointState": false,
       "ProgramSNATIPTables": false
     }

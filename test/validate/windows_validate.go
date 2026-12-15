@@ -93,7 +93,7 @@ var windowsChecksMap = map[string][]check{
 			podLabelSelector: privilegedLabelSelector,
 			podNamespace:     privilegedNamespace,
 			cmd:              cnsWinManagedStateFileCmd,
-		}, // cns configmap "ManageEndpointState": true, | Endpoints managed in CNS State File
+		},
 		{
 			name:             "cns cache",
 			stateFileIPs:     cnsCacheStateFileIps,

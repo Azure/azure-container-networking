@@ -75,7 +75,6 @@ if [ ${cni} = 'cilium' ] || [ ${cni} = 'cniv2' ]; then
 
   kubectl get pods -n kube-system -l k8s-app=azure-cns
   echo "Capture State Files from CNS pods"
-  managed=`kubectl get cm cns-config -n kube-system -o jsonpath='{.data.cns_config\.json}' | jq .ManageEndpointState`
   for pod in $podList; do
     node=`kubectl get pod -n kube-system $pod -o custom-columns=NODE:.spec.nodeName,NAME:.metadata.name --no-headers | awk '{print $1}'`
     mkdir -p ${acnLogs}/"$node"_logs/CNS-output/
@@ -88,11 +87,9 @@ if [ ${cni} = 'cilium' ] || [ ${cni} = 'cniv2' ]; then
     file="azure-cns.json"
     kubectl exec -i -n kube-system $pod -- cat /var/lib/azure-network/$file > ${acnLogs}/"$node"_logs/CNS-output/$file
     echo "CNS State, $file, captured: ${acnLogs}/"$node"_logs/CNS-output/$file"
-    if [ $managed = "true" ]; then
-      file="azure-endpoints.json"
-      kubectl exec -i -n kube-system $pod -- cat /var/run/azure-cns/$file > ${acnLogs}/"$node"_logs/CNS-output/$file
-      echo "CNS Managed State, $file, captured: ${acnLogs}/"$node"_logs/CNS-output/$file"
-    fi
+    file="azure-endpoints.json"
+    kubectl exec -i -n kube-system $pod -- cat /var/run/azure-cns/$file > ${acnLogs}/"$node"_logs/CNS-output/$file
+    echo "CNS Managed State, $file, captured: ${acnLogs}/"$node"_logs/CNS-output/$file"
   done
 fi
 

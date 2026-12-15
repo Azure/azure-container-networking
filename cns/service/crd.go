@@ -62,13 +62,6 @@ func initializeCRD(ctx context.Context, z *zap.Logger, service *restserver.HTTPR
 		return errors.Wrap(err, "Failed to write empty object to CNI state")
 	}
 
-	// CNI keys pods by interface ID. CNS keys them by container ID.
-	cns.GlobalPodInfoScheme = cns.InterfaceIDPodInfoScheme
-	if cnsconfig.ManageEndpointState {
-		cns.GlobalPodInfoScheme = cns.InfraIDPodInfoScheme
-	}
-	logger.Log.Printf("Set GlobalPodInfoScheme %v (InitializeFromCNI=%t)", cns.GlobalPodInfoScheme, cnsconfig.InitializeFromCNI)
-
 	if err := InitializeCRDState(ctx, z, service, cnsconfig); err != nil {
 		return fmt.Errorf("Failed to start CRD Controller, err:%w.\n", err) //nolint:revive,staticcheck // Preserve the startup log message.
 	}
@@ -190,7 +183,7 @@ func InitializeCRDState(ctx context.Context, z *zap.Logger, httpRestService *res
 		}
 	}
 
-	// perform state migration from CNI in case CNS is set to manage the endpoint state and has emty state
+	// Migrate CNI state before the provider reads the CNS endpoint store.
 	if cnsconfig.EnableStateMigration && !httpRestService.EndpointStateStore.Exists() {
 		if err = PopulateCNSEndpointState(httpRestService.EndpointStateStore); err != nil {
 			return errors.Wrap(err, "failed to create CNS EndpointState From CNI")
@@ -201,7 +194,7 @@ func InitializeCRDState(ctx context.Context, z *zap.Logger, httpRestService *res
 		}
 	}
 
-	podInfoByIPProvider, err := getPodInfoByIPProvider(cnsconfig.ManageEndpointState, httpRestService.EndpointStateStore)
+	podInfoByIPProvider, err := getPodInfoByIPProvider(httpRestService.EndpointStateStore)
 	if err != nil {
 		return errors.Wrap(err, "failed to initialize ip state")
 	}

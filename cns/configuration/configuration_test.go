@@ -54,7 +54,6 @@ func TestReadConfigFromFile(t *testing.T) {
 			path: "testdata/good.json",
 			want: &CNSConfig{
 				ChannelMode:                  "Direct",
-				InitializeFromCNI:            true,
 				EnableHomeAZ:                 true,
 				EnableHomeAZMultitenancy:     true,
 				EnableIPv6Multitenancy:       true,

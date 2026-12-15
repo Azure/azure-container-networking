@@ -9,33 +9,18 @@ import (
 	"github.com/Azure/azure-container-networking/cns"
 	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/restserver"
-	cnipodprovider "github.com/Azure/azure-container-networking/cns/stateprovider/cni"
 	cnspodprovider "github.com/Azure/azure-container-networking/cns/stateprovider/cns"
 	"github.com/Azure/azure-container-networking/store"
 	"github.com/pkg/errors"
 )
 
-// getPodInfoByIPProvider returns a PodInfoByIPProvider that reads endpoint state from the configured source
-func getPodInfoByIPProvider(manageEndpointState bool, endpointStateStore store.KeyValueStore) (podInfoByIPProvider cns.PodInfoByIPProvider, err error) {
-	switch {
-	case manageEndpointState:
-		logger.Log.Printf("Initializing from self managed endpoint store")
-		podInfoByIPProvider, err = cnspodprovider.New(endpointStateStore)
-		if err != nil {
-			if errors.Is(err, store.ErrKeyNotFound) {
-				logger.Log.Printf("[Azure CNS] No endpoint state found, skipping initializing CNS state")
-			} else {
-				return podInfoByIPProvider, errors.Wrap(err, "failed to create CNS PodInfoProvider")
-			}
-		}
-	default:
-		logger.Log.Printf("Initializing from CNI")
-		podInfoByIPProvider, err = cnipodprovider.New()
-		if err != nil {
-			return podInfoByIPProvider, errors.Wrap(err, "failed to create CNI PodInfoProvider")
-		}
+func getPodInfoByIPProvider(endpointStore store.KeyValueStore) (cns.PodInfoByIPProvider, error) {
+	provider, err := cnspodprovider.New(endpointStore)
+	// On first startup the provider has no endpoints to restore.
+	if err != nil && !errors.Is(err, store.ErrKeyNotFound) {
+		return nil, errors.Wrap(err, "failed to create CNS PodInfoProvider")
 	}
-	return podInfoByIPProvider, nil
+	return provider, nil
 }
 
 // PopulateCNSEndpointState initilizes CNS Endpoint State by Migrating the CNI state.

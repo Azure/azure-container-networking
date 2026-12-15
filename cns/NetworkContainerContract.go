@@ -219,17 +219,10 @@ func (f PodInfoByIPProviderFunc) PodInfoByIP() (map[string]PodInfo, error) {
 	return f()
 }
 
-var GlobalPodInfoScheme = InterfaceIDPodInfoScheme
-
-// podInfoScheme indicates which schema should be used when generating
-// the map key in the Key() function on a podInfo object.
 type podInfoScheme int
 
-const (
-	_ podInfoScheme = iota
-	InterfaceIDPodInfoScheme
-	InfraIDPodInfoScheme
-)
+// Keep the serialized version of pod information keyed by infra container ID.
+const InfraIDPodInfoScheme podInfoScheme = 2
 
 // PodInfo represents the object that we are providing network for.
 type PodInfo interface {
@@ -261,7 +254,6 @@ type KubernetesPodInfo struct {
 
 var _ PodInfo = (*podInfo)(nil)
 
-// podInfo implements PodInfo for multiple schemas of Key
 type podInfo struct {
 	KubernetesPodInfo
 	PodInfraContainerID   string
@@ -293,19 +285,8 @@ func (p *podInfo) InterfaceID() string {
 	return p.PodInterfaceID
 }
 
-// Key is a unique string representation of the PodInfo.
-// If the PodInfo.Version == kubernetes, the Key is composed of the
-// orchestrator pod name and namespace. if the Version is interfaceID, key is
-// composed of the CNI interfaceID, which is generated from the CRI infra
-// container ID and the pod net ns primary interface name.
-// If the version in InfraContainerID then the key is containerID.
 func (p *podInfo) Key() string {
-	switch p.Version {
-	case InfraIDPodInfoScheme:
-		return p.PodInfraContainerID
-	default:
-		return p.PodInterfaceID
-	}
+	return p.PodInfraContainerID
 }
 
 func (p *podInfo) Name() string {
@@ -339,7 +320,7 @@ func (p *podInfo) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, a); err != nil {
 		return errors.Wrap(err, "failed to unmarshal podInfo")
 	}
-	p.Version = GlobalPodInfoScheme
+	p.Version = InfraIDPodInfoScheme
 	return nil
 }
 
@@ -353,7 +334,7 @@ func NewPodInfo(infraContainerID, interfaceID, name, namespace string) PodInfo {
 		},
 		PodInfraContainerID: infraContainerID,
 		PodInterfaceID:      interfaceID,
-		Version:             GlobalPodInfoScheme,
+		Version:             InfraIDPodInfoScheme,
 	}
 }
 
@@ -372,9 +353,6 @@ func NewPodInfoFromIPConfigsRequest(req IPConfigsRequest) (PodInfo, error) {
 	p, err := UnmarshalPodInfo(req.OrchestratorContext)
 	if err != nil {
 		return nil, err
-	}
-	if GlobalPodInfoScheme == InterfaceIDPodInfoScheme && req.PodInterfaceID == "" {
-		return nil, fmt.Errorf("need interfaceID for pod info but request was empty")
 	}
 	p.(*podInfo).PodInfraContainerID = req.InfraContainerID
 	p.(*podInfo).PodInterfaceID = req.PodInterfaceID

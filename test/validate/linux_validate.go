@@ -40,7 +40,7 @@ var linuxChecksMap = map[string][]check{
 			podNamespace:     privilegedNamespace,
 			containerName:    "debug",
 			cmd:              cnsManagedStateFileCmd,
-		}, // cns configmap "ManageEndpointState": true, | Endpoints managed in CNS State File
+		},
 		{
 			name:             "cilium",
 			stateFileIPs:     ciliumStateFileIps,
@@ -89,7 +89,7 @@ var linuxChecksMap = map[string][]check{
 			podLabelSelector: privilegedLabelSelector,
 			podNamespace:     privilegedNamespace,
 			cmd:              azureVnetStateFileCmd,
-		}, // cns configmap "ManageEndpointState": false, | Endpoints managed in CNI State File
+		},
 	},
 	"dualstack": {
 		{
@@ -116,7 +116,7 @@ var linuxChecksMap = map[string][]check{
 			podNamespace:     privilegedNamespace,
 			containerName:    "debug",
 			cmd:              cnsManagedStateFileCmd,
-		}, // cns configmap "ManageEndpointState": true, | Endpoints managed in CNS State File
+		},
 		{
 			name:             "cns cache",
 			stateFileIPs:     cnsCacheStateFileIps,
@@ -134,7 +134,7 @@ var linuxChecksMap = map[string][]check{
 			podNamespace:     privilegedNamespace,
 			containerName:    "debug",
 			cmd:              cnsManagedStateFileCmd,
-		}, // cns configmap "ManageEndpointState": true, | Endpoints managed in CNS State File
+		},
 		{
 			name:             "cilium",
 			stateFileIPs:     ciliumStateFileDualStackIps,

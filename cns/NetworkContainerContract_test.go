@@ -23,7 +23,7 @@ func TestUnmarshalPodInfo(t *testing.T) {
 					PodName:      "pod",
 					PodNamespace: "namespace",
 				},
-				Version: GlobalPodInfoScheme,
+				Version: InfraIDPodInfoScheme,
 			},
 		},
 		{
@@ -34,7 +34,7 @@ func TestUnmarshalPodInfo(t *testing.T) {
 					PodName:      "pod",
 					PodNamespace: "namespace",
 				},
-				Version: GlobalPodInfoScheme,
+				Version: InfraIDPodInfoScheme,
 			},
 		},
 		{
@@ -98,7 +98,6 @@ func TestIPConfigsResponsePodConfigurationsJSON(t *testing.T) {
 }
 
 func TestNewPodInfoFromIPConfigsRequest(t *testing.T) {
-	GlobalPodInfoScheme = InterfaceIDPodInfoScheme
 	tests := []struct {
 		name    string
 		req     IPConfigsRequest
@@ -119,7 +118,7 @@ func TestNewPodInfoFromIPConfigsRequest(t *testing.T) {
 				},
 				PodInterfaceID:      "abcdef-eth0",
 				PodInfraContainerID: "abcdef",
-				Version:             InterfaceIDPodInfoScheme,
+				Version:             InfraIDPodInfoScheme,
 			},
 		},
 		{
@@ -128,7 +127,11 @@ func TestNewPodInfoFromIPConfigsRequest(t *testing.T) {
 				InfraContainerID:    "abcdef",
 				OrchestratorContext: []byte(`{"PodName":"pod","PodNamespace":"namespace"}`),
 			},
-			want:    &podInfo{},
+			want: NewPodInfo("abcdef", "", "pod", "namespace"),
+		},
+		{
+			name:    "invalid orchestrator context",
+			req:     IPConfigsRequest{OrchestratorContext: []byte(`{{}`)},
 			wantErr: true,
 		},
 	}
@@ -138,10 +141,11 @@ func TestNewPodInfoFromIPConfigsRequest(t *testing.T) {
 			if tt.wantErr {
 				assert.Error(t, err)
 				return
-			} else {
-				assert.NoError(t, err)
 			}
-			assert.Equal(t, tt.want, got)
+			if assert.NoError(t, err) {
+				assert.Equal(t, tt.want, got)
+				assert.Equal(t, tt.req.InfraContainerID, got.Key())
+			}
 		})
 	}
 }

@@ -41,13 +41,8 @@ func initializeDirect(ctx context.Context, service cns.HTTPService, monitorInter
 	service.AttachIPConfigsHandlerMiddleware(&middlewares.StandaloneSWIFTv2Middleware{})
 }
 
-func initializeAzureHost(ctx context.Context, service *restserver.HTTPRestService, manageEndpointState bool) error {
-	if !manageEndpointState {
-		return errors.New("ManageEndpointState must be set to true for AzureHost mode")
-	}
-
-	cns.GlobalPodInfoScheme = cns.InfraIDPodInfoScheme
-	provider, err := getPodInfoByIPProvider(manageEndpointState, service.EndpointStateStore)
+func initializeAzureHost(ctx context.Context, service *restserver.HTTPRestService) error {
+	provider, err := getPodInfoByIPProvider(service.EndpointStateStore)
 	if err != nil {
 		return errors.Wrap(err, "[Azure CNS] Failed to get PodInfoByIPProvider")
 	}

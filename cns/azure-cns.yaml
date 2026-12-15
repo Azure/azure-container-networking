@@ -208,8 +208,6 @@ data:
           "NodeSyncIntervalInSeconds": 30
       },
       "ChannelMode": "CRD",
-      "InitializeFromCNI": true,
-      "ManageEndpointState": false,
       "ProgramSNATIPTables" : false
     }
-# Toggle ManageEndpointState and ProgramSNATIPTables to true for delegated IPAM use case.
+# Toggle ProgramSNATIPTables to true for delegated IPAM use case.
