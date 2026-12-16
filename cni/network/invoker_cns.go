@@ -320,7 +320,7 @@ func setHostOptions(ncSubnetPrefix *net.IPNet, options map[string]interface{}, i
 
 	snatPrimaryIPJump := fmt.Sprintf("%s --to %s", iptables.Snat, ncPrimaryIP.String())
 	// we need to snat IMDS traffic to node IP, this sets up snat '--to'
-	snatHostIPJump := fmt.Sprintf("%s --to %s", iptables.Snat, info.hostPrimaryIP)
+	snatHostIPJump := fmt.Sprintf("%s --to %s", iptables.Snat, hostIP.String())
 
 	iptablesClient := iptables.NewClient()
 	var iptableCmds []iptables.IPTableEntry

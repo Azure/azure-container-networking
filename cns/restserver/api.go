@@ -120,7 +120,7 @@ func (service *HTTPRestService) createNetwork(w http.ResponseWriter, r *http.Req
 								break
 							}
 
-							err = dc.CreateNetwork(req.NetworkName, nicInfo, req.Options)
+							err = dc.CreateNetwork(r.Context(), req.NetworkName, nicInfo, req.Options)
 							if err != nil {
 								returnMessage = fmt.Sprintf("[Azure CNS] Error. CreateNetwork failed %v.", err.Error())
 								returnCode = types.UnexpectedError
@@ -199,7 +199,7 @@ func (service *HTTPRestService) deleteNetwork(w http.ResponseWriter, r *http.Req
 		// Network does exist
 		if err == nil {
 			logger.Printf("[Azure CNS] Deleting network with name %v.", req.NetworkName)
-			err := dc.DeleteNetwork(req.NetworkName)
+			err := dc.DeleteNetwork(r.Context(), req.NetworkName)
 			if err != nil {
 				returnMessage = fmt.Sprintf("[Azure CNS] Error. DeleteNetwork failed %v.", err.Error())
 				returnCode = types.UnexpectedError

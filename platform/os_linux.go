@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net/netip"
 	"os"
 	"os/exec"
 	"strings"
@@ -143,16 +144,15 @@ func (p *execClient) ExecuteCommand(ctx context.Context, command string, args ..
 	return out.String(), nil
 }
 
-func SetOutboundSNAT(subnet string) error {
-	p := NewExecClient(nil)
-	cmd := fmt.Sprintf("iptables -t nat -A POSTROUTING -m iprange ! --dst-range 168.63.129.16 -m addrtype ! --dst-type local ! -d %v -j MASQUERADE",
-		subnet)
-	_, err := p.ExecuteRawCommand(cmd)
+func SetOutboundSNAT(ctx context.Context, subnet string) error {
+	prefix, err := netip.ParsePrefix(subnet)
 	if err != nil {
-		log.Printf("SNAT Iptable rule was not set")
-		return err
+		return fmt.Errorf("invalid outbound SNAT subnet: %w", err)
 	}
-	return nil
+	_, err = NewExecClient(nil).ExecuteCommand(ctx, "iptables", "-t", "nat", "-A", "POSTROUTING",
+		"-m", "iprange", "!", "--dst-range", "168.63.129.16", "-m", "addrtype", "!", "--dst-type", "local",
+		"!", "-d", prefix.String(), "-j", "MASQUERADE")
+	return err
 }
 
 // ClearNetworkConfiguration clears the azure-vnet.json contents.

@@ -164,7 +164,7 @@ func (p *execClient) ExecuteCommand(ctx context.Context, command string, args ..
 	return stdout.String(), nil
 }
 
-func SetOutboundSNAT(subnet string) error {
+func SetOutboundSNAT(_ context.Context, _ string) error {
 	return nil
 }
 

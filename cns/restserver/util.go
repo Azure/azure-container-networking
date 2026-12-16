@@ -753,7 +753,7 @@ func (service *HTTPRestService) restoreNetworkState() error {
 			}
 
 			if enableSnat {
-				err := platform.SetOutboundSNAT(nwInfo.NicInfo.Subnet)
+				err := platform.SetOutboundSNAT(context.TODO(), nwInfo.NicInfo.Subnet)
 				if err != nil {
 					logger.Printf("[Azure CNS] Error setting up SNAT outbound rule %v", err)
 					return err

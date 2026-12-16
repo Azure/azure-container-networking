@@ -3,8 +3,10 @@ package iptables
 // This package contains wrapper functions to program iptables rules
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/Azure/azure-container-networking/cni/log"
@@ -106,26 +108,20 @@ func NewClient() *Client {
 	}
 }
 
-// Run iptables command
+// RunCmd runs a whitespace-delimited rule without shell expansion.
 func (c *Client) RunCmd(version, params string) error {
-	var cmd string
-
 	iptCmd := iptables
 	if version == V6 {
 		iptCmd = ip6tables
 	}
 
-	if DisableIPTableLock {
-		cmd = fmt.Sprintf("%s %s", iptCmd, params)
-	} else {
-		cmd = fmt.Sprintf("%s -w %d %s", iptCmd, lockTimeout, params)
+	args := strings.Fields(params)
+	if !DisableIPTableLock {
+		args = append([]string{"-w", strconv.Itoa(lockTimeout)}, args...)
 	}
 
-	if _, err := c.pl.ExecuteRawCommand(cmd); err != nil {
-		return err
-	}
-
-	return nil
+	_, err := c.pl.ExecuteCommand(context.TODO(), iptCmd, args...)
+	return err
 }
 
 // check if iptable chain alreay exists
