@@ -269,6 +269,11 @@ func (nw *network) newEndpointImplHnsV1(epInfo *EndpointInfo, plc platform.ExecC
 	return ep, nil
 }
 
+// powershellLiteral returns s as a PowerShell single-quoted string. PowerShell does not expand variables or subexpressions in it.
+func powershellLiteral(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+}
+
 func (nw *network) addIPv6NeighborEntryForGateway(epInfo *EndpointInfo, plc platform.ExecClient) error {
 	var (
 		err error
@@ -281,8 +286,9 @@ func (nw *network) addIPv6NeighborEntryForGateway(epInfo *EndpointInfo, plc plat
 		}
 
 		// run powershell cmd to set neighbor entry for gw ip to 12-34-56-78-9a-bc
-		cmd := fmt.Sprintf("New-NetNeighbor -IPAddress %s -InterfaceAlias \"%s (%s)\" -LinkLayerAddress \"%s\"",
-			nw.Subnets[1].Gateway.String(), containerIfNamePrefix, epInfo.EndpointID, defaultGwMac)
+		alias := fmt.Sprintf("%s (%s)", containerIfNamePrefix, epInfo.EndpointID)
+		cmd := fmt.Sprintf("New-NetNeighbor -IPAddress %s -InterfaceAlias %s -LinkLayerAddress %s",
+			nw.Subnets[1].Gateway.String(), powershellLiteral(alias), powershellLiteral(defaultGwMac))
 
 		if out, err = plc.ExecutePowershellCommand(cmd); err != nil {
 			logger.Error("Adding ipv6 gw neigh entry failed", zap.Any("out", out), zap.Error(err))

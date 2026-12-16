@@ -4,8 +4,10 @@
 package networkutils
 
 import (
+	"context"
 	"fmt"
 	"net"
+	"strings"
 
 	"github.com/Azure/azure-container-networking/cni/log"
 	"github.com/Azure/azure-container-networking/iptables"
@@ -34,7 +36,6 @@ const (
 	toggleIPV6Cmd        = "sysctl -w net.ipv6.conf.all.disable_ipv6=%d"
 	enableIPV6ForwardCmd = "sysctl -w net.ipv6.conf.all.forwarding=1"
 	enableIPV4ForwardCmd = "sysctl -w net.ipv4.conf.all.forwarding=1"
-	disableRACmd         = "sysctl -w net.ipv6.conf.%s.accept_ra=0"
 	acceptRAV6File       = "/proc/sys/net/ipv6/conf/%s/accept_ra"
 )
 
@@ -260,8 +261,7 @@ func (nu NetworkUtils) DisableRAForInterface(ifName string) error {
 		return nil
 	}
 
-	cmd := fmt.Sprintf(disableRACmd, ifName)
-	out, err := nu.plClient.ExecuteRawCommand(cmd)
+	out, err := nu.SetInterfaceSysctl("ipv6", ifName, "accept_ra", "0")
 	if err != nil {
 		logger.Error("Diabling ra failed with", zap.Error(err), zap.Any("out", out), zap.String("ifName", ifName))
 	}
@@ -270,9 +270,17 @@ func (nu NetworkUtils) DisableRAForInterface(ifName string) error {
 }
 
 func (nu NetworkUtils) SetProxyArp(ifName string) error {
-	cmd := fmt.Sprintf("echo 1 > /proc/sys/net/ipv4/conf/%v/proxy_arp", ifName)
-	_, err := nu.plClient.ExecuteRawCommand(cmd)
+	_, err := nu.SetInterfaceSysctl("ipv4", ifName, "proxy_arp", "1")
 	return errors.Wrapf(err, "failed to set proxy arp for interface %v", ifName)
+}
+
+// SetInterfaceSysctl sets net.<family>.conf.<ifName>.<key> without a shell.
+// The key uses "/" separators so that dots in interface names (eth0.1) stay literal.
+func (nu NetworkUtils) SetInterfaceSysctl(family, ifName, key, value string) (string, error) {
+	if ifName == "" || len(ifName) > 15 || ifName == "." || ifName == ".." || strings.ContainsAny(ifName, "/= \t\n\x00") {
+		return "", errors.Errorf("invalid interface name %q", ifName)
+	}
+	return nu.plClient.ExecuteCommand(context.TODO(), "sysctl", "-w", "net/"+family+"/conf/"+ifName+"/"+key+"="+value)
 }
 
 func getPrivateIPSpace() []string {
