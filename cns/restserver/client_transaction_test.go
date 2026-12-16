@@ -21,17 +21,7 @@ import (
 )
 
 func TestClientIPAMFallbackWhenTCPRoutesAreDisabled(t *testing.T) {
-	config := common.ServiceConfig{IPAMSocket: true}
-	service, err := restserver.NewHTTPRestService(
-		&config,
-		&fakes.WireserverClientFake{},
-		nil, nil, nil, nil, nil, nil, nil,
-	)
-	require.NoError(t, err)
-	service.SetOption(acn.OptCnsURL, "tcp://127.0.0.1:0")
-	service.SetOption(acn.OptCnsPort, "")
-	require.NoError(t, service.Init(&config))
-	t.Cleanup(service.Stop)
+	service := restserver.NewHTTPTestService(t, common.ServiceConfig{IPAMSocket: true})
 	server := httptest.NewServer(service.Listener.GetMux())
 	t.Cleanup(server.Close)
 	client, err := cnsclient.New(server.URL, time.Second)

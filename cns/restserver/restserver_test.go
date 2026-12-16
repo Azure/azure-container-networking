@@ -3,6 +3,7 @@ package restserver
 import (
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -10,22 +11,41 @@ import (
 	"github.com/Azure/azure-container-networking/cns/common"
 	"github.com/Azure/azure-container-networking/cns/fakes"
 	acn "github.com/Azure/azure-container-networking/common"
+	"github.com/Azure/azure-container-networking/processlock"
+	"github.com/Azure/azure-container-networking/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestRemoteHTTPContract(t *testing.T) {
-	config := common.ServiceConfig{ChannelMode: cns.Direct}
+func NewHTTPTestService(t *testing.T, config common.ServiceConfig) *HTTPRestService {
+	t.Helper()
+	endpoints, err := store.NewJsonFileStore(
+		filepath.Join(t.TempDir(), "azure-endpoints.json"),
+		processlock.NewMockFileLock(false),
+		nil,
+	)
+	require.NoError(t, err)
 	s, err := NewHTTPRestService(
 		&config,
 		&fakes.WireserverClientFake{},
-		nil, nil, nil, nil, nil, nil, nil,
+		nil,
+		nil,
+		nil,
+		endpoints,
+		nil,
+		nil,
+		nil,
 	)
 	require.NoError(t, err)
 	s.SetOption(acn.OptCnsURL, "tcp://127.0.0.1:0")
 	s.SetOption(acn.OptCnsPort, "")
 	require.NoError(t, s.Init(&config))
 	t.Cleanup(s.Stop)
+	return s
+}
+
+func TestRemoteHTTPContract(t *testing.T) {
+	s := NewHTTPTestService(t, common.ServiceConfig{ChannelMode: cns.Direct})
 
 	// Compare the wire responses with the same handlers on the original Go mux.
 	legacy := http.NewServeMux()
