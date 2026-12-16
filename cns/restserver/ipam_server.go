@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/Azure/azure-container-networking/cns"
+	"github.com/labstack/echo/v4"
 )
 
 // IPAMUnixSocketPath is the path of the CNS IPAM Unix socket.
@@ -26,12 +26,13 @@ func startIPAMServer(socketPath string, service *HTTPRestService, errChan chan<-
 		return nil, fmt.Errorf("starting CNS IPAM Unix listener: %w", err)
 	}
 
+	e := echo.New()
+	service.registerIPAMRoutes(e, "unix")
 	mux := http.NewServeMux()
-	mux.HandleFunc(cns.RequestIPConfig, NewIPAMHandler(service.RequestIPConfigHandler, "unix"))
-	mux.HandleFunc(cns.RequestIPConfigs, NewIPAMHandler(service.RequestIPConfigsHandler, "unix"))
-	mux.HandleFunc(cns.ReleaseIPConfig, NewIPAMHandler(service.ReleaseIPConfigHandler, "unix"))
-	mux.HandleFunc(cns.ReleaseIPConfigs, NewIPAMHandler(service.ReleaseIPConfigsHandler, "unix"))
-	server := &http.Server{Handler: mux, ReadHeaderTimeout: ipamReadHeaderTimeout}
+	mountRoutes(mux, e)
+	server := e.Server
+	server.Handler = mux
+	server.ReadHeaderTimeout = ipamReadHeaderTimeout
 	ipam := &ipamServer{server: server, listener: listener}
 
 	go func() {

@@ -20,6 +20,34 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestClientIPAMFallbackWhenTCPRoutesAreDisabled(t *testing.T) {
+	config := common.ServiceConfig{IPAMSocket: true}
+	service, err := restserver.NewHTTPRestService(
+		&config,
+		&fakes.WireserverClientFake{},
+		nil, nil, nil, nil, nil, nil, nil,
+	)
+	require.NoError(t, err)
+	service.SetOption(acn.OptCnsURL, "tcp://127.0.0.1:0")
+	service.SetOption(acn.OptCnsPort, "")
+	require.NoError(t, service.Init(&config))
+	t.Cleanup(service.Stop)
+	server := httptest.NewServer(service.Listener.GetMux())
+	t.Cleanup(server.Close)
+	client, err := cnsclient.New(server.URL, time.Second)
+	require.NoError(t, err)
+
+	// CNI retries the single-IP API only when the multi-IP API returns 404.
+	_, err = client.RequestIPs(t.Context(), cns.IPConfigsRequest{})
+	require.True(t, cnsclient.IsUnsupportedAPI(err))
+	_, err = client.RequestIPAddress(t.Context(), cns.IPConfigRequest{})
+	require.EqualError(t, err, "http response 404")
+	err = client.ReleaseIPs(t.Context(), cns.IPConfigsRequest{})
+	require.True(t, cnsclient.IsUnsupportedAPI(err))
+	err = client.ReleaseIPAddress(t.Context(), cns.IPConfigRequest{})
+	require.EqualError(t, err, "http response 404")
+}
+
 func TestClientRequestIPsPreservesExistingAssignmentOnEndpointWriteFailure(t *testing.T) {
 	service, err := restserver.NewHTTPRestService(
 		&common.ServiceConfig{},
