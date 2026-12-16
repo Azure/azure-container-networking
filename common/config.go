@@ -107,6 +107,10 @@ const (
 	// Enable CNS to clean up stale HNS resources when a NIC/MAC is reused by a new NC
 	OptEnableStaleHNSCleanupOnNCCreate = "enable-stale-hns-cleanup-on-nc-create"
 
+	// Disable the host-NC APIPA endpoint APIs (CreateHostNCApipaEndpoint and DeleteHostNCApipaEndpoint).
+	// Not user-configurable; CNS sets it automatically based on channel mode (disabled in CRD mode).
+	OptDisableHostNCApipaEndpointAPIs = "disable-hostnc-apipa-endpoint-apis"
+
 	// How long CNS re-checks NMAgent before returning VFP programming pending. 0 value disables this.
 	OptVFPPendingRetryTimeoutMs = "vfp-pending-retry-timeout-ms"
 

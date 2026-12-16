@@ -471,6 +471,15 @@ func sendRegisterNodeRequest(ctx context.Context, httpClient httpDoer, httpRestS
 	return nil
 }
 
+// shouldDisableHostNCApipaEndpointAPIs reports whether the host-NC APIPA endpoint create/delete APIs must be
+// disabled for the given channel mode. In CRD mode (AKS), NCs are sourced from the NodeNetworkConfig CRD
+// and the NNC->NC conversion never sets AllowHostToNCCommunication/AllowNCToHostCommunication, and the
+// AKS SwiftV2 path has no APIPA support either, so no legitimate NC can use these APIs. The only consumers
+// (SwiftV1 multitenancy and standalone SwiftV2 ApipaNIC) run in Direct/Managed mode and are unaffected.
+func shouldDisableHostNCApipaEndpointAPIs(channelMode string) bool {
+	return channelMode == cns.CRD
+}
+
 func startTelemetryService(ctx context.Context) {
 	var config aitelemetry.AIConfig
 
@@ -808,6 +817,7 @@ func main() {
 	httpRemoteRestService.SetOption(acn.OptManageEndpointState, cnsconfig.ManageEndpointState)
 	httpRemoteRestService.SetOption(acn.OptEnableStaleHNSCleanupOnNCCreate, cnsconfig.EnableStaleHNSCleanupOnNCCreate)
 	httpRemoteRestService.SetOption(acn.OptVFPPendingRetryTimeoutMs, cnsconfig.VFPPendingRetryTimeoutMs)
+	httpRemoteRestService.SetOption(acn.OptDisableHostNCApipaEndpointAPIs, shouldDisableHostNCApipaEndpointAPIs(config.ChannelMode))
 
 	// Create default ext network if commandline option is set
 	if len(strings.TrimSpace(createDefaultExtNetworkType)) > 0 {
