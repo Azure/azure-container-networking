@@ -29,6 +29,8 @@ const (
 	transparentTunnelLocalPodsSet = "azure-tt-local-pods"
 
 	transparentTunnelLocalPodsSetType = "hash:ip"
+
+	transparentTunnelLooseRPFilterCmd = "echo 2 > /proc/sys/net/ipv4/conf/%s/rp_filter"
 )
 
 var errNoTunnelGateway = errors.New("cannot add tunnel rules: no usable IPv4 gateway on the host default route")
@@ -187,6 +189,10 @@ func (client *TransparentTunnelEndpointClient) addTransparentTunnelRules(epInfo 
 		zap.String("dev", client.hostPrimaryIfName),
 		zap.Int("table", transparentTunnelRouteTable))
 
+	if err := client.ensureLooseRPFilter(); err != nil {
+		return err
+	}
+
 	for _, ipAddr := range epInfo.IPAddresses {
 		if ipAddr.IP.To4() == nil {
 			continue
@@ -308,6 +314,26 @@ func (client *TransparentTunnelEndpointClient) ensureFwmarkRule() error {
 	}
 	logger.Info("transparent-tunnel: ensured ip rule",
 		zap.Int("fwmark", transparentTunnelFwmark), zap.Int("table", transparentTunnelRouteTable))
+	return nil
+}
+
+// ensureLooseRPFilter sets loose reverse-path filtering on the host primary
+// interface, equivalent to:
+//
+//	echo 2 > /proc/sys/net/ipv4/conf/<hostPrimaryIf>/rp_filter
+//
+// A hairpinned same-node packet re-enters on the primary interface with a local
+// pod as its source, but the main table routes that source out of the pod's
+// host veth. Strict mode (1), which the AKS node image's CIS hardening sets in
+// /etc/sysctl.d/60-CIS.conf, therefore drops every same-node pod-to-pod packet
+// after VFP returns it. The kernel applies the
+// larger of the "all" and per-interface values, so raising only the primary
+// interface keeps strict filtering on every other interface.
+func (client *TransparentTunnelEndpointClient) ensureLooseRPFilter() error {
+	cmd := fmt.Sprintf(transparentTunnelLooseRPFilterCmd, client.hostPrimaryIfName)
+	if _, err := client.plClient.ExecuteRawCommand(cmd); err != nil {
+		return errors.Wrapf(err, "failed to set loose rp_filter on %s", client.hostPrimaryIfName)
+	}
 	return nil
 }
 

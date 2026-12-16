@@ -2,6 +2,7 @@ package network
 
 import (
 	"net"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -331,6 +332,7 @@ func TestTransparentTunnelAddEndpointRules(t *testing.T) {
 					hostVethName:      testHostVethName,
 					hostPrimaryIfName: InfraInterfaceName,
 					netioshim:         netio.NewMockNetIO(false, 0),
+					plClient:          platform.NewMockExecClient(false),
 				},
 				iptablesClient: iptMock,
 				nlPolicyRoute:  nlMock,
@@ -425,6 +427,7 @@ func TestTransparentTunnelAddEndpointRules_IpsetCreateFails(t *testing.T) {
 			hostVethName:      testHostVethName,
 			hostPrimaryIfName: InfraInterfaceName,
 			netioshim:         netio.NewMockNetIO(false, 0),
+			plClient:          platform.NewMockExecClient(false),
 		},
 		iptablesClient: iptMock,
 		nlPolicyRoute:  nlMock,
@@ -452,6 +455,7 @@ func TestTransparentTunnelAddEndpointRules_IpsetAddFails(t *testing.T) {
 			hostVethName:      testHostVethName,
 			hostPrimaryIfName: InfraInterfaceName,
 			netioshim:         netio.NewMockNetIO(false, 0),
+			plClient:          platform.NewMockExecClient(false),
 		},
 		iptablesClient: iptMock,
 		nlPolicyRoute:  nlMock,
@@ -468,6 +472,63 @@ func TestTransparentTunnelAddEndpointRules_IpsetAddFails(t *testing.T) {
 	assert.Equal(t, iptables.Raw, iptMock.appendCalls[0].tableName)
 	assert.Len(t, nlMock.ruleAddCalls, 1)
 	assert.Len(t, nlMock.routeReplaceCalls, 1)
+}
+
+// Strict rp_filter drops hairpinned same-node packets because their local-pod
+// source routes out of a host veth, so ADD must loosen it on the primary NIC.
+func TestTransparentTunnelAddEndpointRules_LoosensPrimaryRPFilter(t *testing.T) {
+	tests := []struct {
+		name    string
+		execErr error
+	}{
+		{name: "rp_filter set to loose on the primary interface"},
+		{name: "rp_filter write failure fails the add", execErr: errors.New("write failed")},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var cmds []string
+			exec := platform.NewMockExecClient(false)
+			exec.SetExecRawCommand(func(cmd string) (string, error) {
+				cmds = append(cmds, cmd)
+				return "", tt.execErr
+			})
+			ipsetMock := &transparentTunnelMockIpsetClient{}
+			client := &TransparentTunnelEndpointClient{
+				TransparentEndpointClient: &TransparentEndpointClient{
+					hostVethName:      testHostVethName,
+					hostPrimaryIfName: InfraInterfaceName,
+					netioshim:         netio.NewMockNetIO(false, 0),
+					plClient:          exec,
+				},
+				iptablesClient: &transparentTunnelMockIPTablesClient{},
+				nlPolicyRoute:  &transparentTunnelMockNlClient{defaultRoutes: testHostDefaultRoutes()},
+				ipsetClient:    ipsetMock,
+			}
+
+			epInfo := &EndpointInfo{IPAddresses: []net.IPNet{
+				{IP: net.ParseIP("10.224.0.46"), Mask: net.CIDRMask(32, 32)},
+			}}
+			err := client.addTransparentTunnelRules(epInfo)
+
+			want := "echo 2 > /proc/sys/net/ipv4/conf/" + InfraInterfaceName + "/rp_filter"
+			if len(cmds) != 1 || cmds[0] != want {
+				t.Errorf("executed commands = %q, want [%q]", cmds, want)
+			}
+			if tt.execErr != nil {
+				if err == nil || !strings.Contains(err.Error(), "rp_filter") {
+					t.Fatalf("addTransparentTunnelRules() error = %v, want an rp_filter error", err)
+				}
+				if n := ipsetMock.countOps("add"); n != 0 {
+					t.Errorf("ipset add called %d times, want 0: pod must not be published as local before rp_filter is loose", n)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("addTransparentTunnelRules() error = %v, want nil", err)
+			}
+		})
+	}
 }
 
 func TestTransparentTunnelAddEndpointRules_NotrackRuleIsIdempotent(t *testing.T) {
@@ -490,6 +551,7 @@ func TestTransparentTunnelAddEndpointRules_NotrackRuleIsIdempotent(t *testing.T)
 				hostVethName:      hostVeth,
 				hostPrimaryIfName: InfraInterfaceName,
 				netioshim:         netio.NewMockNetIO(false, 0),
+				plClient:          platform.NewMockExecClient(false),
 			},
 			iptablesClient: iptMock,
 			nlPolicyRoute:  &transparentTunnelMockNlClient{defaultRoutes: testHostDefaultRoutes()},
@@ -558,6 +620,7 @@ func TestTransparentTunnelAddEndpointRules_MarkRuleIsIdempotent(t *testing.T) {
 				hostVethName:      testHostVethName,
 				hostPrimaryIfName: InfraInterfaceName,
 				netioshim:         netio.NewMockNetIO(false, 0),
+				plClient:          platform.NewMockExecClient(false),
 			},
 			iptablesClient: iptMock,
 			nlPolicyRoute:  &transparentTunnelMockNlClient{defaultRoutes: testHostDefaultRoutes()},
@@ -595,6 +658,7 @@ func TestTransparentTunnelDeleteEndpointRules(t *testing.T) {
 				hostPrimaryIfName: InfraInterfaceName,
 				netlink:           netlink.NewMockNetlink(false, ""),
 				netioshim:         netio.NewMockNetIO(false, 0),
+				plClient:          platform.NewMockExecClient(false),
 			},
 			iptablesClient: iptMock,
 			nlPolicyRoute:  nlMock,

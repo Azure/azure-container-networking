@@ -81,7 +81,16 @@ iptables -t raw -A PREROUTING -i <hostPrimaryIf> \
   -m set --match-set azure-tt-local-pods dst -j NOTRACK
 ip -4 rule add fwmark 0x3 lookup 101
 ip route replace default via <gateway> dev <hostPrimaryIf> table 101
+echo 2 > /proc/sys/net/ipv4/conf/<hostPrimaryIf>/rp_filter
 ```
+
+Loose reverse-path filtering is required on the host primary interface. A
+hairpinned packet re-enters there with a local pod as its source, while the
+main table routes that source out of the pod's host veth, so strict filtering
+(set by the AKS node image's CIS hardening in `/etc/sysctl.d/60-CIS.conf`)
+drops every same-node pod-to-pod packet. The kernel
+applies the larger of the `all` and per-interface values, so only the primary
+interface is loosened.
 
 The shared state is intentionally not removed by pod DEL. Without per-pod MARK
 rules and local-pod ipset entries, it is inert; keeping it installed avoids
@@ -156,7 +165,8 @@ to `/etc/cni/net.d/10-azure.conflist`. New or recreated pods then invoke
 Endpoint ADD:
 
 1. Run normal transparent endpoint setup.
-2. Ensure the shared ipset, NOTRACK rule, fwmark rule, and table-101 route.
+2. Ensure the shared ipset, NOTRACK rule, fwmark rule, table-101 route, and
+   loose rp_filter on the host primary interface.
 3. Add this pod's IPv4 address to the local-pods ipset.
 4. Add this pod's mangle MARK rule.
 
@@ -181,6 +191,7 @@ sudo iptables -t mangle -S PREROUTING | grep MARK
 sudo iptables -t raw -S PREROUTING | grep NOTRACK
 sudo ip rule show | grep '0x3 lookup 101'
 sudo ip route show table 101
+cat /proc/sys/net/ipv4/conf/<hostPrimaryIf>/rp_filter
 ```
 
 Expected state:
@@ -190,3 +201,4 @@ Expected state:
 - one raw NOTRACK rule matching local-pods `src` and `dst`
 - one fwmark rule for table 101
 - one table-101 default route via the host primary interface gateway
+- `2` (loose) for the host primary interface rp_filter
