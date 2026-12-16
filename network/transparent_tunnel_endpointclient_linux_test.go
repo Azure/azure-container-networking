@@ -644,7 +644,50 @@ func TestTransparentTunnelAddEndpointRules_MarkRuleIsIdempotent(t *testing.T) {
 	}
 
 	require.Len(t, markAppends, 1, "MARK rule must be appended exactly once per pod")
-	assert.Equal(t, "-i "+testHostVethName, markAppends[0].match)
+	assert.Equal(t, buildTransparentTunnelMarkMatch(testHostVethName), markAppends[0].match)
+}
+
+// A marked reply from a same-node Service backend leaves the primary interface
+// with the Service address as its source and is dropped as INVALID on hairpin
+// re-entry, so DNATed connections must stay off the tunnel. DEL has to remove the
+// exact rule ADD installed, or the MARK rule would leak per pod.
+func TestTransparentTunnelMarkRuleSkipsDNATedConnections(t *testing.T) {
+	const want = "-i " + testHostVethName + " -m conntrack ! --ctstate DNAT"
+
+	iptMock := &transparentTunnelMockIPTablesClient{}
+	client := &TransparentTunnelEndpointClient{
+		TransparentEndpointClient: &TransparentEndpointClient{
+			hostVethName:      testHostVethName,
+			hostPrimaryIfName: InfraInterfaceName,
+			netlink:           netlink.NewMockNetlink(false, ""),
+			netioshim:         netio.NewMockNetIO(false, 0),
+			plClient:          platform.NewMockExecClient(false),
+		},
+		iptablesClient: iptMock,
+		nlPolicyRoute:  &transparentTunnelMockNlClient{defaultRoutes: testHostDefaultRoutes()},
+		ipsetClient:    &transparentTunnelMockIpsetClient{},
+	}
+	ips := []net.IPNet{{IP: net.ParseIP("10.224.0.46"), Mask: net.CIDRMask(32, 32)}}
+
+	if err := client.addTransparentTunnelRules(&EndpointInfo{IPAddresses: ips}); err != nil {
+		t.Fatalf("addTransparentTunnelRules() error = %v, want nil", err)
+	}
+	var added []string
+	for _, call := range iptMock.appendCalls {
+		if call.tableName == iptables.Mangle {
+			added = append(added, call.match)
+		}
+	}
+	if len(added) != 1 || added[0] != want {
+		t.Errorf("ADD mangle MARK matches = %q, want [%q]", added, want)
+	}
+
+	if err := client.DeleteEndpointRules(&endpoint{HostIfName: testHostVethName, IPAddresses: ips}); err != nil {
+		t.Fatalf("DeleteEndpointRules() error = %v, want nil", err)
+	}
+	if len(iptMock.deleteCalls) != 1 || iptMock.deleteCalls[0].match != want {
+		t.Errorf("DEL mangle MARK calls = %+v, want one with match %q", iptMock.deleteCalls, want)
+	}
 }
 
 func TestTransparentTunnelDeleteEndpointRules(t *testing.T) {

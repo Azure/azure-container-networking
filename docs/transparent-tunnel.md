@@ -64,11 +64,14 @@ Each transparent-tunnel endpoint creates:
 
 ```sh
 ipset add azure-tt-local-pods <podIPv4> -exist
-iptables -t mangle -A PREROUTING -i <hostVeth> -j MARK --set-mark 3
+iptables -t mangle -A PREROUTING -i <hostVeth> -m conntrack ! --ctstate DNAT \
+  -j MARK --set-mark 3
 ```
 
 The ipset entry identifies local pod IPs. The MARK rule identifies packets that
 originated from a pod veth and carries that decision into routing policy.
+Connections that kube-proxy has DNATed to a Service backend are excluded, as
+described in [Why Service connections stay local](#why-service-connections-stay-local).
 
 ### Shared node state
 
@@ -118,6 +121,27 @@ The raw-table NOTRACK rule applies only when both source and destination are in
 `azure-tt-local-pods`. That limits NOTRACK to same-node pod-to-pod hairpin
 traffic. Cross-node traffic remains tracked because the remote pod IP is not in
 the local-pods set, so NAT / un-DNAT and established-flow matching keep working.
+
+## Why Service connections stay local
+
+Pod-to-Service traffic cannot be hairpinned through VFP. kube-proxy DNATs a
+ClusterIP connection to a backend pod, and conntrack restores the Service
+address as the source of each reply in POSTROUTING, after the routing decision.
+A marked reply from a same-node backend therefore leaves the primary interface
+with the Service address as its source. When VFP returns it, the NOTRACK rule
+does not apply because that source is not a local pod, and conntrack finds no
+entry for the reversed tuple, so the packet is classified INVALID and kube-proxy
+drops it. The client never completes the handshake.
+
+The MARK rule therefore skips packets of DNATed connections, and those flows
+are routed locally like plain transparent mode. The first packet of a
+connection is DNATed only after mangle PREROUTING, so it is still marked. When
+kube-proxy also masquerades it, the `0x4000` masquerade bit changes the mark
+away from the exact `0x3` that the ip rule selects, so it is routed locally;
+otherwise it is tunnelled and re-enters untracked through the NOTRACK rule. In
+both cases every later packet of the connection stays on the host. Same-node
+Service traffic is therefore not subject to VFP NSG enforcement beyond, at
+most, its first packet. Direct pod-to-pod traffic is unaffected.
 
 ## Gateway selection
 
@@ -197,7 +221,8 @@ cat /proc/sys/net/ipv4/conf/<hostPrimaryIf>/rp_filter
 Expected state:
 
 - one local-pods ipset entry per local transparent-tunnel pod IPv4 address
-- one mangle MARK rule per local transparent-tunnel pod host veth
+- one mangle MARK rule per local transparent-tunnel pod host veth, each with
+  `-m conntrack ! --ctstate DNAT`
 - one raw NOTRACK rule matching local-pods `src` and `dst`
 - one fwmark rule for table 101
 - one table-101 default route via the host primary interface gateway

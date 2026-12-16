@@ -205,9 +205,10 @@ func (client *TransparentTunnelEndpointClient) addTransparentTunnelRules(epInfo 
 			zap.String("set", transparentTunnelLocalPodsSet), zap.String("ip", entry))
 	}
 
-	markMatch := "-i " + hostVeth
+	markMatch := buildTransparentTunnelMarkMatch(hostVeth)
 	markTarget := "MARK --set-mark " + markStr
-	// iptables -t mangle -A PREROUTING -i <hostVeth> -j MARK --set-mark 3
+	// iptables -t mangle -A PREROUTING -i <hostVeth> -m conntrack ! --ctstate DNAT \
+	//   -j MARK --set-mark 3
 	//
 	// Matched on the ingress veth, not on an ipset src match: the latter would also
 	// match the tunnelled packet coming back in on the physical NIC (both ends are
@@ -337,6 +338,23 @@ func (client *TransparentTunnelEndpointClient) ensureLooseRPFilter() error {
 	return nil
 }
 
+// buildTransparentTunnelMarkMatch builds the match half of the per-pod mangle
+// PREROUTING MARK rule. Shared by rule add, exists-check and delete so all three
+// agree on the exact match string.
+//
+// Connections that kube-proxy has DNATed to a Service backend are left unmarked
+// and routed locally. A marked reply from a same-node backend would leave the
+// primary interface after conntrack restores the Service address as its source,
+// and on hairpin re-entry that packet matches no conntrack entry and is dropped
+// as INVALID. The first packet of such a connection is DNATed only after mangle
+// PREROUTING, so it is still marked; kube-proxy's masquerade bit then changes
+// the mark away from the exact fwmark the ip rule selects, or, without
+// masquerade, it is tunnelled and re-enters untracked via the NOTRACK rule.
+// Either way the backend receives it and the rest of the flow stays local.
+func buildTransparentTunnelMarkMatch(hostVeth string) string {
+	return "-i " + hostVeth + " -m conntrack ! --ctstate DNAT"
+}
+
 // buildTransparentTunnelNotrackMatch builds the match half of the raw PREROUTING
 // NOTRACK rule: ingress on the host primary interface, with both source and
 // destination in the local-pods ipset. Shared by rule add, exists-check and delete
@@ -384,7 +402,7 @@ func (client *TransparentTunnelEndpointClient) deleteTransparentTunnelRules(ep *
 		}
 	}
 
-	markMatch := "-i " + hostVeth
+	markMatch := buildTransparentTunnelMarkMatch(hostVeth)
 	markTarget := "MARK --set-mark " + markStr
 	// Without a veth name the match would be "-i " and iptables would reject it, so
 	// the rule is left in place rather than issuing a malformed delete.
