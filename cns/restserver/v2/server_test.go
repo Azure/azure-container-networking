@@ -57,7 +57,7 @@ func startService(cnsPort, cnsURL string) error {
 	nmagentClient := &fakes.NMAgentClientFake{}
 	endpoints := store.NewMockStore("")
 	if err := endpoints.Write(restserver.EndpointStoreKey, map[string]*restserver.EndpointInfo{}); err != nil {
-		return err
+		return errors.Wrap(err, "initializing test endpoint store")
 	}
 	service, err := restserver.NewHTTPRestService(&config, &fakes.WireserverClientFake{},
 		&fakes.WireserverProxyFake{}, &restserver.IPtablesProvider{}, nmagentClient, endpoints, nil, nil,

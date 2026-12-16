@@ -2975,8 +2975,8 @@ func startService(serviceConfig common.ServiceConfig, _ configuration.CNSConfig)
 	config.Store = fileStore
 
 	endpoints := store.NewMockStore("")
-	if err = endpoints.Write(EndpointStoreKey, map[string]*EndpointInfo{}); err != nil {
-		return err
+	if writeErr := endpoints.Write(EndpointStoreKey, map[string]*EndpointInfo{}); writeErr != nil {
+		return errors.Wrap(writeErr, "initializing test endpoint store")
 	}
 	nmagentClient := &fakes.NMAgentClientFake{}
 	service, err = NewHTTPRestService(&config, &fakes.WireserverClientFake{}, &fakes.WireserverProxyFake{}, &IPtablesProvider{},

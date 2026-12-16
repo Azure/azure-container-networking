@@ -101,6 +101,10 @@ func TestIPConfigsResponsePodConfigurationsJSON(t *testing.T) {
 }
 
 func TestNewPodInfoFromIPConfigsRequest(t *testing.T) {
+	const (
+		infraID     = "abcdef"
+		interfaceID = infraID + "-eth0"
+	)
 	tests := []struct {
 		name    string
 		req     IPConfigsRequest
@@ -110,8 +114,8 @@ func TestNewPodInfoFromIPConfigsRequest(t *testing.T) {
 		{
 			name: "full req",
 			req: IPConfigsRequest{
-				PodInterfaceID:      "abcdef-eth0",
-				InfraContainerID:    "abcdef",
+				PodInterfaceID:      interfaceID,
+				InfraContainerID:    infraID,
 				OrchestratorContext: []byte(`{"PodName":"pod","PodNamespace":"namespace"}`),
 			},
 			want: &podInfo{
@@ -119,22 +123,22 @@ func TestNewPodInfoFromIPConfigsRequest(t *testing.T) {
 					PodName:      "pod",
 					PodNamespace: "namespace",
 				},
-				PodInterfaceID:      "abcdef-eth0",
-				PodInfraContainerID: "abcdef",
+				PodInterfaceID:      interfaceID,
+				PodInfraContainerID: infraID,
 			},
 		},
 		{
 			name: "empty interface id",
 			req: IPConfigsRequest{
-				InfraContainerID:    "abcdef",
+				InfraContainerID:    infraID,
 				OrchestratorContext: []byte(`{"PodName":"pod","PodNamespace":"namespace"}`),
 			},
-			want: NewPodInfo("abcdef", "", "pod", "namespace"),
+			want: NewPodInfo(infraID, "", "pod", "namespace"),
 		},
 		{
 			name: "empty infra container id",
 			req: IPConfigsRequest{
-				PodInterfaceID:      "abcdef-eth0",
+				PodInterfaceID:      interfaceID,
 				OrchestratorContext: []byte(`{"PodName":"pod","PodNamespace":"namespace"}`),
 			},
 			wantErr: true,

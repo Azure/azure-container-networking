@@ -125,14 +125,11 @@ func (service *HTTPRestService) restoreState() error {
 	if service.EndpointStateStore == nil {
 		return ErrStoreEmpty
 	}
-	if err := service.EndpointStateStore.Read(EndpointStoreKey, &service.EndpointState); err != nil {
-		if !errors.Is(err, store.ErrKeyNotFound) {
-			return fmt.Errorf("reading endpoint state: %w", err)
-		}
-		logger.Printf("[Azure CNS]  No endpoint state to restore.\n")
-	} else {
+	if err := service.EndpointStateStore.Read(EndpointStoreKey, &service.EndpointState); err == nil {
 		//nolint:staticcheck // TODO: migrate to zap
 		logger.Printf("[Azure CNS]  Restored endpoint state, %+v\n", service.EndpointState)
+	} else if !errors.Is(err, store.ErrKeyNotFound) {
+		return fmt.Errorf("reading endpoint state: %w", err)
 	}
 
 	service.Lock()
