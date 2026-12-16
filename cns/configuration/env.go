@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/pkg/errors"
+	"github.com/spf13/viper"
 )
 
 const (
@@ -31,11 +32,14 @@ const (
 
 // IPAMUnixSocketEnabled returns the pod override, or the file setting when the override is absent.
 func IPAMUnixSocketEnabled(configured bool) (bool, error) {
-	value, ok := os.LookupEnv(EnvIPAMUnixSocket)
-	if !ok {
-		return configured, nil
+	v := viper.New()
+	v.AllowEmptyEnv(true)
+	if err := v.BindEnv(EnvIPAMUnixSocket, EnvIPAMUnixSocket); err != nil {
+		return false, err
 	}
-	enabled, err := strconv.ParseBool(value)
+	v.SetDefault(EnvIPAMUnixSocket, configured)
+	// GetBool accepts values that ParseBool rejects, including an empty override.
+	enabled, err := strconv.ParseBool(v.GetString(EnvIPAMUnixSocket))
 	if err != nil {
 		return false, errors.Wrapf(err, "invalid %s", EnvIPAMUnixSocket)
 	}

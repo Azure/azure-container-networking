@@ -35,15 +35,9 @@ func newConflistGenerator(cnsconfig *configuration.CNSConfig, path, scenario str
 	if !cnsconfig.EnableCNIConflistGeneration && !enabled {
 		return nil, nil
 	}
-	if path == "" {
-		path = cnsconfig.CNIConflistFilepath
-	}
 	writer, err := acnfs.NewAtomicWriter(path)
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to create atomic writer to generate cni conflist")
-	}
-	if scenario == "" {
-		scenario = cnsconfig.CNIConflistScenario
 	}
 	cnsSocketPath := ""
 	if cnsconfig.EnableIPAMUnixSocket {

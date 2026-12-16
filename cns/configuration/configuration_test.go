@@ -13,21 +13,25 @@ import (
 func TestGetConfigFilePath(t *testing.T) {
 	execpath, _ := common.GetExecutableDirectory()
 
-	// env unset
+	t.Setenv(EnvCNSConfig, "   ")
 	f, err := getConfigFilePath("")
 	assert.NoError(t, err)
 	assert.Equal(t, filepath.Join(execpath, defaultConfigName), f)
+	require.NoError(t, os.Unsetenv(EnvCNSConfig))
+	f, err = getConfigFilePath("")
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(execpath, defaultConfigName), f)
 
 	// env set
-	os.Setenv(EnvCNSConfig, "test.cfg")
-	f, err = getConfigFilePath("")
+	t.Setenv(EnvCNSConfig, "test.cfg")
+	f, err = getConfigFilePath("  ")
 	assert.NoError(t, err)
 	assert.Equal(t, "test.cfg", f)
 
 	// test with cmdline config path
-	f, err = getConfigFilePath("/var/lib/cns_config.json")
+	f, err = getConfigFilePath(" /var/lib/cns_config.json ")
 	assert.NoError(t, err)
-	assert.Equal(t, "/var/lib/cns_config.json", f)
+	assert.Equal(t, " /var/lib/cns_config.json ", f)
 }
 
 func TestReadConfigFromFile(t *testing.T) {
