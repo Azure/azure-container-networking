@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/Azure/azure-container-networking/cns"
+	"github.com/Azure/azure-container-networking/cns/configuration"
 	"github.com/Azure/azure-container-networking/cns/fakes"
 	"github.com/Azure/azure-container-networking/cns/logger"
 	mtv1alpha1 "github.com/Azure/azure-container-networking/crd/multitenancy/api/v1alpha1"
@@ -285,6 +286,41 @@ func TestBuildAndCreateNodeInfo_MultiTenantCRD(t *testing.T) {
 			assert.Equal(t, tt.vmUniqueID, nodeInfoCli.createdNodeInfo.Spec.VMUniqueID)
 			assert.Equal(t, tt.expectedAZ, nodeInfoCli.createdNodeInfo.Spec.HomeAZ)
 			assert.Equal(t, "mt-test-node", nodeInfoCli.createdNodeInfo.Name)
+		})
+	}
+}
+
+func TestResolveChannel(t *testing.T) {
+	t.Parallel()
+	settings := configuration.ManagedSettings{
+		PrivateEndpoint: "config-endpoint", InfrastructureNetworkID: "config-network", NodeID: "config-node",
+		NodeSyncIntervalInSeconds: 42,
+	}
+	flags := configuration.ManagedSettings{
+		PrivateEndpoint: "cli-endpoint", InfrastructureNetworkID: "cli-network", NodeID: "cli-node",
+	}
+	override := flags
+	override.NodeSyncIntervalInSeconds = settings.NodeSyncIntervalInSeconds
+
+	for _, tt := range []struct {
+		name       string
+		mode       string
+		managed    bool
+		wantMode   string
+		wantDirect bool
+		wantValues configuration.ManagedSettings
+	}{
+		{"Direct", cns.Direct, false, cns.Direct, true, settings},
+		{"Direct with --managed", cns.Direct, true, cns.Managed, true, override},
+		{"CRD with --managed", cns.CRD, true, cns.Managed, false, override},
+		{"Managed", cns.Managed, false, cns.Managed, false, settings},
+		{"Managed with --managed", cns.Managed, true, cns.Managed, false, settings},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := resolveChannel(tt.mode, tt.managed, settings, flags)
+			assert.Equal(t, tt.wantMode, got.mode)
+			assert.Equal(t, tt.wantDirect, got.direct)
+			assert.Equal(t, tt.wantValues, got.managed)
 		})
 	}
 }
