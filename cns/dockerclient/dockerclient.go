@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"regexp"
 
 	"github.com/Azure/azure-container-networking/cns/logger"
@@ -27,6 +28,17 @@ const (
 )
 
 var dockerNetworkName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
+
+// ErrInvalidNetworkName is returned when a Docker network name has characters outside the allowed set.
+var ErrInvalidNetworkName = errors.New("invalid Docker network name")
+
+// ValidateNetworkName returns ErrInvalidNetworkName if name is not a valid Docker network name.
+func ValidateNetworkName(name string) error {
+	if !dockerNetworkName.MatchString(name) {
+		return ErrInvalidNetworkName
+	}
+	return nil
+}
 
 type interfaceGetter interface {
 	GetInterfaces(ctx context.Context) (*wireserver.GetInterfacesResult, error)
@@ -50,11 +62,11 @@ func NewDefaultClient(wscli interfaceGetter) (*Client, error) {
 func (c *Client) NetworkExists(networkName string) error {
 	logger.Printf("[Azure CNS] NetworkExists")
 
-	if !dockerNetworkName.MatchString(networkName) {
-		return fmt.Errorf("invalid Docker network name")
+	if err := ValidateNetworkName(networkName); err != nil {
+		return err
 	}
 	res, err := http.Get(
-		c.connectionURL + inspectNetworkPath + networkName)
+		c.connectionURL + inspectNetworkPath + url.PathEscape(networkName))
 	if err != nil {
 		logger.Errorf("[Azure CNS] Error received from http Post for docker network inspect %v %v", networkName, err.Error())
 		return err
@@ -81,10 +93,18 @@ func (c *Client) NetworkExists(networkName string) error {
 func (c *Client) CreateNetwork(ctx context.Context, networkName string, nicInfo *wireserver.InterfaceInfo, options map[string]interface{}) error {
 	logger.Printf("[Azure CNS] CreateNetwork")
 
+	if err := ValidateNetworkName(networkName); err != nil {
+		return err
+	}
+	subnet, err := netip.ParsePrefix(nicInfo.Subnet)
+	if err != nil {
+		return errors.Wrap(err, "invalid primary interface subnet")
+	}
+
 	enableSnat := true
 
 	config := &Config{
-		Subnet: nicInfo.Subnet,
+		Subnet: subnet.String(),
 	}
 
 	configs := make([]Config, 1)
@@ -115,7 +135,7 @@ func (c *Client) CreateNetwork(ctx context.Context, networkName string, nicInfo 
 	logger.Printf("[Azure CNS] Going to create network with config: %+v", netConfig)
 
 	netConfigJSON := new(bytes.Buffer)
-	err := json.NewEncoder(netConfigJSON).Encode(netConfig)
+	err = json.NewEncoder(netConfigJSON).Encode(netConfig)
 	if err != nil {
 		return err
 	}
@@ -144,7 +164,7 @@ func (c *Client) CreateNetwork(ctx context.Context, networkName string, nicInfo 
 	}
 
 	if enableSnat {
-		err = platform.SetOutboundSNAT(ctx, nicInfo.Subnet)
+		err = platform.SetOutboundSNAT(ctx, subnet)
 		if err != nil {
 			logger.Printf("[Azure CNS] Error setting up SNAT outbound rule %v", err)
 		}
@@ -157,11 +177,11 @@ func (c *Client) CreateNetwork(ctx context.Context, networkName string, nicInfo 
 func (c *Client) DeleteNetwork(ctx context.Context, networkName string) error {
 	logger.Printf("[Azure CNS] DeleteNetwork")
 
-	if !dockerNetworkName.MatchString(networkName) {
-		return fmt.Errorf("invalid Docker network name")
+	if err := ValidateNetworkName(networkName); err != nil {
+		return err
 	}
-	url := c.connectionURL + inspectNetworkPath + networkName
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, url, nil)
+	deleteURL := c.connectionURL + inspectNetworkPath + url.PathEscape(networkName)
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, deleteURL, nil)
 	if err != nil {
 		logger.Printf("[Azure CNS] Error received while creating http DELETE request for network delete %v %v", networkName, err.Error())
 		return err

@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"strconv"
@@ -144,7 +145,7 @@ func (p *execClient) ExecuteCommand(ctx context.Context, command string, args ..
 	return stdout.String(), nil
 }
 
-func SetOutboundSNAT(_ context.Context, _ string) error {
+func SetOutboundSNAT(_ context.Context, _ netip.Prefix) error {
 	return nil
 }
 

@@ -24,6 +24,15 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
+// validateIfName checks a CNI interface name. Windows interface aliases can
+// have spaces and parentheses.
+func validateIfName(name string) error {
+	if !allowedInput.MatchString(name) {
+		return errors.New("invalid args value")
+	}
+	return nil
+}
+
 var (
 	snatConfigFileName = filepath.FromSlash(os.Getenv("TEMP")) + "\\snatConfig"
 	// windows build for version 1903

@@ -26,14 +26,6 @@ func TestExecuteCommandError(t *testing.T) {
 	}
 }
 
-func TestSetOutboundSNATRejectsInvalidSubnet(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if err := SetOutboundSNAT(ctx, "not-a-prefix"); err == nil || !strings.Contains(err.Error(), "invalid outbound SNAT subnet") {
-		t.Fatalf("expected a subnet error, got %v", err)
-	}
-}
-
 // Command execution time is more than timeout, so ExecuteCommand should return error
 func TestExecuteCommandTimeout(t *testing.T) {
 	const timeout = 2 * time.Second

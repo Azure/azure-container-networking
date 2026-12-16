@@ -1806,10 +1806,10 @@ func TestValidateArgs(t *testing.T) {
 			wantErr: false,
 		},
 		{
-			name: "Args with spaces and special characters",
+			name: "Args with special characters",
 			args: &cniSkel.CmdArgs{
 				ContainerID: "test2-container",
-				IfName:      "vEthernet (Ethernet 2)",
+				IfName:      "eth0.1_a-(b)",
 			},
 			nwCfg: &cni.NetworkConfig{
 				Bridge: ".-_",
@@ -1836,6 +1836,30 @@ func TestValidateArgs(t *testing.T) {
 			nwCfg: &cni.NetworkConfig{
 				Bridge: "\\value/\"",
 			},
+			wantErr: true,
+		},
+		{
+			name:    "Container ID with a space",
+			args:    &cniSkel.CmdArgs{ContainerID: "abc def", IfName: "eth0"},
+			nwCfg:   &cni.NetworkConfig{},
+			wantErr: true,
+		},
+		{
+			name:    "Container ID with parentheses",
+			args:    &cniSkel.CmdArgs{ContainerID: "abc(def)", IfName: "eth0"},
+			nwCfg:   &cni.NetworkConfig{},
+			wantErr: true,
+		},
+		{
+			name:    "Netns with infra container ID",
+			args:    &cniSkel.CmdArgs{ContainerID: "abc123", IfName: "eth0", Netns: "container:5419067fa51b"},
+			nwCfg:   &cni.NetworkConfig{},
+			wantErr: false,
+		},
+		{
+			name:    "Netns with invalid infra container ID",
+			args:    &cniSkel.CmdArgs{ContainerID: "abc123", IfName: "eth0", Netns: "container:abc$(id)"},
+			nwCfg:   &cni.NetworkConfig{},
 			wantErr: true,
 		},
 	}

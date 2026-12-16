@@ -27,18 +27,4 @@ func TestSetInterfaceSysctl(t *testing.T) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 
-	for _, name := range []string{"", "..", "a/../../x", "a=1", "a b", "a;reboot"} {
-		got = ""
-		_, err := nu.SetInterfaceSysctl("ipv4", name, "proxy_arp", "1")
-		if name == "a;reboot" {
-			// No shell runs, so ";" is only part of the sysctl key.
-			if err != nil || got != "sysctl -w net/ipv4/conf/a;reboot/proxy_arp=1" {
-				t.Fatalf("%q: got %q, err %v", name, got, err)
-			}
-			continue
-		}
-		if err == nil || got != "" {
-			t.Fatalf("%q: expected rejection without exec, got %q, err %v", name, got, err)
-		}
-	}
 }

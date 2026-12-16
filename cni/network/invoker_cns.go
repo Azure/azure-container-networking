@@ -665,11 +665,16 @@ func addBackendNICToResult(info *IPResultInfo, addResult *IPAMAddResult, key str
 		return errors.Wrap(err, "pnp id is not received from cns")
 	}
 
+	pnpID, err := network.ParsePnPID(info.pnpID)
+	if err != nil {
+		return errors.Wrap(err, "invalid pnp id from cns")
+	}
+
 	addResult.interfaceInfo[key] = network.InterfaceInfo{
 		NICType:           info.nicType,
 		MacAddress:        macAddress,
 		SkipDefaultRoutes: info.skipDefaultRoutes,
-		PnPID:             info.pnpID,
+		PnPID:             pnpID,
 	}
 
 	return nil

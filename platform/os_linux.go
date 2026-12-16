@@ -6,7 +6,6 @@ package platform
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -117,14 +116,10 @@ func (p *execClient) ExecuteCommand(ctx context.Context, command string, args ..
 	return out.String(), nil
 }
 
-func SetOutboundSNAT(ctx context.Context, subnet string) error {
-	prefix, err := netip.ParsePrefix(subnet)
-	if err != nil {
-		return fmt.Errorf("invalid outbound SNAT subnet: %w", err)
-	}
-	_, err = NewExecClient(nil).ExecuteCommand(ctx, "iptables", "-t", "nat", "-A", "POSTROUTING",
+func SetOutboundSNAT(ctx context.Context, subnet netip.Prefix) error {
+	_, err := NewExecClient(nil).ExecuteCommand(ctx, "iptables", "-t", "nat", "-A", "POSTROUTING",
 		"-m", "iprange", "!", "--dst-range", "168.63.129.16", "-m", "addrtype", "!", "--dst-type", "local",
-		"!", "-d", prefix.String(), "-j", "MASQUERADE")
+		"!", "-d", subnet.String(), "-j", "MASQUERADE")
 	return err
 }
 

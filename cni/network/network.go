@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Azure/azure-container-networking/cni"
@@ -33,6 +34,7 @@ import (
 	cniSkel "github.com/containernetworking/cni/pkg/skel"
 	cniTypes "github.com/containernetworking/cni/pkg/types"
 	cniTypesCurr "github.com/containernetworking/cni/pkg/types/100"
+	cniUtils "github.com/containernetworking/cni/pkg/utils"
 	"github.com/pkg/errors"
 	"go.uber.org/zap"
 )
@@ -466,7 +468,7 @@ func (plugin *NetPlugin) Add(args *cniSkel.CmdArgs) error {
 				cniResult.Interfaces = append(cniResult.Interfaces, &cniTypesCurr.Interface{
 					Name:  epInfo.MasterIfName,
 					Mac:   epInfo.MacAddress.String(),
-					PciID: epInfo.PnPID,
+					PciID: string(epInfo.PnPID),
 				})
 			}
 		}
@@ -1537,8 +1539,20 @@ func convertCniResultToInterfaceInfo(result *cniTypesCurr.Result) network.Interf
 }
 
 func (plugin *NetPlugin) validateArgs(args *cniSkel.CmdArgs, nwCfg *cni.NetworkConfig) error {
-	if !allowedInput.MatchString(args.ContainerID) || !allowedInput.MatchString(args.IfName) {
-		return errors.New("invalid args value")
+	if args.ContainerID != "" {
+		if err := cniUtils.ValidateContainerID(args.ContainerID); err != nil {
+			return errors.Wrap(err, "invalid container id")
+		}
+	}
+	if err := validateIfName(args.IfName); err != nil {
+		return err
+	}
+	// On Windows the netns can be "container:<infra container id>". The id
+	// becomes part of the endpoint ID, so it must be a valid container ID.
+	if _, infraID, found := strings.Cut(args.Netns, ":"); found {
+		if err := cniUtils.ValidateContainerID(infraID); err != nil {
+			return errors.Wrap(err, "invalid netns container id")
+		}
 	}
 	if !allowedInput.MatchString(nwCfg.Bridge) {
 		return errors.New("invalid network config value")

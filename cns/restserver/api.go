@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/Azure/azure-container-networking/cns"
+	"github.com/Azure/azure-container-networking/cns/dockerclient"
 	"github.com/Azure/azure-container-networking/cns/hnsclient"
 	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/types"
@@ -87,6 +88,9 @@ func (service *HTTPRestService) createNetwork(w http.ResponseWriter, r *http.Req
 		if err != nil {
 			//nolint:goconst // ignore const string
 			returnMessage = "[Azure CNS] Error. Unable to decode input request."
+			returnCode = types.InvalidParameter
+		} else if err = dockerclient.ValidateNetworkName(req.NetworkName); err != nil {
+			returnMessage = err.Error()
 			returnCode = types.InvalidParameter
 		} else {
 			switch r.Method {
@@ -188,6 +192,13 @@ func (service *HTTPRestService) deleteNetwork(w http.ResponseWriter, r *http.Req
 	logger.Request(service.Name, &req, err)
 
 	if err != nil {
+		return
+	}
+
+	if err = dockerclient.ValidateNetworkName(req.NetworkName); err != nil {
+		resp := &cns.Response{ReturnCode: types.InvalidParameter, Message: err.Error()}
+		err = common.Encode(w, &resp)
+		logger.Response(service.Name, resp, resp.ReturnCode, err)
 		return
 	}
 

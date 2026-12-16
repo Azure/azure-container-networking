@@ -591,3 +591,12 @@ func TestSortInfraNICFirst(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateIfNameLinux(t *testing.T) {
+	for _, name := range []string{"", "eth0", "eth0.1", "azv1234abcd5678"} {
+		require.NoError(t, validateIfName(name), name)
+	}
+	for _, name := range []string{".", "..", "eth 0", "a/b", "a:b", "averyverylongname", "eth0;reboot"} {
+		require.Error(t, validateIfName(name), name)
+	}
+}

@@ -7,7 +7,6 @@ import (
 	"context"
 	"fmt"
 	"net"
-	"strings"
 
 	"github.com/Azure/azure-container-networking/cni/log"
 	"github.com/Azure/azure-container-networking/iptables"
@@ -271,10 +270,8 @@ func (nu NetworkUtils) SetProxyArp(ifName string) error {
 
 // SetInterfaceSysctl sets net.<family>.conf.<ifName>.<key> without a shell.
 // The key uses "/" separators so that dots in interface names (eth0.1) stay literal.
+// ifName must be an existing kernel interface name. CNI validates CNI_IFNAME at ingestion.
 func (nu NetworkUtils) SetInterfaceSysctl(family, ifName, key, value string) (string, error) {
-	if ifName == "" || len(ifName) > 15 || ifName == "." || ifName == ".." || strings.ContainsAny(ifName, "/= \t\n\x00") {
-		return "", errors.Errorf("invalid interface name %q", ifName)
-	}
 	return nu.plClient.ExecuteCommand(context.TODO(), "sysctl", "-w", "net/"+family+"/conf/"+ifName+"/"+key+"="+value)
 }
 

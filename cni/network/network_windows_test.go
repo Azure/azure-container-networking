@@ -1388,3 +1388,8 @@ func TestPluginWindowsAdd(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateIfNameWindows(t *testing.T) {
+	require.NoError(t, validateIfName("vEthernet (Ethernet 2)"))
+	require.Error(t, validateIfName("eth0;reboot"))
+}
