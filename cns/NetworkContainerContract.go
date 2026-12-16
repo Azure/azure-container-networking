@@ -332,6 +332,9 @@ func NewPodInfoFromIPConfigsRequest(req IPConfigsRequest) (PodInfo, error) {
 	if err != nil {
 		return nil, err
 	}
+	if req.InfraContainerID == "" {
+		return nil, errors.New("infra container ID is required")
+	}
 	p.(*podInfo).PodInfraContainerID = req.InfraContainerID
 	p.(*podInfo).PodInterfaceID = req.PodInterfaceID
 	p.(*podInfo).SecondaryInterfaceSet = req.SecondaryInterfacesExist

@@ -132,6 +132,14 @@ func TestNewPodInfoFromIPConfigsRequest(t *testing.T) {
 			want: NewPodInfo("abcdef", "", "pod", "namespace"),
 		},
 		{
+			name: "empty infra container id",
+			req: IPConfigsRequest{
+				PodInterfaceID:      "abcdef-eth0",
+				OrchestratorContext: []byte(`{"PodName":"pod","PodNamespace":"namespace"}`),
+			},
+			wantErr: true,
+		},
+		{
 			name:    "invalid orchestrator context",
 			req:     IPConfigsRequest{OrchestratorContext: []byte(`{{}`)},
 			wantErr: true,
