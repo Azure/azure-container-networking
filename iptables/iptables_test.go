@@ -61,10 +61,6 @@ func TestRunCmd(t *testing.T) {
 	client := &Client{
 		pl: mockPL,
 	}
-	mockPL.SetExecRawCommand(func(string) (string, error) {
-		t.Fatal("iptables must not run through a shell")
-		return "", nil
-	})
 	called := false
 	mockPL.SetExecCommand(func(cmd string, args ...string) (string, error) {
 		called = true

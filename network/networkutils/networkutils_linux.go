@@ -33,10 +33,7 @@ RFC for Link Local Addresses: https://tools.ietf.org/html/rfc3927
 */
 
 const (
-	toggleIPV6Cmd        = "sysctl -w net.ipv6.conf.all.disable_ipv6=%d"
-	enableIPV6ForwardCmd = "sysctl -w net.ipv6.conf.all.forwarding=1"
-	enableIPV4ForwardCmd = "sysctl -w net.ipv4.conf.all.forwarding=1"
-	acceptRAV6File       = "/proc/sys/net/ipv6/conf/%s/accept_ra"
+	acceptRAV6File = "/proc/sys/net/ipv6/conf/%s/accept_ra"
 )
 
 var logger = log.CNILogger.With(zap.String("component", "net-utils"))
@@ -210,7 +207,7 @@ func (nu NetworkUtils) BlockIPAddresses(iptablesClient ipTablesClient, bridgeNam
 }
 
 func (nu NetworkUtils) EnableIPV4Forwarding() error {
-	_, err := nu.plClient.ExecuteRawCommand(enableIPV4ForwardCmd)
+	_, err := nu.plClient.ExecuteCommand(context.TODO(), "sysctl", "-w", "net.ipv4.conf.all.forwarding=1")
 	if err != nil {
 		logger.Error("Enable ipv4 forwarding failed with", zap.Error(err))
 		return errors.Wrap(err, "enable ipv4 forwarding failed")
@@ -220,8 +217,7 @@ func (nu NetworkUtils) EnableIPV4Forwarding() error {
 }
 
 func (nu NetworkUtils) EnableIPV6Forwarding() error {
-	cmd := fmt.Sprint(enableIPV6ForwardCmd)
-	_, err := nu.plClient.ExecuteRawCommand(cmd)
+	_, err := nu.plClient.ExecuteCommand(context.TODO(), "sysctl", "-w", "net.ipv6.conf.all.forwarding=1")
 	if err != nil {
 		logger.Error("Enable ipv6 forwarding failed with", zap.Error(err))
 		return err
@@ -233,8 +229,7 @@ func (nu NetworkUtils) EnableIPV6Forwarding() error {
 // This functions enables/disables ipv6 setting based on enable parameter passed.
 func (nu NetworkUtils) UpdateIPV6Setting(disable int) error {
 	// sysctl -w net.ipv6.conf.all.disable_ipv6=0/1
-	cmd := fmt.Sprintf(toggleIPV6Cmd, disable)
-	_, err := nu.plClient.ExecuteRawCommand(cmd)
+	_, err := nu.plClient.ExecuteCommand(context.TODO(), "sysctl", "-w", fmt.Sprintf("net.ipv6.conf.all.disable_ipv6=%d", disable))
 	if err != nil {
 		logger.Error("Update IPV6 Setting failed with", zap.Error(err))
 	}

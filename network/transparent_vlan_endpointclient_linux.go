@@ -27,7 +27,6 @@ const (
 	numDefaultRoutes      = 2                                         // VNET NS, when no containers use it, has this many routes
 	tunnelingTable        = 2                                         // Packets not entering on the vlan interface go to this routing table
 	tunnelingMark         = 333                                       // The packets that are to tunnel will be marked with this number
-	DisableRPFilterCmd    = "sysctl -w net.ipv4.conf.all.rp_filter=0" // Command to disable the rp filter for tunneling
 	numRetries            = 5
 	sleepInMs             = 100
 
@@ -426,7 +425,7 @@ func (client *TransparentVlanEndpointClient) PopulateVnet(epInfo *EndpointInfo) 
 	}
 	client.vnetMac = vnetVethIf.HardwareAddr
 	// Disable rp filter again to allow asymmetric routing for tunneling packets
-	_, err = client.plClient.ExecuteRawCommand(DisableRPFilterCmd)
+	_, err = client.plClient.ExecuteCommand(context.TODO(), "sysctl", "-w", "net.ipv4.conf.all.rp_filter=0")
 	if err != nil {
 		return errors.Wrap(err, "transparent vlan failed to disable rp filter in vnet")
 	}

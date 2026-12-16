@@ -32,12 +32,12 @@ func TestDNSCommandsUseSeparateArguments(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.version, func(t *testing.T) {
 			exec := platform.NewMockExecClient(false)
-			exec.SetExecRawCommand(func(cmd string) (string, error) {
-				require.Equal(t, "lsb_release -rs", cmd)
-				return tt.version, nil
-			})
 			var calls [][]string
 			exec.SetExecCommand(func(cmd string, args ...string) (string, error) {
+				if cmd == "lsb_release" {
+					require.Equal(t, []string{"-rs"}, args)
+					return tt.version, nil
+				}
 				require.Equal(t, tt.binary, cmd)
 				calls = append(calls, args)
 				return "", nil

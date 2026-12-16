@@ -4,15 +4,10 @@
 package telemetry
 
 import (
+	"fmt"
 	"runtime"
-	"strings"
 
-	"github.com/Azure/azure-container-networking/platform"
-)
-
-const (
-	delimiter  = "\r\n"
-	versionCmd = "ver"
+	"golang.org/x/sys/windows"
 )
 
 type MemInfo struct {
@@ -38,10 +33,7 @@ func (report *CNIReport) GetSystemDetails() {
 }
 
 func (report *CNIReport) GetOSDetails() {
-	p := platform.NewExecClient(report.Logger)
 	report.OSDetails = OSInfo{OSType: runtime.GOOS}
-	out, err := p.ExecuteRawCommand(versionCmd)
-	if err == nil {
-		report.OSDetails.OSVersion = strings.Replace(out, delimiter, "", -1)
-	}
+	v := windows.RtlGetVersion()
+	report.OSDetails.OSVersion = fmt.Sprintf("Microsoft Windows [Version %d.%d.%d]", v.MajorVersion, v.MinorVersion, v.BuildNumber)
 }
