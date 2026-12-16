@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"runtime"
 
+	"github.com/Microsoft/hcsshim/osversion"
+	"go.uber.org/zap"
 	"golang.org/x/sys/windows"
 )
 
@@ -35,5 +37,12 @@ func (report *CNIReport) GetSystemDetails() {
 func (report *CNIReport) GetOSDetails() {
 	report.OSDetails = OSInfo{OSType: runtime.GOOS}
 	v := windows.RtlGetVersion()
-	report.OSDetails.OSVersion = fmt.Sprintf("Microsoft Windows [Version %d.%d.%d]", v.MajorVersion, v.MinorVersion, v.BuildNumber)
+	version := fmt.Sprintf("%d.%d.%d", v.MajorVersion, v.MinorVersion, v.BuildNumber)
+	revision, err := osversion.BuildRevision()
+	if err == nil {
+		version = fmt.Sprintf("%s.%d", version, revision)
+	} else if report.Logger != nil {
+		report.Logger.Warn("cannot read Windows build revision", zap.Error(err))
+	}
+	report.OSDetails.OSVersion = fmt.Sprintf("Microsoft Windows [Version %s]", version)
 }

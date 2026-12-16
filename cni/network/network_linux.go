@@ -3,13 +3,13 @@ package network
 import (
 	"net"
 	"strconv"
-	"strings"
 
 	"github.com/Azure/azure-container-networking/cni"
 	"github.com/Azure/azure-container-networking/cns"
 	"github.com/Azure/azure-container-networking/network"
 	"github.com/Azure/azure-container-networking/network/policy"
 	cniTypesCurr "github.com/containernetworking/cni/pkg/types/100"
+	cniUtils "github.com/containernetworking/cni/pkg/utils"
 	"github.com/pkg/errors"
 	"go.uber.org/zap"
 )
@@ -21,20 +21,13 @@ const (
 
 const snatConfigFileName = "/tmp/snatConfig"
 
-// maxIfNameLen is IFNAMSIZ minus the trailing NUL byte.
-const maxIfNameLen = 15
-
-// validateIfName applies the Linux kernel rules for interface names. The name
-// becomes a path element in /proc/sys, so "." and ".." are rejected.
-func validateIfName(name string) error {
-	if !allowedInput.MatchString(name) {
-		return errors.New("invalid args value")
-	}
+// Linux namespace paths can contain colons. They do not encode container IDs.
+func validateInterfaceArgs(name, _ string) error {
 	if name == "" {
 		return nil
 	}
-	if len(name) > maxIfNameLen || name == "." || name == ".." || strings.ContainsAny(name, " /:") {
-		return errors.Errorf("invalid interface name %q", name)
+	if err := cniUtils.ValidateInterfaceName(name); err != nil {
+		return errors.Wrap(err, "invalid interface name")
 	}
 	return nil
 }

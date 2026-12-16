@@ -11,7 +11,6 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/Azure/azure-container-networking/cni"
@@ -1544,15 +1543,11 @@ func (plugin *NetPlugin) validateArgs(args *cniSkel.CmdArgs, nwCfg *cni.NetworkC
 			return errors.Wrap(err, "invalid container id")
 		}
 	}
-	if err := validateIfName(args.IfName); err != nil {
-		return err
+	if !allowedInput.MatchString(args.IfName) {
+		return errors.New("invalid args value")
 	}
-	// On Windows the netns can be "container:<infra container id>". The id
-	// becomes part of the endpoint ID, so it must be a valid container ID.
-	if _, infraID, found := strings.Cut(args.Netns, ":"); found {
-		if err := cniUtils.ValidateContainerID(infraID); err != nil {
-			return errors.Wrap(err, "invalid netns container id")
-		}
+	if err := validateInterfaceArgs(args.IfName, args.Netns); err != nil {
+		return err
 	}
 	if !allowedInput.MatchString(nwCfg.Bridge) {
 		return errors.New("invalid network config value")

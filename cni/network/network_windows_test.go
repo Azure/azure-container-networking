@@ -1389,7 +1389,15 @@ func TestPluginWindowsAdd(t *testing.T) {
 	}
 }
 
-func TestValidateIfNameWindows(t *testing.T) {
-	require.NoError(t, validateIfName("vEthernet (Ethernet 2)"))
-	require.Error(t, validateIfName("eth0;reboot"))
+func TestValidateArgsWindows(t *testing.T) {
+	t.Parallel()
+	plugin := &NetPlugin{}
+	cfg := &cni.NetworkConfig{}
+	args := &cniSkel.CmdArgs{ContainerID: "abc123", IfName: "vEthernet (Ethernet 2)", Netns: "container:5419067fa51b"}
+	require.NoError(t, plugin.validateArgs(args, cfg))
+	args.Netns = "container:abc$(id)"
+	require.Error(t, plugin.validateArgs(args, cfg))
+	args.Netns = ""
+	args.IfName = "eth0;reboot"
+	require.Error(t, plugin.validateArgs(args, cfg))
 }

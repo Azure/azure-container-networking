@@ -592,11 +592,18 @@ func TestSortInfraNICFirst(t *testing.T) {
 	}
 }
 
+func TestValidateArgsLinuxNamespacePath(t *testing.T) {
+	t.Parallel()
+	args := &cniSkel.CmdArgs{ContainerID: "abc123", IfName: "eth0", Netns: "/run/netns/tenant:blue/pod"}
+	require.NoError(t, (&NetPlugin{}).validateArgs(args, &cni.NetworkConfig{}))
+}
+
 func TestValidateIfNameLinux(t *testing.T) {
+	plugin := &NetPlugin{}
 	for _, name := range []string{"", "eth0", "eth0.1", "azv1234abcd5678"} {
-		require.NoError(t, validateIfName(name), name)
+		require.NoError(t, plugin.validateArgs(&cniSkel.CmdArgs{IfName: name}, &cni.NetworkConfig{}), name)
 	}
 	for _, name := range []string{".", "..", "eth 0", "a/b", "a:b", "averyverylongname", "eth0;reboot"} {
-		require.Error(t, validateIfName(name), name)
+		require.Error(t, plugin.validateArgs(&cniSkel.CmdArgs{IfName: name}, &cni.NetworkConfig{}), name)
 	}
 }

@@ -104,7 +104,7 @@ func (c *Client) CreateNetwork(ctx context.Context, networkName string, nicInfo 
 	enableSnat := true
 
 	config := &Config{
-		Subnet: subnet.String(),
+		Subnet: nicInfo.Subnet,
 	}
 
 	configs := make([]Config, 1)
@@ -164,7 +164,8 @@ func (c *Client) CreateNetwork(ctx context.Context, networkName string, nicInfo 
 	}
 
 	if enableSnat {
-		err = platform.SetOutboundSNAT(ctx, subnet)
+		// Docker created the network. Finish SNAT even if the caller disconnects.
+		err = platform.SetOutboundSNAT(context.WithoutCancel(ctx), subnet)
 		if err != nil {
 			logger.Printf("[Azure CNS] Error setting up SNAT outbound rule %v", err)
 		}
@@ -173,7 +174,7 @@ func (c *Client) CreateNetwork(ctx context.Context, networkName string, nicInfo 
 	return nil
 }
 
-// DeleteNetwork creates a network using docker network create.
+// DeleteNetwork removes the Docker network and its outbound SNAT rule.
 func (c *Client) DeleteNetwork(ctx context.Context, networkName string) error {
 	logger.Printf("[Azure CNS] DeleteNetwork")
 
@@ -181,6 +182,8 @@ func (c *Client) DeleteNetwork(ctx context.Context, networkName string) error {
 		return err
 	}
 	deleteURL := c.connectionURL + inspectNetworkPath + url.PathEscape(networkName)
+	// A disconnect must not interrupt cleanup after Docker accepts the deletion.
+	ctx = context.WithoutCancel(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, deleteURL, nil)
 	if err != nil {
 		logger.Printf("[Azure CNS] Error received while creating http DELETE request for network delete %v %v", networkName, err.Error())

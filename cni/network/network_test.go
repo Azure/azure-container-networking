@@ -1850,18 +1850,6 @@ func TestValidateArgs(t *testing.T) {
 			nwCfg:   &cni.NetworkConfig{},
 			wantErr: true,
 		},
-		{
-			name:    "Netns with infra container ID",
-			args:    &cniSkel.CmdArgs{ContainerID: "abc123", IfName: "eth0", Netns: "container:5419067fa51b"},
-			nwCfg:   &cni.NetworkConfig{},
-			wantErr: false,
-		},
-		{
-			name:    "Netns with invalid infra container ID",
-			args:    &cniSkel.CmdArgs{ContainerID: "abc123", IfName: "eth0", Netns: "container:abc$(id)"},
-			nwCfg:   &cni.NetworkConfig{},
-			wantErr: true,
-		},
 	}
 	for _, tt := range tests {
 		tt := tt
