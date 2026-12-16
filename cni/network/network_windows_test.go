@@ -1394,10 +1394,10 @@ func TestValidateArgsWindows(t *testing.T) {
 	plugin := &NetPlugin{}
 	cfg := &cni.NetworkConfig{}
 	args := &cniSkel.CmdArgs{ContainerID: "abc123", IfName: "vEthernet (Ethernet 2)", Netns: "container:5419067fa51b"}
-	require.NoError(t, plugin.validateArgs(args, cfg))
+	require.NoError(t, plugin.validateArgs(cni.CmdAdd, args, cfg))
 	args.Netns = "container:abc$(id)"
-	require.Error(t, plugin.validateArgs(args, cfg))
+	require.Error(t, plugin.validateArgs(cni.CmdAdd, args, cfg))
 	args.Netns = ""
 	args.IfName = "eth0;reboot"
-	require.Error(t, plugin.validateArgs(args, cfg))
+	require.Error(t, plugin.validateArgs(cni.CmdAdd, args, cfg))
 }

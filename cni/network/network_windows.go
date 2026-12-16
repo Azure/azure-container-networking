@@ -26,7 +26,7 @@ import (
 )
 
 // Windows uses the ID after the colon in the infrastructure endpoint name.
-func validateInterfaceArgs(_, netns string) error {
+func validateInterfaceArgs(_, _, netns string) error {
 	if _, infraID, found := strings.Cut(netns, ":"); found {
 		if err := cniUtils.ValidateContainerID(infraID); err != nil {
 			return errors.Wrap(err, "invalid netns container id")

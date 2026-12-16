@@ -1130,6 +1130,22 @@ func TestPluginUpdate(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestUpdateDoesNotPrintSuccessOnError(t *testing.T) {
+	plugin := GetTestResources()
+	output, err := os.CreateTemp(t.TempDir(), "result")
+	require.NoError(t, err)
+	defer output.Close()
+	stdout := os.Stdout
+	os.Stdout = output
+	defer func() { os.Stdout = stdout }()
+
+	err = plugin.Update(&cniSkel.CmdArgs{IfName: eth0IfName, StdinData: nwCfg.Serialize(), Args: "K8S_POD_NAMESPACE=test-ns"})
+	require.ErrorContains(t, err, "Pod Name not specified")
+	info, err := output.Stat()
+	require.NoError(t, err)
+	require.Zero(t, info.Size(), "only the entry point can print the error response")
+}
+
 func getTestEndpoint(podname, podnamespace, ipwithcidr, podinterfaceid, infracontainerid string) *acnnetwork.EndpointInfo {
 	ip, ipnet, _ := net.ParseCIDR(ipwithcidr)
 	ipnet.IP = ip
@@ -1854,7 +1870,7 @@ func TestValidateArgs(t *testing.T) {
 	for _, tt := range tests {
 		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
-			err := plugin.validateArgs(tt.args, tt.nwCfg)
+			err := plugin.validateArgs(cni.CmdAdd, tt.args, tt.nwCfg)
 			if tt.wantErr {
 				require.Error(t, err, "Expected error but did not receive one")
 			} else {
