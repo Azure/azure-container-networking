@@ -50,7 +50,7 @@ type Reconciler struct {
 	isSwiftV2          bool
 	initializer        nodenetworkconfigSink
 	ipv6PrefixClamp    int
-	platformSink       func([]string) error
+	prefixSinks        []func([]string) error
 }
 
 // NewReconciler creates a NodeNetworkConfig Reconciler which will get updates from the Kubernetes
@@ -69,6 +69,13 @@ func NewReconciler(cnscli cnsClient, initializer nodenetworkconfigSink, monitor 
 	}
 	r.configurePlatformSink(enableBlackholeRoutes)
 	return r
+}
+
+// WithPrefixSink registers fn to receive the overlay NCs' primary prefixes on
+// every reconcile, after the NCs are applied. Sinks run as NNC listeners: an
+// error fails the reconcile and delays the Reconciler from being Started.
+func (r *Reconciler) WithPrefixSink(fn func([]string) error) {
+	r.prefixSinks = append(r.prefixSinks, fn)
 }
 
 // Reconcile is called on CRD status changes
@@ -153,9 +160,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 		ipAssignments += len(req.SecondaryIPConfigs)
 	}
 
-	if r.platformSink != nil {
+	for _, sink := range r.prefixSinks {
 		listenersToNotify = append(listenersToNotify, func(*v1alpha.NodeNetworkConfig) error {
-			return r.platformSink(prefixes)
+			return sink(prefixes)
 		})
 	}
 
