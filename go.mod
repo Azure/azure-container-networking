@@ -188,6 +188,9 @@ require (
 	sigs.k8s.io/structured-merge-diff/v6 v6.4.2 // indirect
 )
 
+// v0.0.3 lacks NewTraceCore but sorts above the pinned pseudo-version.
+exclude github.com/Azure/azure-container-networking/zapai v0.0.3
+
 replace (
 	github.com/onsi/ginkgo => github.com/onsi/ginkgo v1.12.0
 	github.com/onsi/gomega => github.com/onsi/gomega v1.10.0
