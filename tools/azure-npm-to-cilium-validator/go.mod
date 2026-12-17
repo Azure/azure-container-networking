@@ -2,7 +2,7 @@ module azure-npm-to-cilium-validator
 
 go 1.26.6
 
-toolchain go1.26.9
+toolchain go1.27.5
 
 require (
 	github.com/Azure/azure-container-networking v1.9.8
