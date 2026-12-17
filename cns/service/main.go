@@ -359,7 +359,7 @@ func main() {
 	}
 	defer endpointStoreLock.Unlock() // nolint
 
-	if err = platform.CreateDirectory(endpointStorePath); err != nil {
+	if err = os.MkdirAll(endpointStorePath, os.ModePerm); err != nil {
 		z.Error("failed to create endpoint store directory", zap.String("path", endpointStorePath), zap.Error(err))
 		return
 	}
