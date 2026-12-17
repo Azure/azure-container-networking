@@ -241,7 +241,11 @@ func main() {
 	}
 	logger.Printf("[Azure CNS] Using config: %+v", cnsconfig)
 
-	conflistGenerator, err := newConflistGenerator(cnsconfig, cniConflistFilepathArg, cniConflistScenarioArg)
+	managed, _ := acn.GetArg(acn.OptManaged).(bool)
+	channel := resolveChannel(cnsconfig.ChannelMode, managed, cnsconfig.ManagedSettings, managedFlags)
+	config.ChannelMode = channel.mode
+
+	conflistGenerator, err := newConflistGenerator(cnsconfig, channel.mode, cniConflistFilepathArg, cniConflistScenarioArg)
 	if err != nil {
 		logger.Log.Errorf("%s", err)
 		os.Exit(1)
@@ -314,10 +318,6 @@ func main() {
 		logger.Errorf("[Azure CNS] Failed to start nmagent client due to error: %v", err)
 		return
 	}
-
-	managed, _ := acn.GetArg(acn.OptManaged).(bool)
-	channel := resolveChannel(cnsconfig.ChannelMode, managed, cnsconfig.ManagedSettings, managedFlags)
-	config.ChannelMode = channel.mode
 
 	nmagentMonitor := restserver.NewNMAgentMonitor(nmaClient, time.Duration(cnsconfig.AZRSettings.PopulateHomeAzCacheRetryIntervalSecs)*time.Second)
 	if channel.direct {
@@ -497,9 +497,7 @@ func main() {
 		return
 	}
 
-	if cnsconfig.EnableAsyncPodDelete {
-		startPodDeleteWatcher(rootCtx, z, cnsconfig)
-	}
+	startPodDeleteWatcher(rootCtx, z, cnsconfig)
 
 	if !disableTelemetry {
 		go metric.SendHeartBeat(rootCtx, time.Minute*time.Duration(cnsconfig.TelemetrySettings.HeartBeatIntervalInMins), nmagentMonitor, cnsconfig.ChannelMode)
@@ -545,15 +543,13 @@ func main() {
 }
 
 func startPodDeleteWatcher(ctx context.Context, z *zap.Logger, cnsconfig *configuration.CNSConfig) {
-	z.Info("AsyncPodDelete is enabled")
-	logger.Log.Printf("AsyncPodDelete is enabled")
 	asyncDeleteSocketPath := ""
 	if cnsconfig.EnableIPAMUnixSocket {
 		asyncDeleteSocketPath = restserver.IPAMUnixSocketPath
 	}
 	client, err := cnsclient.NewWithUnixSocket("", asyncDeleteSocketPath, cnsReqTimeout)
 	if err != nil {
-		z.Error("failed to create cnsclient", zap.Error(err))
+		z.Fatal("failed to create the CNS client for pod deletion", zap.Error(err))
 	}
 	go func() {
 		_ = retry.Do(func() error {

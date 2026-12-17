@@ -23,7 +23,6 @@ data:
       },
       "AsyncPodDeletePath": "/var/run/azure-vnet/deleteIDs",
       "ChannelMode": "CRD",
-      "EnableAsyncPodDelete": true,
       "EnableIPAMv2": true,
       "EnableStateMigration": false,
       "EnableSubnetScarcity": false,
