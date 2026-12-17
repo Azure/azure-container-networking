@@ -66,7 +66,7 @@ envsubst '${CONFLIST},${CONFLIST_PRIORITY},${CNI_IMAGE}' < test/integration/mani
 ```
 
 ### Existing Cluster Only: Apply Unmanaged Cilium Daemonset with Alt Healthz Bind Port
-Unmanaged daemonset uses Cilium v1.18.9 (matches AKS managed Cilium for k8s 1.34 overlay clusters).
+Unmanaged daemonset uses Cilium v1.18.17-261121 (matches the AKS-RP managed Cilium version mapping for k8s 1.34 overlay clusters).
 ```
 kubectl apply -f test/integration/manifests/cilium/v1.18/unmanaged/daemonset-alt-healthz-port.yaml
 ```
@@ -79,7 +79,7 @@ kubectl apply -f test/integration/manifests/cilium/v1.18/unmanaged/daemonset-alt
 - After removing kube-proxy succeeds, we can start to apply the normal unmanaged cilium ds below
 
 ### All: Apply Unmanaged Cilium Daemonset
-Assuming k8s 1.34. Unmanaged daemonset uses Cilium v1.18.9 (matches AKS managed Cilium for k8s 1.34 overlay clusters).
+Assuming k8s 1.34. Unmanaged daemonset uses Cilium v1.18.17-261121 (matches the AKS-RP managed Cilium version mapping for k8s 1.34 overlay clusters).
 ```
 kubectl apply -f test/integration/manifests/cilium/v1.18/unmanaged/daemonset.yaml
 ```
