@@ -92,3 +92,13 @@ Do not disable `EnableBoltStateStore` or revert to `StateStoreMode=normal` befor
 3. Make sure that `cns_persistent_state_info{authority="json"}` equals `1` on every node in the pool.
 4. Set `CNS_STATE_STORE_MODE=normal` while keeping `CNS_STATE_STORE_BACKEND=json` and `CNS_ENABLE_BOLT_STATE_STORE=true` for one cooling rollout.
 5. After all nodes run in cooling mode with `Authority=json`, remove the pod environment overrides or set `CNS_ENABLE_BOLT_STATE_STORE=false`.
+
+## Documentation and DRI Troubleshooting Backlog
+
+Before enabling BoltDB on production canary node pools, ACN documentation and DRI troubleshooting guides (TSGs) must cover transition and steady-state operations. Track and deliver these four guides in the backlog:
+
+1. Component reference (`cns/doc/bolt-state-store.md`): Document Linux and Windows database and lock file paths, `bbolt` bucket schemas, `BootPolicy` behavior across OS reboots, and pod environment override precedence.
+2. Observability reference (`docs/persistent-state-observability.md`): Document `cns_persistent_state_shadow_import_total` dark soak thresholds, `cns_persistent_state_*` metrics, `/readyz` readiness checks, and `/debug/persistent-state/status` and `/snapshot` payloads.
+3. Transition DRI TSG (`docs/tsg/cns-bolt-state-dri.md`): Provide on-call playbooks for shadow import errors during dark soak, `ImportLegacy` startup failures, `refusing JSON startup while Bolt database remains authoritative` fence recovery, and emergency `rollback-to-json` execution.
+4. Steady-state Bolt DRI TSG (`docs/tsg/cns-bolt-state-dri.md`): Provide on-call playbooks for `0/1 Ready` `/readyz` failures, `ErrDeleteIntent` 10-minute tombstone blocks, `PendingProgramming` vs `PendingRelease` IP state checks, and single-node `ErrCorrupt` drain and reimage recovery.
+

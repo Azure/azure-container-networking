@@ -28,9 +28,13 @@ data:
       "EnableAsyncPodDelete": true,
       "EnableCNIConflistGeneration": false,
       "EnableIPAMv2": true,
+      "EnableBoltStateStore": false,
+      "EnablePersistentStateDebug": false,
       "EnableStateMigration": false,
       "EnableSubnetScarcity": false,
       "InitializeFromCNI": true,
+      "StateStoreBackend": "json",
+      "StateStoreMode": "normal",
       "ManageEndpointState": false,
       "MetricsBindAddress": ":10092",
       "ProgramSNATIPTables": false

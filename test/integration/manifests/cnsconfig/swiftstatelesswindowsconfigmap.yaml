@@ -26,12 +26,16 @@ data:
       "CNIConflistFilepath": "C:\\k\\azurecni\\netconf\\10-azure.conflist",
       "CNIConflistScenario": "swift",
       "EnableAsyncPodDelete": true,
+      "EnableBoltStateStore": false,
       "EnableCNIConflistGeneration": false,
       "EnableIPAMv2": true,
+      "EnablePersistentStateDebug": false,
       "EnableStateMigration": false,
       "EnableSubnetScarcity": false,
       "InitializeFromCNI": false,
       "ManageEndpointState": true,
       "MetricsBindAddress": ":10092",
-      "ProgramSNATIPTables": false
+      "ProgramSNATIPTables": false,
+      "StateStoreBackend": "json",
+      "StateStoreMode": "normal"
     }

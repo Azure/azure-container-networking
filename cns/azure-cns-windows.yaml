@@ -54,6 +54,10 @@ spec:
               name: api
             - containerPort: 10092
               name: metrics
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: metrics
           env:
             - name: CNSIpAddress
               value: "127.0.0.1"
@@ -109,5 +113,10 @@ data:
           "NodeSyncIntervalInSeconds": 30
       },
       "ChannelMode": "CRD",
-      "InitializeFromCNI": true
+      "EnableBoltStateStore": false,
+      "EnablePersistentStateDebug": false,
+      "InitializeFromCNI": true,
+      "MetricsBindAddress": ":10092",
+      "StateStoreBackend": "json",
+      "StateStoreMode": "normal"
     }

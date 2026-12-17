@@ -83,6 +83,10 @@ spec:
               hostPort: 10092
               name: metrics
               protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: metrics
           env:
             - name: PATH
               value: '%CONTAINER_SANDBOX_MOUNT_POINT%\Windows\System32\WindowsPowershell\v1.0\'

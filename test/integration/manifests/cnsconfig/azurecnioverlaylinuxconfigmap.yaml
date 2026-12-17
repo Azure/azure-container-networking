@@ -26,12 +26,16 @@ data:
       "CNIConflistFilepath": "/etc/cni/net.d/15-azure-swift-overlay.conflist",
       "CNIConflistScenario": "v4overlay",
       "EnableAsyncPodDelete": true,
+      "EnableBoltStateStore": false,
       "EnableCNIConflistGeneration": true,
       "EnableIPAMv2": true,
       "EnableOverlayBlackholeRoutes": true,
+      "EnablePersistentStateDebug": false,
       "EnableStateMigration": false,
       "EnableSubnetScarcity": false,
       "InitializeFromCNI": true,
       "ManageEndpointState": false,
-      "ProgramSNATIPTables": false
+      "ProgramSNATIPTables": false,
+      "StateStoreBackend": "json",
+      "StateStoreMode": "normal"
     }
