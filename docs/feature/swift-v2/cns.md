@@ -27,6 +27,20 @@ At startup, CNS will detect that it is running in V2 mode based on Node labels.
 
 CNS will check for the existence of the `NodeInfo` CRD and will create an instance of a `NodeInfo` associated with its current Node. This CRD is used to pass the VM Unique ID from CNS to DNC-RC. The CRD will have an OwnerReference set to the Kubernetes Node object, so that it is automatically GC'd when the Node is deleted.
 
+CNS resolves HomeAZ synchronously during startup, retrying failed NMAgent
+requests and invalid zones for up to two minutes, with backoff capped at one
+minute. It then writes NodeInfo once with the newly discovered valid zone.
+If retries are exhausted, CNS preserves an existing valid zone only when both
+the Kubernetes Node owner UID and VM unique ID match; otherwise it writes
+`spec.homeAZ` as `AZ00` (unknown). Valid zones are `AZ01` through `AZ99`
+(for example, zone 3 becomes `AZ03`).
+Existing NodeInfo remains unchanged while discovery is pending, and new NodeInfo
+is not created with an intermediate empty zone. There is no background HomeAZ
+discovery after startup. Shutdown cancels discovery without writing a fallback.
+NodeInfo writes retain the existing create-or-update behavior.
+This applies to both CRD and MultiTenantCRD startup paths. IMDS VM unique ID and
+NodeInfo read/write errors still fail startup.
+
 
 ```mermaid
 sequenceDiagram
