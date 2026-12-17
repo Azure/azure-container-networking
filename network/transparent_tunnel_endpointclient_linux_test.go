@@ -489,9 +489,13 @@ func TestTransparentTunnelAddEndpointRules_LoosensPrimaryRPFilter(t *testing.T) 
 		t.Run(tt.name, func(t *testing.T) {
 			var cmds []string
 			exec := platform.NewMockExecClient(false)
-			exec.SetExecRawCommand(func(cmd string) (string, error) {
-				cmds = append(cmds, cmd)
+			exec.SetExecCommand(func(cmd string, args ...string) (string, error) {
+				cmds = append(cmds, strings.Join(append([]string{cmd}, args...), " "))
 				return "", tt.execErr
+			})
+			exec.SetExecRawCommand(func(cmd string) (string, error) {
+				cmds = append(cmds, "raw: "+cmd)
+				return "", nil
 			})
 			ipsetMock := &transparentTunnelMockIpsetClient{}
 			client := &TransparentTunnelEndpointClient{
@@ -511,7 +515,7 @@ func TestTransparentTunnelAddEndpointRules_LoosensPrimaryRPFilter(t *testing.T) 
 			}}
 			err := client.addTransparentTunnelRules(epInfo)
 
-			want := "echo 2 > /proc/sys/net/ipv4/conf/" + InfraInterfaceName + "/rp_filter"
+			want := "sysctl -w net/ipv4/conf/" + InfraInterfaceName + "/rp_filter=2"
 			if len(cmds) != 1 || cmds[0] != want {
 				t.Errorf("executed commands = %q, want [%q]", cmds, want)
 			}

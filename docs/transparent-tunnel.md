@@ -84,7 +84,7 @@ iptables -t raw -A PREROUTING -i <hostPrimaryIf> \
   -m set --match-set azure-tt-local-pods dst -j NOTRACK
 ip -4 rule add fwmark 0x3 lookup 101
 ip route replace default via <gateway> dev <hostPrimaryIf> table 101
-echo 2 > /proc/sys/net/ipv4/conf/<hostPrimaryIf>/rp_filter
+sysctl -w net/ipv4/conf/<hostPrimaryIf>/rp_filter=2
 ```
 
 Loose reverse-path filtering is required on the host primary interface. A
