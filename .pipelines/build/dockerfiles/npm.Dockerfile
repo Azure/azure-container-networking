@@ -16,7 +16,7 @@ CMD ["npm.exe", "start", "--kubeconfig=.\\kubeconfig"]
 FROM --platform=linux/${ARCH} mcr.microsoft.com/azurelinux/base/core:3.0 as linux
 ARG ARTIFACT_DIR
 
-RUN tdnf install -y \
+RUN tdnf upgrade -y && tdnf install -y \
         SymCrypt \
         SymCrypt-OpenSSL \
         bash \
