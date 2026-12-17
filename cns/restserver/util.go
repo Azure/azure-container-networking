@@ -46,8 +46,11 @@ func (service *HTTPRestService) setNetworkInfo(networkName string, networkInfo *
 }
 
 func (service *HTTPRestService) SavePnpIDMacaddressMapping(ctx context.Context) error {
+	service.RLock()
+	alreadyPopulated := len(service.state.PnpIDByMacAddress) != 0
+	service.RUnlock()
 	// If mapping is already set, skip setting it again.
-	if len(service.state.PnpIDByMacAddress) != 0 {
+	if alreadyPopulated {
 		return nil
 	}
 	p := platform.NewExecClient(nil)
@@ -55,9 +58,15 @@ func (service *HTTPRestService) SavePnpIDMacaddressMapping(ctx context.Context) 
 	if err != nil {
 		return errors.Wrap(err, "failed to fetch MACAddressPnpIDMapping")
 	}
+	service.Lock()
+	defer service.Unlock()
+	if len(service.state.PnpIDByMacAddress) != 0 {
+		return nil
+	}
 	service.state.PnpIDByMacAddress = vfMacAddressMapping
-	if err = service.saveState(); err != nil {
+	if err = service.saveStateLocked(); err != nil {
 		logger.Errorf("Failed to save mapping to statefile: %v", err)
+		return err
 	}
 	return nil
 }
@@ -82,16 +91,30 @@ func (service *HTTPRestService) removeNetworkInfo(networkName string) {
 	delete(service.state.Networks, networkName)
 }
 
-// saveState writes CNS state to persistent store.
+// saveState writes CNS state to persistent store after acquiring the service lock.
 func (service *HTTPRestService) saveState() error {
+	service.Lock()
+	defer service.Unlock()
+	return service.saveStateLocked()
+}
+
+// saveStateLocked writes CNS state to persistent store. The caller MUST hold service.Lock().
+func (service *HTTPRestService) saveStateLocked() error {
+	service.state.TimeStamp = time.Now()
+	if service.unifiedStateAdapter != nil {
+		if err := service.unifiedStateAdapter.saveServiceStateLocked(context.Background()); err != nil {
+			logger.Errorf("[Azure CNS] Failed to save unified state, err: %v", err) //nolint:staticcheck // consistent with restserver logger usage
+			return err
+		}
+		return nil
+	}
+
 	// Skip if a store is not provided.
 	if service.store == nil {
 		logger.Printf("[Azure CNS] store not initialized.")
 		return nil
 	}
 
-	// Update time stamp.
-	service.state.TimeStamp = time.Now()
 	err := service.store.Write(storeKey, &service.state)
 	if err != nil {
 		logger.Errorf("[Azure CNS] Failed to save state, err: %v", err)
@@ -102,6 +125,15 @@ func (service *HTTPRestService) saveState() error {
 
 // restoreState restores CNS state from persistent store.
 func (service *HTTPRestService) restoreState() error {
+	restoreLogger := service.stateRestoreLogger
+	if restoreLogger == nil {
+		restoreLogger = logger.Log
+	}
+	if restoreFromJSON, ok := service.Options[acn.OptRestoreStateFromJSON].(bool); ok && !restoreFromJSON {
+		restoreLogger.Printf("persistent state JSON restore skipped")
+		return nil
+	}
+
 	logger.Printf("[Azure CNS] restoreState")
 
 	if service.store == nil {
@@ -160,11 +192,17 @@ func (service *HTTPRestService) saveNetworkContainerGoalStateWithVersionValidati
 	service.Lock()
 	defer service.Unlock()
 
+	containerStatus := maps.Clone(service.state.ContainerStatus)
+	podIPConfigState := maps.Clone(service.PodIPConfigState)
 	returnCode, returnMessage := service.saveNetworkContainerGoalStateUntransacted(req, validateVersion, true)
 	if returnCode != types.Success {
 		return returnCode, returnMessage
 	}
-	_ = service.saveState()
+	if err := service.saveStateLocked(); err != nil {
+		service.state.ContainerStatus = containerStatus
+		service.PodIPConfigState = podIPConfigState
+		return types.UnexpectedError, fmt.Sprintf("saving network container goal state: %v", err)
+	}
 	return 0, ""
 }
 
@@ -204,7 +242,11 @@ func (service *HTTPRestService) saveNetworkContainerGoalStates(goals []NetworkCo
 			return code, message
 		}
 	}
-	_ = service.saveState()
+	if err := service.saveStateLocked(); err != nil {
+		service.state.ContainerStatus = containerStatus
+		service.PodIPConfigState = podIPConfigState
+		return types.UnexpectedError, fmt.Sprintf("saving network container goal states: %v", err)
+	}
 	return types.Success, ""
 }
 
@@ -640,7 +682,7 @@ func (service *HTTPRestService) updateNCVFPStatusUntransacted(ncIDs []string, pr
 		logger.Printf("[Azure-CNS] Setting VfpUpdateComplete to %t for NCID: %s", true, ncID) //nolint:staticcheck // Preserve existing logger usage.
 		status.VfpUpdateComplete = true
 		service.state.ContainerStatus[ncID] = status
-		if err := service.saveState(); err != nil {
+		if err := service.saveStateLocked(); err != nil {
 			logger.Errorf("Failed to save goal states for nc %s due to %s", ncID, err) //nolint:staticcheck // Preserve existing logger usage.
 		}
 	}

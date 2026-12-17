@@ -95,6 +95,11 @@ type iptablesGetter interface {
 	GetIPTablesLegacy() (iptablesLegacyClient, error)
 }
 
+type stateRestoreLogger interface {
+	Printf(string, ...any)
+	Errorf(string, ...any)
+}
+
 // HTTPRestService represents http listener for CNS - Container Networking Service.
 type HTTPRestService struct {
 	*cns.Service
@@ -129,8 +134,13 @@ type HTTPRestService struct {
 	nodeinfoClient             nodeinfoClient
 	nodeName                   string
 	// last NMAgent NC version list, reused by VFP pending retries. Guarded by the service lock.
-	ncVersionList   nma.NCVersionList
-	ncVersionListAt time.Time
+	ncVersionList             nma.NCVersionList
+	ncVersionListAt           time.Time
+	stateRestoreLogger        stateRestoreLogger
+	unifiedStateAdapter       *durableStateAdapter
+	faultInjector             *faultInjector
+	persistentStateRoutesOnce sync.Once
+	persistentStateRoutesErr  error
 }
 
 type CNIConflistGenerator interface {
@@ -285,6 +295,8 @@ func NewHTTPRestService(config *common.ServiceConfig, wscli interfaceGetter, wsp
 		nmagentMonitor:           nmagentMonitor,
 		cniConflistGenerator:     gen,
 		imdsClient:               imdsClient,
+		stateRestoreLogger:       logger.Log,
+		faultInjector:            newFaultInjectorFromEnv(),
 	}, nil
 }
 
@@ -338,6 +350,9 @@ func (service *HTTPRestService) Init(config *common.ServiceConfig) error {
 	listener.AddHandler(cns.PathDebugIPAddresses, service.HandleDebugIPAddresses)
 	listener.AddHandler(cns.PathDebugPodContext, service.HandleDebugPodContext)
 	listener.AddHandler(cns.PathDebugRestData, service.HandleDebugRestData)
+	if service.faultInjector != nil {
+		listener.AddHandler(faultInjectionPath, service.faultInjector.handle)
+	}
 	listener.AddHandler(cns.NetworkContainersURLPath, service.getOrRefreshNetworkContainers)
 	listener.AddHandler(cns.GetHomeAz, service.getHomeAz)
 	listener.AddHandler(cns.EndpointPath, service.EndpointHandlerAPI)
@@ -459,9 +474,9 @@ func (service *HTTPRestService) MustGenerateCNIConflistOnce() {
 	})
 }
 
-// CNIConflistGenerated reports whether MustGenerateCNIConflistOnce has completed.
+// CNIConflistGenerated reports whether generation and output publication both succeeded.
 func (service *HTTPRestService) CNIConflistGenerated() bool {
-	return service != nil && service.cniConflistGenerated.Load()
+	return service.cniConflistGenerated.Load()
 }
 
 func (service *HTTPRestService) AttachIPConfigsHandlerMiddleware(middleware cns.IPConfigsHandlerMiddleware) {

@@ -140,7 +140,7 @@ func (service *HTTPRestService) SyncNodeStatus(dncEP, infraVnet, nodeID string, 
 	}
 
 	service.Lock()
-	service.saveState()
+	_ = service.saveStateLocked()
 	service.Unlock()
 
 	// delete dangling NCs
@@ -246,6 +246,7 @@ func (service *HTTPRestService) syncHostNCVersion(ctx context.Context, channelMo
 		}
 	}
 	hasNC.Set(float64(len(nmaProgrammedNCs)))
+	updatedHostVersions := false
 	for ncID := range outdatedNCs {
 		nmaProgrammedNCVersionStr, ok := nmaProgrammedNCs[ncID]
 		if !ok {
@@ -284,11 +285,19 @@ func (service *HTTPRestService) syncHostNCVersion(ctx context.Context, channelMo
 		}
 		//nolint:staticcheck // SA1019: suppress deprecated logger.Printf usage. Todo: legacy logger usage is consistent in cns repo. Migrates when all logger usage is migrated
 		logger.Printf("Updating NC %s host version from %s to %s", ncID, ncInfo.HostVersion, nmaProgrammedNCVersionStr)
+		if ncInfo.HostVersion != nmaProgrammedNCVersionStr {
+			updatedHostVersions = true
+		}
 		ncInfo.HostVersion = nmaProgrammedNCVersionStr
 		logger.Printf("Updated NC %s host version to %s", ncID, ncInfo.HostVersion)
 		service.state.ContainerStatus[ncID] = ncInfo
 		// if we successfully updated the NC, pop it from the needs update set.
 		delete(outdatedNCs, ncID)
+	}
+	if updatedHostVersions && service.unifiedStateAdapter != nil {
+		if saveErr := service.saveStateLocked(); saveErr != nil {
+			return len(programmedNCs), errors.Wrap(saveErr, "failed to persist synced host NC versions")
+		}
 	}
 	// if we didn't empty out the needs update set, NMA has not programmed all the NCs we are expecting, and we
 	// need to return an error indicating that
@@ -533,7 +542,7 @@ func (service *HTTPRestService) UpdateNetworkContainerIPv6Configuration(ncID str
 	updated.CreateNetworkContainerRequest.IPv6Configuration.IPSubnet = subnet
 	updated.CreateNetworkContainerRequest.IPv6Configuration.GatewayIPAddress = gateway
 	service.state.ContainerStatus[ncID] = updated
-	if err := service.saveState(); err != nil {
+	if err := service.saveStateLocked(); err != nil {
 		// Keep the old configuration so the next reconciliation retries persistence.
 		service.state.ContainerStatus[ncID] = existing
 		return fmt.Errorf("persist ipv6 configuration for nc %s: %w", ncID, err)
@@ -570,7 +579,7 @@ func (service *HTTPRestService) DeleteNetworkContainerInternal(
 		}
 	}
 
-	service.saveState()
+	_ = service.saveStateLocked()
 	return types.Success
 }
 
@@ -613,7 +622,7 @@ func (service *HTTPRestService) MustEnsureNoStaleNCs(validNCIDs []string) {
 	}
 
 	if mutated {
-		_ = service.saveState()
+		_ = service.saveStateLocked()
 	}
 }
 
