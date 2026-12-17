@@ -3,7 +3,6 @@ package network
 import (
 	"net"
 	"strconv"
-	"strings"
 
 	"github.com/Azure/azure-container-networking/cni"
 	"github.com/Azure/azure-container-networking/cns"
@@ -11,7 +10,6 @@ import (
 	"github.com/Azure/azure-container-networking/network/policy"
 	cniTypesCurr "github.com/containernetworking/cni/pkg/types/100"
 	cniUtils "github.com/containernetworking/cni/pkg/utils"
-	"github.com/google/uuid"
 	"github.com/pkg/errors"
 	"go.uber.org/zap"
 )
@@ -31,7 +29,7 @@ func validateInterfaceArgs(command, name, _ string) error {
 	// CNS sends the network container ID in CNI_IFNAME for UPDATE.
 	// The stored endpoint supplies the actual interface name.
 	if command == cni.CmdUpdate {
-		if _, err := uuid.Parse(strings.TrimPrefix(name, cns.SwiftPrefix)); err == nil {
+		if _, err := cns.ParseNetworkContainerID(name); err == nil {
 			return nil
 		}
 	}

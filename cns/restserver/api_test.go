@@ -466,6 +466,28 @@ func TestDeleteContainerIDByOrchestratorContext(t *testing.T) {
 	}
 }
 
+func TestDeleteWebAppsRejectsInvalidStoredID(t *testing.T) {
+	const id = "invalid-id"
+	service := &HTTPRestService{
+		Service: &cns.Service{Service: &common.Service{}},
+		state: &httpRestServiceState{
+			ContainerStatus: map[string]containerstatus{
+				id: {CreateNetworkContainerRequest: cns.CreateNetworkContainerRequest{
+					NetworkContainerType: cns.WebApps,
+					NetworkContainerid:   id,
+				}},
+			},
+		},
+	}
+	req := httptest.NewRequest(http.MethodPost, cns.DeleteNetworkContainer, strings.NewReader(`{"NetworkContainerid":"invalid-id"}`))
+	w := httptest.NewRecorder()
+	service.deleteNetworkContainer(w, req)
+	var resp cns.DeleteNetworkContainerResponse
+	require.NoError(t, decodeResponse(w, &resp))
+	require.Equal(t, types.InvalidParameter, resp.Response.ReturnCode)
+	require.Contains(t, service.state.ContainerStatus, id)
+}
+
 func TestDeleteNetworkContainers(t *testing.T) {
 	fmt.Println("Test: TestDeleteNetworkContainers")
 

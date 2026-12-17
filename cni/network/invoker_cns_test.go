@@ -2654,17 +2654,19 @@ func TestAddNICsToCNIResult(t *testing.T) {
 	}
 }
 
-// A PnP ID from CNS with characters outside the device instance ID set must be rejected.
 func TestAddBackendNICToResultRejectsInvalidPnPID(t *testing.T) {
-	info := IPResultInfo{
-		nicType:    cns.BackendNIC,
-		macAddress: "bc:9a:78:56:34:12",
-		pnpID:      `PCI\VEN_15B3"; Remove-Item C:\ -Recurse; "`,
+	for _, tt := range []struct{ name, id string }{
+		{"missing", ""},
+		{"invalid character", `PCI\VEN_15B3"`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			info := IPResultInfo{nicType: cns.BackendNIC, macAddress: "bc:9a:78:56:34:12", pnpID: tt.id}
+			result := IPAMAddResult{interfaceInfo: map[string]network.InterfaceInfo{}}
+			err := addBackendNICToResult(&info, &result, info.macAddress)
+			require.ErrorIs(t, err, network.ErrInvalidPnPID)
+			require.Empty(t, result.interfaceInfo)
+		})
 	}
-	result := IPAMAddResult{interfaceInfo: map[string]network.InterfaceInfo{}}
-	err := addBackendNICToResult(&info, &result, info.macAddress)
-	require.ErrorIs(t, err, network.ErrInvalidPnPID)
-	require.Empty(t, result.interfaceInfo)
 }
 
 // Test to add multiple IB NICs to make sure CNI receives all correct IB info from CNS

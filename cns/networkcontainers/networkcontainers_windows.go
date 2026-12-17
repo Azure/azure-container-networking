@@ -4,9 +4,11 @@
 package networkcontainers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +25,7 @@ import (
 
 const (
 	binaryAzureNetworkContainer = "AzureNetworkContainer.exe"
+	logPathArg                  = "/logpath"
 )
 
 var loopbackOperationLock = &sync.Mutex{}
@@ -98,7 +101,7 @@ func setWeakHostOnInterface(ipAddress, ncID string) error {
 	ethIndexString := strconv.Itoa(targetIface.Index)
 
 	args := []string{
-		"/logpath", log.GetLogDirectory(),
+		logPathArg, log.GetLogDirectory(),
 		"/index",
 		ethIndexString,
 		"/operation",
@@ -110,7 +113,7 @@ func setWeakHostOnInterface(ipAddress, ncID string) error {
 	}
 
 	logger.Printf("[Azure CNS] Going to enable weak host send/receive on interface: %v for NC: %s", args, ncID)
-	c := exec.Command(acnBinaryPath, args...)
+	c := exec.CommandContext(context.TODO(), acnBinaryPath, args...)
 
 	bytes, err := c.Output()
 
@@ -126,43 +129,46 @@ func setWeakHostOnInterface(ipAddress, ncID string) error {
 	return nil
 }
 
+func loopbackArgs(adapterName string, ipConfig cns.IPConfiguration, operation string) ([]string, error) {
+	addr, err := netip.ParseAddr(ipConfig.IPSubnet.IPAddress)
+	if err != nil || !addr.Is4() {
+		return nil, fmt.Errorf("invalid loopback IPv4 address: %w", cns.ErrInvalidIP)
+	}
+	bits := int(ipConfig.IPSubnet.PrefixLength)
+	if bits > addr.BitLen() {
+		return nil, fmt.Errorf("invalid loopback IPv4 prefix length %d: %w", bits, cns.ErrInvalidIP)
+	}
+	var gateway string
+	if ipConfig.GatewayIPAddress != "" {
+		gw, err := netip.ParseAddr(ipConfig.GatewayIPAddress)
+		if err != nil || !gw.Is4() {
+			return nil, fmt.Errorf("invalid loopback IPv4 gateway: %w", cns.ErrInvalidIP)
+		}
+		gateway = gw.String()
+	}
+	return []string{
+		logPathArg, log.GetLogDirectory(),
+		"/name", adapterName,
+		"/operation", operation,
+		"/ip", addr.String(),
+		"/netmask", net.IP(net.CIDRMask(bits, addr.BitLen())).String(),
+		"/gateway", gateway,
+		"/weakhostsend", "true",
+		"/weakhostreceive", "true",
+	}, nil
+}
+
 func createOrUpdateWithOperation(adapterName string, ipConfig cns.IPConfiguration, setWeakHost bool, primaryInterfaceIdentifier, operation string) error {
+	args, err := loopbackArgs(adapterName, ipConfig, operation)
+	if err != nil {
+		return err
+	}
 	acnBinaryPath, err := getAzureNetworkContainerBinaryPath()
 	if err != nil {
 		return err
 	}
 
-	if ipConfig.IPSubnet.IPAddress == "" {
-		return fmt.Errorf("[Azure CNS] IPAddress in IPConfiguration is nil")
-	}
-
-	ipv4AddrCidr := fmt.Sprintf("%v/%d", ipConfig.IPSubnet.IPAddress, ipConfig.IPSubnet.PrefixLength)
-	logger.Printf("[Azure CNS] Created ipv4Cidr as %v", ipv4AddrCidr)
-	ipv4Addr, _, err := net.ParseCIDR(ipv4AddrCidr)
-	ipv4NetInt := net.CIDRMask((int)(ipConfig.IPSubnet.PrefixLength), 32)
-	logger.Printf("[Azure CNS] Created netmask as %v", ipv4NetInt)
-	ipv4NetStr := fmt.Sprintf("%d.%d.%d.%d", ipv4NetInt[0], ipv4NetInt[1], ipv4NetInt[2], ipv4NetInt[3])
-	logger.Printf("[Azure CNS] Created netmask in string format %v", ipv4NetStr)
-
-	args := []string{
-		"/logpath", log.GetLogDirectory(),
-		"/name",
-		adapterName,
-		"/operation",
-		operation,
-		"/ip",
-		ipv4Addr.String(),
-		"/netmask",
-		ipv4NetStr,
-		"/gateway",
-		ipConfig.GatewayIPAddress,
-		"/weakhostsend",
-		"true",
-		"/weakhostreceive",
-		"true",
-	}
-
-	c := exec.Command(acnBinaryPath, args...)
+	c := exec.CommandContext(context.TODO(), acnBinaryPath, args...)
 
 	loopbackOperationLock.Lock()
 	logger.Printf("[Azure CNS] Going to create/update network loopback adapter: %v", args)
@@ -194,14 +200,14 @@ func deleteInterface(interfaceName string) error {
 	}
 
 	args := []string{
-		"/logpath", log.GetLogDirectory(),
+		logPathArg, log.GetLogDirectory(),
 		"/name",
 		interfaceName,
 		"/operation",
 		"DELETE",
 	}
 
-	c := exec.Command(acnBinaryPath, args...)
+	c := exec.CommandContext(context.TODO(), acnBinaryPath, args...)
 
 	loopbackOperationLock.Lock()
 	logger.Printf("[Azure CNS] Going to delete network loopback adapter: %v", args)

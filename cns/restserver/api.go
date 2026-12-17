@@ -746,6 +746,11 @@ func (service *HTTPRestService) deleteNetworkContainer(w http.ResponseWriter, r 
 		}
 
 		if containerStatus.CreateNetworkContainerRequest.NetworkContainerType == cns.WebApps {
+			if _, err := cns.ParseNetworkContainerID(ncid); err != nil {
+				returnCode = types.InvalidParameter
+				returnMessage = err.Error()
+				break
+			}
 			nc := service.networkContainer
 			if deleteErr := nc.Delete(ncid); deleteErr != nil { // nolint:gocritic
 				returnMessage = fmt.Sprintf("[Azure CNS] Error. DeleteNetworkContainer failed %v", deleteErr.Error())

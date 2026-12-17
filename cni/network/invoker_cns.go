@@ -659,12 +659,6 @@ func addBackendNICToResult(info *IPResultInfo, addResult *IPAMAddResult, key str
 		return errors.Wrap(err, "Invalid mac address")
 	}
 
-	// return error if pnp id is missing in cns goalstate
-	if info.pnpID == "" {
-		logger.Error("pnp id is not received from cns")
-		return errors.Wrap(err, "pnp id is not received from cns")
-	}
-
 	pnpID, err := network.ParsePnPID(info.pnpID)
 	if err != nil {
 		return errors.Wrap(err, "invalid pnp id from cns")
