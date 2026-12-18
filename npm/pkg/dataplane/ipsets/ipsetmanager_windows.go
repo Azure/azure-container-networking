@@ -41,17 +41,19 @@ func (iMgr *IPSetManager) DoesIPSatisfySelectorIPSets(ip, podKey string, setList
 		return false, err
 	}
 
-	for setName := range setList {
-		set := iMgr.setMap[setName]
-		if !set.isIPAffiliated(ip, podKey) {
-			return false, nil
-		}
-	}
-
-	return true, nil
+	return iMgr.matchesSelectors(PodMemberKey(ip), podKey, setList, ""), nil
 }
 
-// GetIPsFromSelectorIPSets will take in a map of prefixedSetNames and return an intersection of IPs mapped to pod key
+func (iMgr *IPSetManager) matchesSelectors(ip, podKey string, setList map[string]struct{}, knownMatch string) bool {
+	for setName := range setList {
+		if setName != knownMatch && !iMgr.setMap[setName].isIPAffiliated(ip, podKey) {
+			return false
+		}
+	}
+	return true
+}
+
+// GetIPsFromSelectorIPSets returns the smallest pod key per IP that matches every selector.
 func (iMgr *IPSetManager) GetIPsFromSelectorIPSets(setList map[string]struct{}) (map[string]string, error) {
 	ips := make(map[string]string)
 	if len(setList) == 0 {
@@ -64,72 +66,29 @@ func (iMgr *IPSetManager) GetIPsFromSelectorIPSets(setList map[string]struct{}) 
 		return nil, err
 	}
 
-	// the following is a space/time optimized way to get the intersection of IPs from the selector sets
-	// we should always take the hash set branch because a pod selector always includes a namespace ipset,
-	// which is a hash set, and we favor hash sets for firstSet
+	// Prefer a hash set so we don't have to enumerate all members of a list.
 	var firstSet *IPSet
 	for setName := range setList {
 		firstSet = iMgr.setMap[setName]
 		if firstSet.Kind == HashSet {
-			// firstSet can be any set, but ideally is a hash set for efficiency (compare the branch for hash sets to the one for lists below)
 			break
 		}
 	}
+	collect := func(set *IPSet) {
+		for ip, podKey := range set.PodOwners {
+			if best, ok := ips[ip]; ok && best <= podKey {
+				continue
+			}
+			if iMgr.matchesSelectors(ip, podKey, setList, firstSet.Name) {
+				ips[ip] = podKey
+			}
+		}
+	}
 	if firstSet.Kind == HashSet {
-		// include every IP in firstSet that is also affiliated with every other selector set
-		for ip, podKey := range firstSet.IPPodKey {
-			isAffiliated := true
-			for otherSetName := range setList {
-				if otherSetName == firstSet.Name {
-					continue
-				}
-				otherSet := iMgr.setMap[otherSetName]
-				if !otherSet.isIPAffiliated(ip, podKey) {
-					isAffiliated = false
-					break
-				}
-			}
-
-			if isAffiliated {
-				ips[ip] = podKey
-			}
-		}
+		collect(firstSet)
 	} else {
-		// should never reach this branch (see note above)
-		// include every IP affiliated with firstSet that is also affiliated with every other selector set
-		// identical to the hash set case, except we have to make space for all IPs affiliated with firstSet
-
-		// only loop over the unique affiliated IPs
 		for _, memberSet := range firstSet.MemberIPSets {
-			for ip, podKey := range memberSet.IPPodKey {
-				if oldKey, ok := ips[ip]; ok && oldKey != podKey {
-					// this could lead to unintentionally considering this Pod (Pod B) to be part of the selector set if:
-					// 1. Pod B has the same IP as a previous Pod A
-					// 2. Pod B create is somehow processed before Pod A delete
-					// 3. This method is called before Pod A delete
-					// again, this
-					klog.Warningf("[GetIPsFromSelectorIPSets] IP currently associated with two different pod keys. to ensure no issues occur with network policies, restart this ip: %s", ip)
-				}
-				ips[ip] = podKey
-			}
-		}
-		for ip, podKey := range ips {
-			// identical to the hash set case
-			isAffiliated := true
-			for otherSetName := range setList {
-				if otherSetName == firstSet.Name {
-					continue
-				}
-				otherSet := iMgr.setMap[otherSetName]
-				if !otherSet.isIPAffiliated(ip, podKey) {
-					isAffiliated = false
-					break
-				}
-			}
-
-			if !isAffiliated {
-				delete(ips, ip)
-			}
+			collect(memberSet)
 		}
 	}
 	return ips, nil

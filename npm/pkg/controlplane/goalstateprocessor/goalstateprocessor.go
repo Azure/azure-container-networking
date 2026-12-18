@@ -289,27 +289,47 @@ func (gsp *GoalStateProcessor) processIPSetsApplyEvent(goalState *protos.GoalSta
 }
 
 func (gsp *GoalStateProcessor) applySets(ipSet *cp.ControllerIPSets, cachedIPSet *ipsets.IPSet) error {
-	if len(ipSet.IPPodMetadata) == 0 {
-		gsp.dp.CreateIPSets([]*ipsets.IPSetMetadata{ipSet.GetMetadata()})
-		return nil
-	}
-
-	setMetadata := ipSet.GetMetadata()
-	for _, podMetadata := range ipSet.IPPodMetadata {
-		err := gsp.dp.AddToSets([]*ipsets.IPSetMetadata{setMetadata}, podMetadata)
-		if err != nil {
-			return npmerrors.SimpleErrorWrapper("IPSet apply event, failed at AddToSet.", err)
+	sets := []*ipsets.IPSetMetadata{ipSet.GetMetadata()}
+	// Snapshot potentially stale owners before additions or removals can change the live set.
+	type owner struct{ ip, key string }
+	var stale map[owner]struct{}
+	if cachedIPSet != nil {
+		for podIP, cachedPodKey := range cachedIPSet.PodOwners {
+			if pod := ipSet.IPPodMetadata[podIP]; pod != nil && pod.PodKey == cachedPodKey {
+				continue
+			}
+			if stale == nil {
+				stale = make(map[owner]struct{})
+			}
+			stale[owner{podIP, cachedPodKey}] = struct{}{}
 		}
 	}
 
-	if cachedIPSet != nil {
-		for podIP, cachedPodKey := range cachedIPSet.IPPodKey {
-			if _, ok := ipSet.IPPodMetadata[podIP]; !ok {
-				err := gsp.dp.RemoveFromSets([]*ipsets.IPSetMetadata{setMetadata}, dataplane.NewPodMetadata(podIP, cachedPodKey, ""))
-				if err != nil {
-					return npmerrors.SimpleErrorWrapper("IPSet apply event, failed at RemoveFromSets.", err)
-				}
+	if len(ipSet.IPPodMetadata) == 0 {
+		gsp.dp.CreateIPSets(sets)
+	}
+	add := func(pod *dataplane.PodMetadata) error {
+		if err := gsp.dp.AddToSets(sets, pod); err != nil {
+			return npmerrors.SimpleErrorWrapper("IPSet apply event, failed at AddToSet.", err)
+		}
+		if stale != nil {
+			delete(stale, owner{ipSet.Type.MemberKey(pod.PodIP), pod.PodKey})
+		}
+		return nil
+	}
+	for ip, pod := range ipSet.IPPodMetadata {
+		if err := add(pod); err != nil {
+			return err
+		}
+		for _, other := range ipSet.AdditionalIPPodMetadata[ip] {
+			if err := add(other); err != nil {
+				return err
 			}
+		}
+	}
+	for pod := range stale {
+		if err := gsp.dp.RemoveFromSets(sets, dataplane.NewPodMetadata(pod.key, pod.ip, "")); err != nil {
+			return npmerrors.SimpleErrorWrapper("IPSet apply event, failed at RemoveFromSets.", err)
 		}
 	}
 	return nil

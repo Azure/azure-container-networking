@@ -310,13 +310,11 @@ func (iMgr *IPSetManager) AddToSets(addToSets []*IPSetMetadata, ip, podKey strin
 			return npmerrors.Errorf(npmerrors.AppendIPSet, false, msg)
 		}
 
-		// 2. add ip to the set, and update the pod key
-		_, ok := set.IPPodKey[ip]
-		if !ok {
-			iMgr.modifyCacheForKernelMemberAdd(set, ip)
+		member := set.Type.MemberKey(ip)
+		if set.addPodOwner(member, podKey) {
+			iMgr.modifyCacheForKernelMemberAdd(set, member)
 			metrics.AddEntryToIPSet(prefixedName)
 		}
-		set.IPPodKey[ip] = podKey
 	}
 	return nil
 }
@@ -348,25 +346,11 @@ func (iMgr *IPSetManager) RemoveFromSets(removeFromSets []*IPSetMetadata, ip, po
 			return npmerrors.Errorf(npmerrors.DeleteIPSet, false, msg)
 		}
 
-		// 2. remove ip from the set
-		cachedPodKey, exists := set.IPPodKey[ip]
-		if !exists {
-			continue
+		member := set.Type.MemberKey(ip)
+		if set.removePodOwner(member, podKey) {
+			iMgr.modifyCacheForKernelMemberDelete(set, member)
+			metrics.RemoveEntryFromIPSet(prefixedName)
 		}
-		// in case the IP belongs to a new Pod, then ignore this Delete call as this might be stale
-		if cachedPodKey != podKey {
-			// TODO: Refactor non-error/warning klogs with Zap and set the following logs to "debug" level
-			// klog.Infof(
-			// 	"[IPSetManager] DeleteFromSet: PodOwner has changed for Ip: %s, setName:%s, Old podKey: %s, new podKey: %s. Ignore the delete as this is stale update",
-			// 	ip, prefixedName, cachedPodKey, podKey,
-			// )
-			continue
-		}
-
-		// update the IP ownership with podkey
-		iMgr.modifyCacheForKernelMemberDelete(set, ip)
-		delete(set.IPPodKey, ip)
-		metrics.RemoveEntryFromIPSet(prefixedName)
 	}
 	return nil
 }
@@ -645,18 +629,30 @@ func (iMgr *IPSetManager) clearDirtyCache() {
 	iMgr.dirtyCache.reset()
 }
 
-// validateIPSetMemberIP helps valid if a member added to an HashSet has valid IP or CIDR
-func validateIPSetMemberIP(ip string) bool {
-	// possible formats
-	// 192.168.0.1
-	// 192.168.0.1,tcp:25227
-	// 192.168.0.1 nomatch
-	// 192.168.0.0/24
-	// 192.168.0.0/24,tcp:25227
-	// 192.168.0.0/24 nomatch
-	// always guaranteed to have ip, not guaranteed to have port + protocol
-	ipDetails := strings.Split(ip, ",")
-	ipField := strings.Split(ipDetails[0], " ")
+// MemberKey preserves policy CIDRs verbatim, including exceptions marked nomatch.
+func (t SetType) MemberKey(member string) string {
+	if t == CIDRBlocks {
+		return member
+	}
+	return PodMemberKey(member)
+}
 
-	return util.IsIPV4(ipField[0])
+// PodMemberKey matches ipset's representation of an IPv4 host, preserving any port suffix.
+func PodMemberKey(member string) string {
+	ip := memberIP(member)
+	if host, ok := strings.CutSuffix(ip, "/32"); ok {
+		return host + member[len(ip):]
+	}
+	return member
+}
+
+func memberIP(member string) string {
+	if i := strings.IndexAny(member, ", "); i >= 0 {
+		return member[:i]
+	}
+	return member
+}
+
+func validateIPSetMemberIP(member string) bool {
+	return util.IsIPV4(memberIP(member))
 }
