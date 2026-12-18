@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Opens PRs as acn-automation[bot] for auto/* branches pushed by GitHub Actions.
 # Branch naming: auto/backport/<pr>/<base-branch> targets <base-branch>; any other auto/* targets master.
-# MODE=canary only mints, reads the repo and revokes. DRY_RUN=true lists what would be opened.
+# SOURCE_BRANCH=refs/heads/auto/... handles only that branch (push-triggered run); otherwise all
+# auto/* branches are swept. MODE=canary only mints, reads the repo and revokes. DRY_RUN=true lists
+# what would be opened.
 set -euo pipefail
 
-: "${REPO:?owner/name}" "${MODE:=open-prs}" "${DRY_RUN:=false}" "${MAX_AGE_DAYS:=7}" "${RUN_URL:=}"
+: "${REPO:?owner/name}" "${MODE:=open-prs}" "${DRY_RUN:=false}" "${MAX_AGE_DAYS:=7}" "${RUN_URL:=}" "${SOURCE_BRANCH:=}"
 script_dir=$(cd "$(dirname "$0")" && pwd)
 
 if [ "$MODE" = canary ]; then
@@ -36,8 +38,12 @@ fi
 
 cutoff=$(date -u -d "-$MAX_AGE_DAYS days" +%s)
 owner=${REPO%%/*}
-# Standalone assignments so request/parse failures abort the run under set -e.
-refs=$(gh_api "https://api.github.com/repos/$REPO/git/matching-refs/heads/auto/" | jq -r '.[].ref')
+if [[ $SOURCE_BRANCH == refs/heads/auto/* ]]; then
+  refs=$SOURCE_BRANCH
+else
+  # Standalone assignment so request/parse failures abort the run under set -e.
+  refs=$(gh_api "https://api.github.com/repos/$REPO/git/matching-refs/heads/auto/" | jq -r '.[].ref')
+fi
 for ref in $refs; do
   branch=${ref#refs/heads/}
   commit=$(gh_api "https://api.github.com/repos/$REPO/commits/$branch")
