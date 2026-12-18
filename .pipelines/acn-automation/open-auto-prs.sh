@@ -7,6 +7,11 @@
 set -euo pipefail
 
 : "${REPO:?owner/name}" "${MODE:=open-prs}" "${DRY_RUN:=false}" "${MAX_AGE_DAYS:=7}" "${RUN_URL:=}" "${SOURCE_BRANCH:=}"
+SOURCE_BRANCH=${SOURCE_BRANCH// /}
+if [ -n "$SOURCE_BRANCH" ] && ! [[ $SOURCE_BRANCH =~ ^refs/heads/auto/[A-Za-z0-9._/-]+$ ]]; then
+  echo "SOURCE_BRANCH must be refs/heads/auto/<name>, got '$SOURCE_BRANCH'" >&2
+  exit 1
+fi
 script_dir=$(cd "$(dirname "$0")" && pwd)
 
 if [ "$MODE" = canary ]; then
@@ -38,7 +43,7 @@ fi
 
 cutoff=$(date -u -d "-$MAX_AGE_DAYS days" +%s)
 owner=${REPO%%/*}
-if [[ $SOURCE_BRANCH == refs/heads/auto/* ]]; then
+if [ -n "$SOURCE_BRANCH" ]; then
   refs=$SOURCE_BRANCH
 else
   # Standalone assignment so request/parse failures abort the run under set -e.
