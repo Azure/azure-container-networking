@@ -43,6 +43,7 @@ type Monitor struct {
 	store                 ipStateStore
 	demand                int64
 	request               int64
+	pendingRelease        *v1alpha.NodeNetworkConfigSpec
 	demandSource          <-chan int
 	cssSource             <-chan v1alpha1.ClusterSubnetState
 	nncSource             <-chan v1alpha.NodeNetworkConfig
@@ -82,8 +83,11 @@ func (pm *Monitor) Start(ctx context.Context) error {
 			pm.scaler.exhausted = css.Status.Exhausted
 			pm.z.Info("exhaustion update", zap.Bool("exhausted", pm.scaler.exhausted))
 		case nnc := <-pm.nncSource: // received a new NodeNetworkConfig, extract the data from it and recalculate request
-			pm.scaler.max = int64(math.Min(float64(nnc.Status.Scaler.MaxIPCount), DefaultMaxIPs))
-			pm.scaler.batch = int64(math.Min(math.Max(float64(nnc.Status.Scaler.BatchSize), 1), float64(pm.scaler.max)))
+			pm.scaler.max = min(nnc.Status.Scaler.MaxIPCount, DefaultMaxIPs)
+			if pm.scaler.max < 1 {
+				pm.scaler.max = DefaultMaxIPs
+			}
+			pm.scaler.batch = min(max(nnc.Status.Scaler.BatchSize, 1), pm.scaler.max)
 			pm.scaler.buffer = math.Abs(float64(nnc.Status.Scaler.RequestThresholdPercent)) / 100
 			pm.once.Do(func() {
 				pm.request = nnc.Spec.RequestedIPCount
@@ -110,6 +114,13 @@ func (pm *Monitor) Start(ctx context.Context) error {
 }
 
 func (pm *Monitor) reconcile(ctx context.Context) error {
+	// A failed patch leaves the IPs reserved. Finish that release before applying new demand.
+	if pm.pendingRelease != nil {
+		if err := pm.patchSpec(ctx, pm.pendingRelease); err != nil {
+			return err
+		}
+	}
+
 	// if the subnet is exhausted, locally overwrite the batch/minfree/maxfree in the meta copy for this iteration
 	// (until the controlplane owns this and modifies the scaler values for us directly instead of writing "exhausted")
 	// TODO(rbtr)
@@ -128,15 +139,24 @@ func (pm *Monitor) reconcile(ctx context.Context) error {
 		return nil
 	}
 	pm.z.Info("scaling pool", zap.Int64("delta", delta))
-	// try to release -delta IPs. this is no-op if delta is negative.
-	if _, err := pm.store.MarkNIPsPendingRelease(int(-delta)); err != nil {
-		return errors.Wrapf(err, "failed to mark sufficient IPs as PendingRelease, wanted %d", pm.request-target)
+	if delta < 0 {
+		if _, err := pm.store.MarkNIPsPendingRelease(int(-delta)); err != nil {
+			return errors.Wrapf(err, "failed to mark sufficient IPs as PendingRelease, wanted %d", -delta)
+		}
 	}
 	spec := pm.buildNNCSpec(target)
-	if _, err := pm.nnccli.PatchSpec(ctx, &spec, fieldManager); err != nil {
-		return errors.Wrap(err, "failed to UpdateSpec with NNC client")
+	return pm.patchSpec(ctx, &spec)
+}
+
+func (pm *Monitor) patchSpec(ctx context.Context, spec *v1alpha.NodeNetworkConfigSpec) error {
+	if _, err := pm.nnccli.PatchSpec(ctx, spec, fieldManager); err != nil {
+		if spec.RequestedIPCount < pm.request {
+			pm.pendingRelease = spec
+		}
+		return errors.Wrap(err, "failed to patch NNC spec")
 	}
-	pm.request = target
+	pm.pendingRelease = nil
+	pm.request = spec.RequestedIPCount
 	pm.z.Info("scaled pool", zap.Int64("request", pm.request))
 	return nil
 }

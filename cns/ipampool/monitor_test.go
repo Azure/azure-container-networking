@@ -103,16 +103,101 @@ func TestBuildNNCSpec(t *testing.T) {
 }
 
 type nncClientMock struct {
-	req v1alpha.NodeNetworkConfigSpec
-	err error
+	req      v1alpha.NodeNetworkConfigSpec
+	attempts []v1alpha.NodeNetworkConfigSpec
+	err      error
 }
 
 func (m *nncClientMock) PatchSpec(_ context.Context, spec *v1alpha.NodeNetworkConfigSpec, _ string) (*v1alpha.NodeNetworkConfig, error) {
+	m.attempts = append(m.attempts, *spec)
 	if m.err != nil {
 		return nil, m.err
 	}
 	m.req = *spec
 	return nil, nil
+}
+
+func TestMonitorIPLimit(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		maxIPs int64
+		demand int64
+		want   int64
+	}{
+		{"omitted limit keeps the batch size", 0, 5, 16},
+		{"omitted limit caps demand", 0, 300, 250},
+		{"negative limit uses the default", -1, 300, 250},
+		{"explicit limit below batch size", 8, 12, 8},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			updates := make(chan v1alpha.NodeNetworkConfig, 1)
+			updates <- v1alpha.NodeNetworkConfig{Status: v1alpha.NodeNetworkConfigStatus{
+				Scaler: v1alpha.Scaler{MaxIPCount: tt.maxIPs, BatchSize: 16},
+			}}
+			client := &nncClientMock{}
+			pm := NewMonitor(zap.NewNop(), &ipStateStoreMock{}, client, nil, updates, nil)
+			pm.demand = tt.demand
+			pm.WithLegacyMetricsObserver(func(context.Context) error {
+				cancel()
+				return nil
+			})
+			require.ErrorIs(t, pm.Start(ctx), context.Canceled)
+			assert.Equal(t, tt.want, client.req.RequestedIPCount)
+		})
+	}
+}
+
+func TestReconcileRetriesScaleDown(t *testing.T) {
+	t.Parallel()
+	client := &nncClientMock{err: errors.New("patch failed")}
+	store := &ipStateStoreMock{}
+	pm := &Monitor{
+		z:       zap.NewNop(),
+		demand:  5,
+		request: 32,
+		scaler:  scaler{batch: 16, buffer: .5, max: 250},
+		nnccli:  client,
+		store:   store,
+	}
+	require.ErrorIs(t, pm.reconcile(t.Context()), client.err)
+	require.Len(t, client.attempts, 1)
+	first := client.attempts[0]
+	require.Equal(t, int64(16), first.RequestedIPCount)
+	require.Len(t, first.IPsNotInUse, 16)
+
+	// Only 11 of the 27 free IPs remain after the first reservation.
+	store.err = errors.New("not enough IPs for another batch")
+	require.ErrorIs(t, pm.reconcile(t.Context()), client.err)
+	client.err = nil
+	require.NoError(t, pm.reconcile(t.Context()))
+	require.NoError(t, pm.reconcile(t.Context()))
+	require.Len(t, client.attempts, 3)
+	assert.Equal(t, first, client.attempts[1])
+	assert.Equal(t, first, client.attempts[2])
+}
+
+func TestReconcileAppliesNewDemandAfterRetry(t *testing.T) {
+	t.Parallel()
+	client := &nncClientMock{err: errors.New("patch failed")}
+	pm := &Monitor{
+		z:       zap.NewNop(),
+		demand:  5,
+		request: 32,
+		scaler:  scaler{batch: 16, buffer: .5, max: 250},
+		nnccli:  client,
+		store:   &ipStateStoreMock{},
+	}
+	require.ErrorIs(t, pm.reconcile(t.Context()), client.err)
+	pm.demand = 20
+	client.err = nil
+	require.NoError(t, pm.reconcile(t.Context()))
+	require.Len(t, client.attempts, 3)
+	assert.Equal(t, client.attempts[0], client.attempts[1])
+	assert.Equal(t, int64(32), client.req.RequestedIPCount)
+	assert.ElementsMatch(t, client.attempts[0].IPsNotInUse, client.req.IPsNotInUse)
 }
 
 func TestReconcile(t *testing.T) {

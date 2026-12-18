@@ -96,7 +96,19 @@ var statusPhaseIndexer = client.IndexerFunc(func(o client.Object) []string {
 	return []string{string(pod.Status.Phase)}
 })
 
-// SetupWithManager Sets up the reconciler with a new manager, filtering using NodeNetworkConfigFilter on nodeName.
+func podActivityChanged(update event.UpdateEvent) bool {
+	oldPod, oldOK := update.ObjectOld.(*v1.Pod)
+	newPod, newOK := update.ObjectNew.(*v1.Pod)
+	if !oldOK || !newOK {
+		return false
+	}
+	terminal := func(phase v1.PodPhase) bool {
+		return phase == v1.PodSucceeded || phase == v1.PodFailed
+	}
+	return terminal(oldPod.Status.Phase) != terminal(newPod.Status.Phase)
+}
+
+// SetupWithManager watches pod creation, deletion, and transitions into or out of terminal phases.
 func (p *watcher) SetupWithManager(ctx context.Context, mgr ctrl.Manager) error {
 	p.cli = mgr.GetClient()
 	if err := mgr.GetFieldIndexer().IndexField(ctx, &v1.Pod{}, "spec.hostNetwork", hostNetworkIndexer); err != nil {
@@ -107,10 +119,8 @@ func (p *watcher) SetupWithManager(ctx context.Context, mgr ctrl.Manager) error 
 	}
 	if err := ctrl.NewControllerManagedBy(mgr).
 		For(&v1.Pod{}).
-		WithEventFilter(predicate.Funcs{ // we only want create/delete events
-			UpdateFunc: func(event.UpdateEvent) bool {
-				return false
-			},
+		WithEventFilter(predicate.Funcs{
+			UpdateFunc: podActivityChanged,
 			GenericFunc: func(event.GenericEvent) bool {
 				return false
 			},
