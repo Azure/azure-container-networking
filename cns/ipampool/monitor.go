@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
-	"strconv"
 	"sync"
 	"time"
 
@@ -13,11 +12,9 @@ import (
 	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/metric"
 	"github.com/Azure/azure-container-networking/cns/types"
-	"github.com/Azure/azure-container-networking/crd/clustersubnetstate/api/v1alpha1"
 	"github.com/Azure/azure-container-networking/crd/nodenetworkconfig/api/v1alpha"
 	"github.com/avast/retry-go/v4"
 	"github.com/pkg/errors"
-	"github.com/prometheus/client_golang/prometheus"
 )
 
 const (
@@ -38,7 +35,6 @@ type nodeNetworkConfigSpecUpdater interface {
 // metaState is the Monitor's configuration state for the IP pool.
 type metaState struct {
 	batch              int64
-	exhausted          bool
 	max                int64
 	maxFreeCount       int64
 	minFreeCount       int64
@@ -60,13 +56,12 @@ type Monitor struct {
 	metastate   metaState
 	nnccli      nodeNetworkConfigSpecUpdater
 	httpService cns.HTTPService
-	cssSource   <-chan v1alpha1.ClusterSubnetState
 	nncSource   chan v1alpha.NodeNetworkConfig
 	started     chan interface{}
 	once        sync.Once
 }
 
-func NewMonitor(httpService cns.HTTPService, nnccli nodeNetworkConfigSpecUpdater, cssSource <-chan v1alpha1.ClusterSubnetState, opts *Options) *Monitor {
+func NewMonitor(httpService cns.HTTPService, nnccli nodeNetworkConfigSpecUpdater, opts *Options) *Monitor {
 	if opts.RefreshDelay < 1 {
 		opts.RefreshDelay = DefaultRefreshDelay
 	}
@@ -77,7 +72,6 @@ func NewMonitor(httpService cns.HTTPService, nnccli nodeNetworkConfigSpecUpdater
 		opts:        opts,
 		httpService: httpService,
 		nnccli:      nnccli,
-		cssSource:   cssSource,
 		nncSource:   make(chan v1alpha.NodeNetworkConfig),
 		started:     make(chan interface{}),
 	}
@@ -96,20 +90,6 @@ func (pm *Monitor) Start(ctx context.Context) error {
 		case <-ctx.Done(): // calling context has closed, we'll exit.
 			return errors.Wrap(ctx.Err(), "pool monitor context closed")
 		case <-ticker.C: // attempt to reconcile every tick.
-			select {
-			default:
-				// if we have NOT initialized and enter this case, we continue out of this iteration and let the for loop begin again.
-				continue
-			case <-pm.started: // this blocks until we have initialized
-				// if we have initialized and enter this case, we proceed out of the select and continue to reconcile.
-			}
-		case css := <-pm.cssSource: // received an updated ClusterSubnetState
-			pm.metastate.exhausted = css.Status.Exhausted
-			logger.Printf("subnet exhausted status = %t", pm.metastate.exhausted)
-			metrics.IpamSubnetExhaustionCount.With(prometheus.Labels{
-				metrics.SubnetLabel: pm.metastate.subnet, metrics.SubnetCIDRLabel: pm.metastate.subnetCIDR,
-				metrics.PodnetARMIDLabel: pm.metastate.subnetARMID, metrics.SubnetExhaustionStateLabel: strconv.FormatBool(pm.metastate.exhausted),
-			}).Inc()
 			select {
 			default:
 				// if we have NOT initialized and enter this case, we continue out of this iteration and let the for loop begin again.
@@ -215,13 +195,6 @@ func (pm *Monitor) reconcile(ctx context.Context) error {
 	// changes the pool, below.
 	if statelogDownsample = (statelogDownsample + 1) % 30; statelogDownsample == 0 { //nolint:gomnd //downsample by 30
 		logger.Printf("ipam-pool-monitor state: %+v, meta: %+v", state, meta)
-	}
-
-	// if the subnet is exhausted, overwrite the batch/minfree/maxfree in the meta copy for this iteration
-	if meta.exhausted {
-		meta.batch = 1
-		meta.minFreeCount = 1
-		meta.maxFreeCount = 2
 	}
 
 	switch {
@@ -497,11 +470,6 @@ func observeIPPoolState(state ipPoolState, meta metaState) {
 	metrics.IpamRequestedIPConfigCount.WithLabelValues(labels...).Set(float64(state.requestedIPs))
 	metrics.IpamSecondaryIPCount.WithLabelValues(labels...).Set(float64(state.secondaryIPs))
 	metrics.IpamTotalIPCount.WithLabelValues(labels...).Set(float64(state.secondaryIPs + int64(len(meta.primaryIPAddresses))))
-	if meta.exhausted {
-		metrics.IpamSubnetExhaustionState.WithLabelValues(labels...).Set(float64(metrics.SubnetIPExhausted))
-	} else {
-		metrics.IpamSubnetExhaustionState.WithLabelValues(labels...).Set(float64(metrics.SubnetIPNotExhausted))
-	}
 }
 
 // CalculateMinFreeIPs calculates the minimum free IP quantity based on the Scaler

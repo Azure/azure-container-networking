@@ -29,7 +29,6 @@ data:
       "EnableCNIConflistGeneration": false,
       "EnableIPAMv2": true,
       "EnableStateMigration": false,
-      "EnableSubnetScarcity": false,
       "InitializeFromCNI": true,
       "ManageEndpointState": false,
       "MetricsBindAddress": ":10092",

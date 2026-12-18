@@ -15,7 +15,6 @@ data:
       "EnableK8sDevicePlugin": true,
       "EnableLoggerV2": true,
       "EnableStateMigration": true,
-      "EnableSubnetScarcity": false,
       "InitializeFromCNI": false,
       "Logger": {
         "file": {
