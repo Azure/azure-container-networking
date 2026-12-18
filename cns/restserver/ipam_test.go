@@ -431,7 +431,6 @@ const (
 
 func TestEndpointHandlerAPIPatchCompletes(t *testing.T) {
 	svc := getTestService(cns.KubernetesCRD)
-	svc.Options[acn.OptManageEndpointState] = true
 	endpointID := testUpdateEndpointID
 	svc.EndpointState = map[string]*EndpointInfo{
 		endpointID: {
@@ -464,7 +463,6 @@ func TestEndpointHandlerAPIPatchCompletes(t *testing.T) {
 
 func TestEndpointHandlerAPIDeleteCompletes(t *testing.T) {
 	svc := getTestService(cns.KubernetesCRD)
-	svc.Options[acn.OptManageEndpointState] = true
 	endpointID := testDeleteEndpointID
 	svc.EndpointState = map[string]*EndpointInfo{
 		endpointID: {
@@ -655,7 +653,6 @@ var errForcedEndpointStateWrite = errors.New("forced endpoint state write failur
 
 func TestReleaseIPConfigsRecordsDeleteIntentForUnknownEndpoint(t *testing.T) {
 	svc := getTestService(cns.KubernetesCRD)
-	enableManagedEndpointState(svc)
 	req := newTestIPConfigsRequest(t, testPod1Info)
 
 	resp, err := svc.ReleaseIPConfigHandlerHelper(context.Background(), req)
@@ -673,7 +670,6 @@ func TestReleaseIPConfigsRecordsDeleteIntentForUnknownEndpoint(t *testing.T) {
 
 func TestRequestIPConfigsRejectsTombstonedContainer(t *testing.T) {
 	svc := getTestService(cns.KubernetesCRD)
-	enableManagedEndpointState(svc)
 	require.NoError(t, seedAvailableIPs(t, svc, testNCID, map[string]string{testIPID1: testIP1}))
 
 	req := newTestIPConfigsRequest(t, testPod1Info)
@@ -693,7 +689,6 @@ func TestRequestIPConfigsRejectsTombstonedContainer(t *testing.T) {
 
 func TestReleaseIPConfigsLeavesDeleteIntentAfterReleasingAssignedIP(t *testing.T) {
 	svc := getTestService(cns.KubernetesCRD)
-	enableManagedEndpointState(svc)
 	require.NoError(t, seedAvailableIPs(t, svc, testNCID, map[string]string{testIPID1: testIP1}))
 
 	req := newTestIPConfigsRequest(t, testPod1Info)
@@ -719,7 +714,6 @@ func TestReleaseIPConfigsLeavesDeleteIntentAfterReleasingAssignedIP(t *testing.T
 // DELETE would ever remove, which is the leak that later becomes a duplicate IP.
 func TestConcurrentDeleteThenAddDoesNotLeakIP(t *testing.T) {
 	svc := getTestService(cns.KubernetesCRD)
-	enableManagedEndpointState(svc)
 	require.NoError(t, seedAvailableIPs(t, svc, testNCID, map[string]string{testIPID1: testIP1}))
 	req := newTestIPConfigsRequest(t, testPod1Info)
 
@@ -763,7 +757,6 @@ func TestConcurrentDeleteThenAddDoesNotLeakIP(t *testing.T) {
 
 func TestRepeatedReleaseDoesNotExtendDeleteIntentLifetime(t *testing.T) {
 	svc := getTestService(cns.KubernetesCRD)
-	enableManagedEndpointState(svc)
 	req := newTestIPConfigsRequest(t, testPod1Info)
 
 	// A rejected ADD makes the runtime retry CNI DEL, so a container can be
@@ -785,7 +778,6 @@ func TestRepeatedReleaseDoesNotExtendDeleteIntentLifetime(t *testing.T) {
 
 func TestRecordEndpointDeleteIntentPrunesOnlyCompletedExpiredIntents(t *testing.T) {
 	svc := getTestService(cns.KubernetesCRD)
-	enableManagedEndpointState(svc)
 	now := time.Date(2026, time.September, 18, 12, 0, 0, 0, time.UTC)
 	expiredAt := now.Add(-endpointDeleteIntentTTL - time.Minute)
 	activeAt := now.Add(-time.Minute)
@@ -827,7 +819,6 @@ func TestRecordEndpointDeleteIntentPrunesOnlyCompletedExpiredIntents(t *testing.
 
 func TestRecordEndpointDeleteIntentPruningWriteFailureIsAtomic(t *testing.T) {
 	svc := getTestService(cns.KubernetesCRD)
-	enableManagedEndpointState(svc)
 	now := time.Date(2026, time.September, 18, 12, 0, 0, 0, time.UTC)
 	completedContainerID := "completed-container"
 	activeContainerID := "active-container"
@@ -855,7 +846,6 @@ func TestRecordEndpointDeleteIntentPruningWriteFailureIsAtomic(t *testing.T) {
 
 func TestExpiredDeleteIntentIsPrunedAndDoesNotBlockAdd(t *testing.T) {
 	svc := getTestService(cns.KubernetesCRD)
-	enableManagedEndpointState(svc)
 	require.NoError(t, seedAvailableIPs(t, svc, testNCID, map[string]string{testIPID1: testIP1}))
 
 	req := newTestIPConfigsRequest(t, testPod1Info)
@@ -875,7 +865,6 @@ func TestExpiredDeleteIntentIsPrunedAndDoesNotBlockAdd(t *testing.T) {
 
 func TestExpiredDeleteIntentWriteFailureReturnsUnexpectedError(t *testing.T) {
 	svc := getTestService(cns.KubernetesCRD)
-	enableManagedEndpointState(svc)
 	require.NoError(t, seedAvailableIPs(t, svc, testNCID, map[string]string{testIPID1: testIP1}))
 	req := newTestIPConfigsRequest(t, testPod1Info)
 	svc.EndpointDeleteIntents[testPod1Info.InfraContainerID()] = EndpointDeleteIntent{
@@ -901,7 +890,6 @@ func TestExpiredDeleteIntentWriteFailureReturnsUnexpectedError(t *testing.T) {
 
 func TestUpdateEndpointRejectsTombstonedContainer(t *testing.T) {
 	svc := getTestService(cns.KubernetesCRD)
-	enableManagedEndpointState(svc)
 	req := newTestIPConfigsRequest(t, testPod1Info)
 	_, err := svc.ReleaseIPConfigHandlerHelper(context.Background(), req)
 	require.NoError(t, err)
@@ -916,7 +904,6 @@ func TestUpdateEndpointRejectsTombstonedContainer(t *testing.T) {
 
 func TestEndpointDeleteRecordsIntentAndBlocksLateWrites(t *testing.T) {
 	svc := getTestService(cns.KubernetesCRD)
-	enableManagedEndpointState(svc)
 	require.NoError(t, seedAvailableIPs(t, svc, testNCID, map[string]string{testIPID1: testIP1}))
 	endpointID := testPod1Info.InfraContainerID()
 	svc.EndpointState[endpointID] = &EndpointInfo{IfnameToIPMap: map[string]*IPInfo{}}
@@ -941,7 +928,6 @@ func TestEndpointDeleteRecordsIntentAndBlocksLateWrites(t *testing.T) {
 
 func TestEndpointDeleteBeforeStateBlocksAddAndPatch(t *testing.T) {
 	svc := getTestService(cns.KubernetesCRD)
-	enableManagedEndpointState(svc)
 	require.NoError(t, seedAvailableIPs(t, svc, testNCID, map[string]string{testIPID1: testIP1}))
 	endpointID := testPod1Info.InfraContainerID()
 
@@ -969,7 +955,6 @@ func TestEndpointDeleteBeforeStateBlocksAddAndPatch(t *testing.T) {
 
 func TestEndpointDeleteIntentWriteFailureLeavesStateUnchanged(t *testing.T) {
 	svc := getTestService(cns.KubernetesCRD)
-	enableManagedEndpointState(svc)
 	endpointID := testPod1Info.InfraContainerID()
 	svc.EndpointState[endpointID] = &EndpointInfo{IfnameToIPMap: map[string]*IPInfo{}}
 	require.NoError(t, svc.EndpointStateStore.Write(EndpointStoreKey, svc.EndpointState))
@@ -1034,7 +1019,6 @@ func TestEndpointStateKeyResolution(t *testing.T) {
 
 func TestReleaseIPConfigsRemovesLegacyEndpointState(t *testing.T) {
 	svc := getTestService(cns.KubernetesCRD)
-	enableManagedEndpointState(svc)
 	endpointID := testPod1Info.InfraContainerID()
 	legacyEndpointID := endpointID[:ContainerIDLength] + "-" + InfraInterfaceName
 	svc.EndpointState[legacyEndpointID] = &EndpointInfo{IfnameToIPMap: map[string]*IPInfo{}}
@@ -1057,7 +1041,6 @@ func TestGetEndpointHelperShortIDReturnsNotFound(t *testing.T) {
 
 func TestRequestIPConfigsRollsBackAssignmentWhenEndpointWriteFails(t *testing.T) {
 	svc := getTestService(cns.KubernetesCRD)
-	enableManagedEndpointState(svc)
 	require.NoError(t, seedAvailableIPs(t, svc, testNCID, map[string]string{testIPID1: testIP1}))
 	svc.EndpointStateStore = endpointWriteFailStore{KeyValueStore: svc.EndpointStateStore, err: errForcedEndpointStateWrite}
 
@@ -1075,7 +1058,6 @@ func TestRequestIPConfigsRollsBackAssignmentWhenEndpointWriteFails(t *testing.T)
 
 func TestRequestIPConfigsDoesNotReleaseExistingAssignmentWhenEndpointWriteFails(t *testing.T) {
 	svc := getTestService(cns.KubernetesCRD)
-	enableManagedEndpointState(svc)
 	require.NoError(t, seedAvailableIPs(t, svc, testNCID, map[string]string{testIPID1: testIP1}))
 
 	req := newTestIPConfigsRequest(t, testPod1Info)
@@ -1097,7 +1079,6 @@ func TestRequestIPConfigsDoesNotReleaseExistingAssignmentWhenEndpointWriteFails(
 
 func TestReleasePreflightPreservesEndpointState(t *testing.T) {
 	svc := getTestService(cns.KubernetesCRD)
-	enableManagedEndpointState(svc)
 	require.NoError(t, seedAvailableIPs(t, svc, testNCID, map[string]string{testIPID1: testIP1}))
 	req := newTestIPConfigsRequest(t, testPod1Info)
 	_, err := svc.requestIPConfigHandlerHelper(t.Context(), req)
@@ -1123,7 +1104,6 @@ func TestReleasePreflightPreservesEndpointState(t *testing.T) {
 
 func TestRollbackIPConfigsPreflightPreservesEndpointState(t *testing.T) {
 	svc := getTestService(cns.KubernetesCRD)
-	enableManagedEndpointState(svc)
 	require.NoError(t, seedAvailableIPs(t, svc, testNCID, map[string]string{testIPID1: testIP1}))
 	req := newTestIPConfigsRequest(t, testPod1Info)
 	_, err := svc.requestIPConfigHandlerHelper(t.Context(), req)
@@ -1149,7 +1129,6 @@ func TestRollbackIPConfigsPreflightPreservesEndpointState(t *testing.T) {
 
 func TestCanceledRequestDoesNotWaitForServiceLock(t *testing.T) {
 	svc := getTestService(cns.KubernetesCRD)
-	enableManagedEndpointState(svc)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	svc.Lock()
@@ -1169,7 +1148,6 @@ func TestCanceledRequestDoesNotWaitForServiceLock(t *testing.T) {
 
 func TestCanceledRequestDoesNotAssignIP(t *testing.T) {
 	svc := getTestService(cns.KubernetesCRD)
-	enableManagedEndpointState(svc)
 	require.NoError(t, seedAvailableIPs(t, svc, testNCID, map[string]string{testIPID1: testIP1}))
 	req := newTestIPConfigsRequest(t, testPod1Info)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -1187,7 +1165,6 @@ func TestCanceledRequestDoesNotAssignIP(t *testing.T) {
 
 func TestRequestIPConfigsClearsPendingMarkerWhenEndpointStoreIsEmpty(t *testing.T) {
 	svc := getTestService(cns.KubernetesCRD)
-	enableManagedEndpointState(svc)
 	require.NoError(t, seedAvailableIPs(t, svc, testNCID, map[string]string{testIPID1: testIP1}))
 	svc.EndpointStateStore = nil
 	req := newTestIPConfigsRequest(t, testPod1Info)
@@ -1205,7 +1182,6 @@ func TestRequestIPConfigsClearsPendingMarkerWhenEndpointStoreIsEmpty(t *testing.
 
 func TestConcurrentAddThenDeleteLeavesNoAssignment(t *testing.T) {
 	svc := getTestService(cns.KubernetesCRD)
-	enableManagedEndpointState(svc)
 	require.NoError(t, seedAvailableIPs(t, svc, testNCID, map[string]string{testIPID1: testIP1}))
 	req := newTestIPConfigsRequest(t, testPod1Info)
 	blockingStore := newTransactionBlockingEndpointWriteStore(svc.EndpointStateStore)
@@ -1266,10 +1242,6 @@ func seedAvailableIPs(t *testing.T, svc *HTTPRestService, ncID string, ips map[s
 		ipconfigs[id] = newPodState(ip, id, ncID, types.Available, 0)
 	}
 	return updatePodIPConfigState(t, svc, ipconfigs, ncID)
-}
-
-func enableManagedEndpointState(svc *HTTPRestService) {
-	svc.Options[acn.OptManageEndpointState] = true
 }
 
 func callEndpointHandler(t *testing.T, svc *HTTPRestService, method, endpointID string, body []byte) cns.Response {
@@ -2099,7 +2071,7 @@ func ipamRequestThenReleaseThenRequestAgain(t *testing.T, ncStates []ncState) {
 	}
 
 	// Release Test Pod 1
-	err = svc.releaseIPConfigs(testPod1Info)
+	err = svc.releaseIPConfigsWithDeleteIntent(testPod1Info)
 	if err != nil {
 		t.Fatalf("Unexpected failure releasing IP: %+v", err)
 	}
@@ -2199,13 +2171,13 @@ func ipamReleaseIPIdempotency(t *testing.T, ncStates []ncState) {
 	}
 
 	// Release Test Pod 1
-	err := svc.releaseIPConfigs(testPod1Info)
+	err := svc.releaseIPConfigsWithDeleteIntent(testPod1Info)
 	if err != nil {
 		t.Fatalf("Unexpected failure releasing IP: %+v", err)
 	}
 
 	// Call release again, should be fine
-	err = svc.releaseIPConfigs(testPod1Info)
+	err = svc.releaseIPConfigsWithDeleteIntent(testPod1Info)
 	if err != nil {
 		t.Fatalf("Unexpected failure releasing IP: %+v", err)
 	}
@@ -2486,7 +2458,7 @@ func ipamMarkIPCountAsPending(t *testing.T, ncStates []ncState) {
 	}
 
 	// Call release again, should be fine
-	err = svc.releaseIPConfigs(testPod1Info)
+	err = svc.releaseIPConfigsWithDeleteIntent(testPod1Info)
 	if err != nil {
 		t.Fatalf("Unexpected failure releasing IP: %+v", err)
 	}
@@ -2545,7 +2517,7 @@ func TestIPAMMarkIPAsPendingWithPendingProgrammingIPs(t *testing.T) {
 	}
 
 	// Call release again, should be fine
-	err = svc.releaseIPConfigs(testPod1Info)
+	err = svc.releaseIPConfigsWithDeleteIntent(testPod1Info)
 	if err != nil {
 		t.Fatalf("Unexpected failure releasing IP: %+v", err)
 	}
@@ -2740,7 +2712,7 @@ func TestIPAMReleaseOneIPWhenExpectedToHaveTwo(t *testing.T) {
 		t.Fatalf("Expected to not fail adding empty NC to state: %+v", err)
 	}
 
-	err = svc.releaseIPConfigs(testPod1Info)
+	err = svc.releaseIPConfigsWithDeleteIntent(testPod1Info)
 	if err != nil {
 		t.Fatalf("Expected success releasing IP")
 	}
@@ -2816,7 +2788,7 @@ func TestIPAMFailToReleasePartialIPsInPool(t *testing.T) {
 	// remove the IP from the from the ipconfig map so that it throws an error when trying to release one of the IPs
 	delete(svc.PodIPConfigState, testStatev6.ID)
 
-	err = svc.releaseIPConfigs(testPod1Info)
+	err = svc.releaseIPConfigsWithDeleteIntent(testPod1Info)
 	if err == nil {
 		t.Fatalf("Expected fail releasing IP due to only having one in the ipconfig map, IPs will be reassigned back to the pod")
 	}

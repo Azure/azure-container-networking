@@ -83,7 +83,6 @@ func TestIPAMGetK8sInfinibandSuccess(t *testing.T) {
 
 func TestRequestIPConfigsHandlerSwiftV2CompensationAllowsRetry(t *testing.T) {
 	service := getTestService(cns.KubernetesCRD)
-	enableManagedEndpointState(service)
 	middleware := middlewares.K8sSWIFTv2Middleware{Cli: mock.NewClient()}
 	service.AttachIPConfigsHandlerMiddleware(&middleware)
 

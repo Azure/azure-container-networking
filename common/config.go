@@ -101,9 +101,6 @@ const (
 	OptHttpResponseHeaderTimeout      = "http-response-header-timeout"
 	OptHttpResponseHeaderTimeoutAlias = "httprespheadertimeout"
 
-	// Enable CNS to manage endpoint state
-	OptManageEndpointState = "manage-endpoint-state"
-
 	// Enable CNS to clean up stale HNS resources when a NIC/MAC is reused by a new NC
 	OptEnableStaleHNSCleanupOnNCCreate = "enable-stale-hns-cleanup-on-nc-create"
 

@@ -6,7 +6,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/Azure/azure-container-networking/cns"
@@ -40,7 +39,6 @@ type CNSConfig struct {
 	EnableLoggerV2                  bool
 	EnableOverlayBlackholeRoutes    bool
 	EnablePprof                     bool
-	EnableStateMigration            bool
 	EnableSubnetScarcity            bool
 	EnableStaleHNSCleanupOnNCCreate bool
 	VFPPendingRetryTimeoutMs        int
@@ -48,11 +46,9 @@ type CNSConfig struct {
 	EnableSwiftV2                   bool
 	EnableSwiftV2PrefixAllocation   bool
 	IPv6PrefixClamp                 int
-	InitializeFromCNI               bool
 	KeyVaultSettings                KeyVaultSettings
 	Logger                          loggerv2.Config
 	MSISettings                     MSISettings
-	ManageEndpointState             bool
 	ManagedSettings                 ManagedSettings
 	MellanoxMonitorIntervalSecs     int
 	MetricsBindAddress              string
@@ -267,9 +263,4 @@ func SetCNSConfigDefaults(config *CNSConfig) {
 	}
 	config.GRPCSettings.Enable = false
 	config.WatchPods = config.EnableIPAMv2 || config.EnableSwiftV2
-}
-
-// isStalessCNIMode verify if the CNI is running stateless mode
-func (cnsconfig *CNSConfig) IsStalessCNIWindows() bool {
-	return !cnsconfig.InitializeFromCNI && cnsconfig.ManageEndpointState && runtime.GOOS == "windows"
 }

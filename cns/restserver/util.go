@@ -122,33 +122,22 @@ func (service *HTTPRestService) restoreState() error {
 		}
 	}
 
-	if service.Options[acn.OptManageEndpointState] == true {
-		if service.EndpointStateStore == nil {
-			return ErrStoreEmpty
-		}
-		err := service.EndpointStateStore.Read(EndpointStoreKey, &service.EndpointState)
-		if err != nil {
-			if errors.Is(err, store.ErrKeyNotFound) {
-				// Nothing to restore.
-				logger.Printf("[Azure CNS]  No endpoint state to restore.\n")
-			} else {
-				return fmt.Errorf("reading endpoint state: %w", err)
-			}
-		} else {
-			//nolint:staticcheck // TODO: migrate to zap
-			logger.Printf("[Azure CNS]  Restored endpoint state, %+v\n", service.EndpointState)
-		}
-
-		service.Lock()
-		defer service.Unlock()
-		if err := service.loadEndpointDeleteIntentsLocked(); err != nil {
-			return err
-		}
-		if err := service.replayEndpointDeleteIntentsLocked(time.Now()); err != nil {
-			return err
-		}
+	if service.EndpointStateStore == nil {
+		return ErrStoreEmpty
 	}
-	return nil
+	if err := service.EndpointStateStore.Read(EndpointStoreKey, &service.EndpointState); err == nil {
+		//nolint:staticcheck // TODO: migrate to zap
+		logger.Printf("[Azure CNS]  Restored endpoint state, %+v\n", service.EndpointState)
+	} else if !errors.Is(err, store.ErrKeyNotFound) {
+		return fmt.Errorf("reading endpoint state: %w", err)
+	}
+
+	service.Lock()
+	defer service.Unlock()
+	if err := service.loadEndpointDeleteIntentsLocked(); err != nil {
+		return err
+	}
+	return service.replayEndpointDeleteIntentsLocked(time.Now())
 }
 
 func (service *HTTPRestService) saveNetworkContainerGoalState(req cns.CreateNetworkContainerRequest) (types.ResponseCode, string) { //nolint // legacy

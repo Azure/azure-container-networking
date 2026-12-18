@@ -166,9 +166,8 @@ func main() {
 
 	// Initialize CNS.
 	var (
-		err                error
-		config             common.ServiceConfig
-		endpointStateStore store.KeyValueStore
+		err    error
+		config common.ServiceConfig
 	)
 
 	config.Version = version
@@ -353,30 +352,24 @@ func main() {
 		return
 	}
 
-	// Initialize endpoint state store if cns is managing endpoint state.
-	if cnsconfig.ManageEndpointState {
-		logger.Printf("[Azure CNS] Configured to manage endpoints state")
-		endpointStoreLock, err := processlock.NewFileLock(platform.CNILockPath + endpointStoreName + store.LockExtension) // nolint
-		if err != nil {
-			logger.Printf("Error initializing endpoint state file lock:%v", err)
-			return
-		}
-		defer endpointStoreLock.Unlock() // nolint
-
-		err = platform.CreateDirectory(endpointStorePath)
-		if err != nil {
-			logger.Errorf("Failed to create File Store directory %s, due to Error:%v", storeFileLocation, err.Error())
-			return
-		}
-		// Create the key value store.
-		storeFileName := endpointStorePath + endpointStoreName + ".json"
-		logger.Printf("EndpointStoreState path is %s", storeFileName)
-		endpointStateStore, err = store.NewJsonFileStore(storeFileName, endpointStoreLock, nil)
-		if err != nil {
-			logger.Errorf("Failed to create endpoint state store file: %s, due to error %v\n", storeFileName, err)
-			return
-		}
+	endpointStoreLock, err := processlock.NewFileLock(platform.CNILockPath + endpointStoreName + store.LockExtension)
+	if err != nil {
+		z.Error("failed to initialize endpoint store lock", zap.Error(err))
+		return
 	}
+	defer endpointStoreLock.Unlock() // nolint
+
+	if err = os.MkdirAll(endpointStorePath, os.ModePerm); err != nil {
+		z.Error("failed to create endpoint store directory", zap.String("path", endpointStorePath), zap.Error(err))
+		return
+	}
+	endpointStoreFile := endpointStorePath + endpointStoreName + ".json"
+	endpointStateStore, err := store.NewJsonFileStore(endpointStoreFile, endpointStoreLock, nil)
+	if err != nil {
+		z.Error("failed to create endpoint store", zap.String("path", endpointStoreFile), zap.Error(err))
+		return
+	}
+	z.Info("initialized endpoint store", zap.String("path", endpointStoreFile))
 
 	wsProxy := wireserver.Proxy{
 		Host:       cnsconfig.WireserverIP,
@@ -406,7 +399,6 @@ func main() {
 	httpRemoteRestService.SetOption(acn.OptHttpConnectionTimeout, httpConnectionTimeout)
 	httpRemoteRestService.SetOption(acn.OptHttpResponseHeaderTimeout, httpResponseHeaderTimeout)
 	httpRemoteRestService.SetOption(acn.OptProgramSNATIPTables, cnsconfig.ProgramSNATIPTables)
-	httpRemoteRestService.SetOption(acn.OptManageEndpointState, cnsconfig.ManageEndpointState)
 	httpRemoteRestService.SetOption(acn.OptEnableStaleHNSCleanupOnNCCreate, cnsconfig.EnableStaleHNSCleanupOnNCCreate)
 	httpRemoteRestService.SetOption(acn.OptVFPPendingRetryTimeoutMs, cnsconfig.VFPPendingRetryTimeoutMs)
 	httpRemoteRestService.SetOption(acn.OptDisableHostNCApipaEndpointAPIs, shouldDisableHostNCApipaEndpointAPIs(config.ChannelMode))
@@ -465,7 +457,7 @@ func main() {
 			return
 		}
 	case cns.AzureHost:
-		if err = initializeAzureHost(rootCtx, httpRemoteRestService, cnsconfig.ManageEndpointState); err != nil {
+		if err = initializeAzureHost(rootCtx, httpRemoteRestService); err != nil {
 			logger.Log.Errorf("%s", err)
 			return
 		}
@@ -559,11 +551,7 @@ func startPodDeleteWatcher(ctx context.Context, z *zap.Logger, cnsconfig *config
 		_ = retry.Do(func() error {
 			z.Info("starting fsnotify watcher to process missed Pod deletes")
 			logger.Log.Printf("starting fsnotify watcher to process missed Pod deletes")
-			var endpointCleanup fsnotify.ReleaseIPsClient = client
-			// Stateless CNI also removes the HNS endpoint when it releases IPs.
-			if cnsconfig.IsStalessCNIWindows() {
-				endpointCleanup = endpointmanager.WithPlatformReleaseIPsManager(client)
-			}
+			endpointCleanup := endpointmanager.WithPlatformReleaseIPsManager(client)
 			w, err := fsnotify.New(endpointCleanup, cnsconfig.AsyncPodDeletePath, z)
 			if err != nil {
 				z.Error("failed to create fsnotify watcher", zap.Error(err))

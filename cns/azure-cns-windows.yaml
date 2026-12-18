@@ -108,6 +108,5 @@ data:
           "NodeID": "",
           "NodeSyncIntervalInSeconds": 30
       },
-      "ChannelMode": "CRD",
-      "InitializeFromCNI": true
+      "ChannelMode": "CRD"
     }

@@ -307,9 +307,10 @@ func TestSetOrchestratorTypePartitionPersistence(t *testing.T) {
 			reopened, err := store.NewJsonFileStore(statePath, nil, nil)
 			require.NoError(t, err)
 			restarted := &HTTPRestService{
-				Service: &cns.Service{Service: &common.Service{}},
-				store:   reopened,
-				state:   &httpRestServiceState{},
+				Service:            &cns.Service{Service: &common.Service{}},
+				store:              reopened,
+				state:              &httpRestServiceState{},
+				EndpointStateStore: newTestEndpointStore(t),
 			}
 			require.NoError(t, restarted.restoreState())
 			assert.Equal(t, wantPartition, restarted.state.DncPartitionKey)
@@ -2973,9 +2974,13 @@ func startService(serviceConfig common.ServiceConfig, _ configuration.CNSConfig)
 	}
 	config.Store = fileStore
 
+	endpoints := store.NewMockStore("")
+	if writeErr := endpoints.Write(EndpointStoreKey, map[string]*EndpointInfo{}); writeErr != nil {
+		return errors.Wrap(writeErr, "initializing test endpoint store")
+	}
 	nmagentClient := &fakes.NMAgentClientFake{}
 	service, err = NewHTTPRestService(&config, &fakes.WireserverClientFake{}, &fakes.WireserverProxyFake{}, &IPtablesProvider{},
-		nmagentClient, nil, nil, nil, fakes.NewMockIMDSClient())
+		nmagentClient, endpoints, nil, nil, fakes.NewMockIMDSClient())
 	if err != nil {
 		return err
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/Azure/azure-container-networking/cns/configuration"
 	"github.com/Azure/azure-container-networking/cns/middlewares"
 	"github.com/Azure/azure-container-networking/cns/restserver"
+	cnspodprovider "github.com/Azure/azure-container-networking/cns/stateprovider/cns"
 	"github.com/Azure/azure-container-networking/platform"
 	"github.com/pkg/errors"
 )
@@ -41,13 +42,8 @@ func initializeDirect(ctx context.Context, service cns.HTTPService, monitorInter
 	service.AttachIPConfigsHandlerMiddleware(&middlewares.StandaloneSWIFTv2Middleware{})
 }
 
-func initializeAzureHost(ctx context.Context, service *restserver.HTTPRestService, manageEndpointState bool) error {
-	if !manageEndpointState {
-		return errors.New("ManageEndpointState must be set to true for AzureHost mode")
-	}
-
-	cns.GlobalPodInfoScheme = cns.InfraIDPodInfoScheme
-	provider, err := getPodInfoByIPProvider(manageEndpointState, service.EndpointStateStore)
+func initializeAzureHost(ctx context.Context, service *restserver.HTTPRestService) error {
+	provider, err := cnspodprovider.New(service.EndpointStateStore)
 	if err != nil {
 		return errors.Wrap(err, "[Azure CNS] Failed to get PodInfoByIPProvider")
 	}

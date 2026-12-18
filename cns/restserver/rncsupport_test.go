@@ -34,7 +34,7 @@ func TestGetRNCSupport(t *testing.T) {
 	config := common.ServiceConfig{ChannelMode: cns.Direct}
 	service, err := NewHTTPRestService(&config, &fakes.WireserverClientFake{},
 		&fakes.WireserverProxyFake{}, &IPtablesProvider{}, &fakes.NMAgentClientFake{},
-		nil, nil, monitor, fakes.NewMockIMDSClient())
+		newTestEndpointStore(t), nil, monitor, fakes.NewMockIMDSClient())
 	require.NoError(t, err)
 	service.Options[acn.OptCnsURL] = "tcp://127.0.0.1:0"
 	service.Options[acn.OptCnsPort] = "0"
@@ -102,7 +102,7 @@ func TestGetRNCSupportNotRegisteredOutsideDirectMode(t *testing.T) {
 	config := common.ServiceConfig{ChannelMode: cns.CRD}
 	service, err := NewHTTPRestService(&config, &fakes.WireserverClientFake{},
 		&fakes.WireserverProxyFake{}, &IPtablesProvider{}, &fakes.NMAgentClientFake{},
-		nil, nil, nil, fakes.NewMockIMDSClient())
+		newTestEndpointStore(t), nil, nil, fakes.NewMockIMDSClient())
 	require.NoError(t, err)
 	service.Options[acn.OptCnsURL] = "tcp://127.0.0.1:0"
 	service.Options[acn.OptCnsPort] = "0"
