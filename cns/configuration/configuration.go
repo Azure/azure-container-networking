@@ -29,8 +29,7 @@ type CNSConfig struct {
 	CNIConflistScenario             string
 	ChannelMode                     string
 	EnableAPIServerHealthPing       bool
-	EnableAsyncPodDelete            bool
-	EnableCNIConflistGeneration     bool
+	EnableCNIConflistGeneration     bool // Windows and Linux MultiTenantCRD
 	EnableCiliumNodePodCIDRs        bool
 	EnableHomeAZ                    bool
 	EnableHomeAZMultitenancy        bool

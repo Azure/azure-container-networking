@@ -5,7 +5,6 @@ package main
 
 import (
 	"fmt"
-	"os"
 
 	"github.com/Azure/azure-container-networking/cns/cniconflist"
 	"github.com/Azure/azure-container-networking/cns/configuration"
@@ -17,7 +16,10 @@ import (
 // envVarEnableCNIConflistGeneration enables cni conflist generation if set (value doesn't matter)
 const envVarEnableCNIConflistGeneration = "CNS_ENABLE_CNI_CONFLIST_GENERATION"
 
-var errUnknownConflistScenario = errors.New("unable to generate cni conflist for unknown scenario")
+var (
+	errMissingConflistPath     = errors.New("missing CNI conflist path")
+	errUnknownConflistScenario = errors.New("unable to generate cni conflist for unknown scenario")
+)
 
 type cniConflistScenario string
 
@@ -30,13 +32,15 @@ const (
 	scenarioAzurecniChainedCilium cniConflistScenario = "azurecni-chained-cilium"
 )
 
-func newConflistGenerator(cnsconfig *configuration.CNSConfig, path, scenario string) (restserver.CNIConflistGenerator, error) {
-	_, enabled := os.LookupEnv(envVarEnableCNIConflistGeneration)
-	if !cnsconfig.EnableCNIConflistGeneration && !enabled {
+func newConflistGenerator(cnsconfig *configuration.CNSConfig, mode, path, scenario string) (restserver.CNIConflistGenerator, error) {
+	if !shouldGenerateConflist(cnsconfig.EnableCNIConflistGeneration, mode, scenario) {
 		return nil, nil
 	}
 	if path == "" {
 		path = cnsconfig.CNIConflistFilepath
+	}
+	if path == "" {
+		return nil, errMissingConflistPath
 	}
 	writer, err := acnfs.NewAtomicWriter(path)
 	if err != nil {
