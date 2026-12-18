@@ -38,7 +38,7 @@ updates:
         applies-to: version-updates
         patterns: ["*"]
     cooldown:
-      default-days: 7
+      default-days: 3
       exclude:
         # Microsoft-built base images carry most CVE fixes (OS packages, Go toolchain);
         # ship them without waiting out the cooldown. Third-party images keep it.
@@ -86,7 +86,7 @@ updates:
       - dependency-name: "github.com/cilium/cilium"
         versions: [">=1.22.0"]
     cooldown:
-      default-days: 7
+      default-days: 3
 
   # /azure-ipam: grouped minor+patch + allow majors concurrently
   - package-ecosystem: "gomod"
@@ -122,7 +122,7 @@ updates:
       - dependency-name: "k8s.io/kubectl"
         versions: [">=0.38.0"]
     cooldown:
-      default-days: 7
+      default-days: 3
 
   # /dropgz: grouped minor+patch + allow majors concurrently
   - package-ecosystem: "gomod"
@@ -141,7 +141,7 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
     cooldown:
-      default-days: 7
+      default-days: 3
 
   # /zapai: grouped weekly minor+patch + allow majors concurrently
   - package-ecosystem: "gomod"
@@ -160,7 +160,7 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
     cooldown:
-      default-days: 7
+      default-days: 3
 
   # Catch-all (master/default branch only): every remaining Go module that does
   # not have its own dedicated entry above.
@@ -188,7 +188,7 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
     cooldown:
-      default-days: 7
+      default-days: 3
 
   # =========================
   # RELEASE BRANCHES — keep daily for v1.5, v1.6, v1.7, v1.8, and v1.9
@@ -213,7 +213,7 @@ updates:
         applies-to: version-updates
         patterns: ["*"]
     cooldown:
-      default-days: 7
+      default-days: 3
       exclude:
         # Microsoft-built base images carry most CVE fixes (OS packages, Go toolchain);
         # ship them without waiting out the cooldown. Third-party images keep it.
@@ -259,7 +259,7 @@ updates:
       - dependency-name: "github.com/cilium/cilium"
         versions: [">=1.23.0"]
     cooldown:
-      default-days: 7
+      default-days: 3
 
   - package-ecosystem: "gomod"
     directory: "/azure-ipam"
@@ -295,7 +295,7 @@ updates:
       - dependency-name: "github.com/Azure/azure-container-networking"
         versions: [">=1.10.0"]
     cooldown:
-      default-days: 7
+      default-days: 3
 
   # release/v1.8 constraints (daily);
   - package-ecosystem: "docker"
@@ -316,7 +316,7 @@ updates:
         applies-to: version-updates
         patterns: ["*"]
     cooldown:
-      default-days: 7
+      default-days: 3
       exclude:
         # Microsoft-built base images carry most CVE fixes (OS packages, Go toolchain);
         # ship them without waiting out the cooldown. Third-party images keep it.
@@ -362,7 +362,7 @@ updates:
       - dependency-name: "github.com/cilium/cilium"
         versions: [">=1.21.0"]
     cooldown:
-      default-days: 7
+      default-days: 3
 
   - package-ecosystem: "gomod"
     directory: "/azure-ipam"
@@ -398,7 +398,7 @@ updates:
       - dependency-name: "github.com/Azure/azure-container-networking"
         versions: [">=1.9.0"]
     cooldown:
-      default-days: 7
+      default-days: 3
 
   # release/v1.7 constraints (daily);
   - package-ecosystem: "docker"
@@ -419,7 +419,7 @@ updates:
         applies-to: version-updates
         patterns: ["*"]
     cooldown:
-      default-days: 7
+      default-days: 3
       exclude:
         # Microsoft-built base images carry most CVE fixes (OS packages, Go toolchain);
         # ship them without waiting out the cooldown. Third-party images keep it.
@@ -465,7 +465,7 @@ updates:
       - dependency-name: "github.com/cilium/cilium"
         versions: [">=1.19.0"]
     cooldown:
-      default-days: 7
+      default-days: 3
 
   - package-ecosystem: "gomod"
     directory: "/azure-ipam"
@@ -501,7 +501,7 @@ updates:
       - dependency-name: "github.com/Azure/azure-container-networking"
         versions: [">=1.8.0"]
     cooldown:
-      default-days: 7
+      default-days: 3
 
   # release/v1.6 constraints (daily);
   - package-ecosystem: "docker"
@@ -522,7 +522,7 @@ updates:
         applies-to: version-updates
         patterns: ["*"]
     cooldown:
-      default-days: 7
+      default-days: 3
       exclude:
         # Microsoft-built base images carry most CVE fixes (OS packages, Go toolchain);
         # ship them without waiting out the cooldown. Third-party images keep it.
@@ -570,7 +570,7 @@ updates:
       - dependency-name: "github.com/cilium/cilium"
         versions: [">=1.17.0"]
     cooldown:
-      default-days: 7
+      default-days: 3
 
   - package-ecosystem: "gomod"
     directory: "/azure-ipam"
@@ -606,4 +606,4 @@ updates:
       - dependency-name: "github.com/Azure/azure-container-networking"
         versions: [">=1.7.0"]
     cooldown:
-      default-days: 7
+      default-days: 3
