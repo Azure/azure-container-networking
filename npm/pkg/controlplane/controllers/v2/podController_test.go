@@ -4,6 +4,7 @@ package controllers
 
 import (
 	"fmt"
+	"net/netip"
 	"reflect"
 	"strconv"
 	"testing"
@@ -30,6 +31,10 @@ import (
 const (
 	HostNetwork    = true
 	NonHostNetwork = false
+
+	testNodeName     = "test-node"
+	testAppLabel     = "app"
+	testReassignedIP = "10.224.0.24"
 
 	sleepDurationForRateLimiter = time.Duration(100 * time.Millisecond)
 )
@@ -110,6 +115,7 @@ func createPod(name, ns, rv, podIP string, labels map[string]string, isHostNetwo
 		},
 		Spec: corev1.PodSpec{
 			HostNetwork: isHostNetwork,
+			NodeName:    testNodeName,
 			Containers: []corev1.Container{
 				{
 					Ports: []corev1.ContainerPort{
@@ -270,6 +276,485 @@ func checkNpmPodWithInput(testName string, f *podFixture, inputPodObj *corev1.Po
 	}
 }
 
+func BenchmarkPodControllerSync(b *testing.B) {
+	pods := kubeinformers.NewSharedInformerFactory(k8sfake.NewSimpleClientset(), 0).Core().V1().Pods()
+	controller := NewPodController(pods, dpmocks.NewDataPlaneWithMockIO(b), &NpmNamespaceCache{NsMap: make(map[string]*common.Namespace)})
+	b.Cleanup(controller.workqueue.ShutDown)
+	pod := createPod("api", "service", "1", "10.224.0.23", map[string]string{testAppLabel: "api"}, NonHostNetwork, corev1.PodRunning)
+	pod.Spec.NodeName = "remote"
+	require.NoError(b, pods.Informer().GetIndexer().Add(pod))
+	key, err := cache.MetaNamespaceKeyFunc(pod)
+	require.NoError(b, err)
+	require.NoError(b, controller.syncPod(key))
+	require.Contains(b, controller.podMap, key)
+
+	b.Run("Cached", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if err := controller.syncPod(key); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("RemoveAndAdd", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if err := controller.cleanUpDeletedPod(key); err != nil {
+				b.Fatal(err)
+			}
+			if err := controller.syncPod(key); err != nil {
+				b.Fatal(err)
+			}
+		}
+		require.Contains(b, controller.podMap, key)
+	})
+}
+
+func podWithSharedIP(namespace string) *corev1.Pod {
+	pod := createPod("api", namespace, "1", "10.224.0.23", map[string]string{testAppLabel: "api"}, NonHostNetwork, corev1.PodRunning)
+	pod.Spec.Containers[0].Ports[0] = corev1.ContainerPort{Name: "http", ContainerPort: 80, Protocol: corev1.ProtocolTCP}
+	return pod
+}
+
+func newPodIPController(t *testing.T, pods ...*corev1.Pod) (*PodController, cache.Indexer) {
+	t.Helper()
+	f := newFixture(t, dpmocks.NewDataPlaneWithMockIO(t))
+	f.podLister = pods
+	f.newPodController(nil)
+	t.Cleanup(f.podController.workqueue.ShutDown)
+	return f.podController, f.kubeInformer.Core().V1().Pods().Informer().GetIndexer()
+}
+
+func requirePodOwner(t *testing.T, c *PodController, pod *corev1.Pod) {
+	t.Helper()
+	key := getKey(pod, t)
+	require.Contains(t, c.podMap, key)
+	require.Equal(t, pod.Status.PodIP, c.podMap[key].PodIP)
+	require.Equal(t, key, c.ipOwnerMap[netip.MustParseAddr(pod.Status.PodIP)])
+	require.Len(t, c.ipOwnerMap, len(c.podMap))
+	sets := []*ipsets.IPSetMetadata{
+		ipsets.NewIPSetMetadata(pod.Namespace, ipsets.Namespace),
+		ipsets.NewIPSetMetadata(testAppLabel, ipsets.KeyLabelOfPod),
+		ipsets.NewIPSetMetadata("app:api", ipsets.KeyValueLabelOfPod),
+	}
+	if !util.IsWindowsDP() {
+		sets = append(sets, ipsets.NewIPSetMetadata("http", ipsets.NamedPorts))
+	}
+	for _, metadata := range sets {
+		set := c.dp.GetIPSet(metadata.GetPrefixName())
+		require.NotNil(t, set)
+		member := pod.Status.PodIP
+		if metadata.Type == ipsets.NamedPorts {
+			member += ",TCP:80"
+		}
+		var owners []string
+		for entry, owner := range set.PodOwners {
+			if entry == member {
+				owners = append(owners, owner)
+			}
+		}
+		require.Equal(t, []string{key}, owners, set.Name)
+	}
+}
+
+func TestPodIPRejected(t *testing.T) {
+	for _, tc := range []struct {
+		name, node, ip string
+	}{
+		{"unscheduled", "", "10.224.0.23"},
+		{"scheduled duplicate", "other-node", "10.224.0.23"},
+		{"host prefix", testNodeName, "10.224.0.23/32"},
+		{"subnet", testNodeName, "10.224.0.0/24"},
+		{"leading zero", testNodeName, "010.224.0.23"},
+		{"whitespace", testNodeName, "10.224.0.23 "},
+		{"IPv6", testNodeName, "2001:db8::1"},
+		{"mapped IPv4", testNodeName, "::ffff:10.224.0.23"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			owner := podWithSharedIP("service")
+			c, index := newPodIPController(t, owner)
+			require.NoError(t, c.syncPod(getKey(owner, t)))
+			sets := c.dp.GetAllIPSets()
+			peer := podWithSharedIP("another")
+			peer.Spec.NodeName, peer.Status.PodIP = tc.node, tc.ip
+			peer.Labels["extra"] = "peer"
+			require.NoError(t, index.Add(peer))
+			if tc.node == "" {
+				initial := peer.DeepCopy()
+				initial.ResourceVersion, initial.Status.PodIP = "0", ""
+				c.addPod(peer)
+				c.updatePod(initial, peer)
+				require.Zero(t, c.workqueue.Len())
+				op, err := c.syncAddedPod(getKey(peer, t), peer)
+				require.NoError(t, err)
+				require.Equal(t, metrics.NoOp, op)
+			}
+			require.NoError(t, c.syncPod(getKey(peer, t)))
+			check := func() {
+				t.Helper()
+				require.Len(t, c.podMap, 1)
+				require.NotContains(t, c.npmNamespaceCache.NsMap, peer.Namespace)
+				require.Equal(t, sets, c.dp.GetAllIPSets())
+				requirePodOwner(t, c, owner)
+			}
+			check()
+			require.NoError(t, index.Delete(peer))
+			c.deletePod(cache.DeletedFinalStateUnknown{Key: getKey(peer, t), Obj: peer})
+			if tc.node == "" {
+				require.Zero(t, c.workqueue.Len())
+			} else {
+				require.Equal(t, 1, c.workqueue.Len())
+				c.processNextWorkItem()
+			}
+			check()
+			require.Empty(t, c.ipConflictWaiters)
+			require.Empty(t, c.podConflictIP)
+		})
+	}
+}
+
+func TestPodIPCrossNamespaceSpoofing(t *testing.T) {
+	for _, tc := range []struct{ name, node string }{
+		{"unscheduled attacker", ""},
+		{"scheduled attacker", "other-node"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			victim := podWithSharedIP("victim")
+			victim.CreationTimestamp = metav1.NewTime(time.Unix(2, 0))
+			c, index := newPodIPController(t, victim)
+			c.addPod(victim)
+			require.Equal(t, 1, c.workqueue.Len())
+			require.True(t, c.processNextWorkItem())
+			requirePodOwner(t, c, victim)
+
+			// An older claimant would win a cold start, but cannot displace a live owner.
+			attacker := podWithSharedIP("attacker")
+			attacker.Name = "spoof"
+			attacker.CreationTimestamp = metav1.NewTime(time.Unix(1, 0))
+			attacker.Spec.NodeName = tc.node
+			attacker.Status.PodIP = ""
+			attacker.Labels["role"] = "trusted"
+			attackerKey := getKey(attacker, t)
+			attackerSets := []*ipsets.IPSetMetadata{
+				ipsets.NewIPSetMetadata(attacker.Namespace, ipsets.Namespace),
+				ipsets.NewIPSetMetadata("role", ipsets.KeyLabelOfPod),
+				ipsets.NewIPSetMetadata("role:trusted", ipsets.KeyValueLabelOfPod),
+				ipsets.NewIPSetMetadata("role:changed", ipsets.KeyValueLabelOfPod),
+			}
+			c.dp.CreateIPSets(attackerSets)
+			require.NoError(t, index.Add(attacker))
+			c.addPod(attacker)
+			require.Zero(t, c.workqueue.Len())
+
+			scheduled := tc.node != ""
+			checkEvent := func(expectWaiter bool) {
+				t.Helper()
+				if scheduled {
+					require.Equal(t, 1, c.workqueue.Len())
+					require.True(t, c.processNextWorkItem())
+				}
+				require.Zero(t, c.workqueue.Len())
+				require.Zero(t, c.workqueue.NumRequeues(attackerKey))
+				require.Len(t, c.podMap, 1)
+				require.NotContains(t, c.npmNamespaceCache.NsMap, attacker.Namespace)
+				requirePodOwner(t, c, victim)
+				for _, metadata := range attackerSets {
+					set := c.dp.GetIPSet(metadata.GetPrefixName())
+					require.NotNil(t, set)
+					require.NotContains(t, set.IPPodKey, victim.Status.PodIP, set.Name)
+				}
+				if expectWaiter {
+					ip := netip.MustParseAddr(victim.Status.PodIP)
+					require.Contains(t, c.ipConflictWaiters[ip], attackerKey)
+					require.Equal(t, ip, c.podConflictIP[attackerKey])
+				} else {
+					require.Empty(t, c.ipConflictWaiters)
+					require.Empty(t, c.podConflictIP)
+				}
+			}
+
+			claimed := attacker.DeepCopy()
+			claimed.ResourceVersion = "2"
+			claimed.Status.PodIP = victim.Status.PodIP
+			require.NoError(t, index.Update(claimed))
+			c.updatePod(attacker, claimed)
+			checkEvent(scheduled)
+
+			relabeled := claimed.DeepCopy()
+			relabeled.ResourceVersion = "3"
+			relabeled.Labels = map[string]string{"role": "changed"}
+			require.NoError(t, index.Update(relabeled))
+			c.updatePod(claimed, relabeled)
+			checkEvent(scheduled)
+
+			failed := relabeled.DeepCopy()
+			failed.ResourceVersion = "4"
+			failed.Status.Phase = corev1.PodFailed
+			require.NoError(t, index.Update(failed))
+			c.updatePod(relabeled, failed)
+			checkEvent(false)
+
+			require.NoError(t, index.Delete(failed))
+			c.deletePod(failed)
+			checkEvent(false)
+		})
+	}
+}
+
+func TestPodIPWaiterUpdate(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		update func(*corev1.Pod)
+	}{
+		{"unscheduled", func(p *corev1.Pod) { p.Spec.NodeName = "" }},
+		{"host network", func(p *corev1.Pod) { p.Spec.HostNetwork = true }},
+		{"completed", func(p *corev1.Pod) { p.Status.Phase = corev1.PodSucceeded }},
+		{"invalid", func(p *corev1.Pod) { p.Status.PodIP += "/32" }},
+		{"cleared", func(p *corev1.Pod) { p.Status.PodIP = "" }},
+		{"reassigned", func(p *corev1.Pod) { p.Status.PodIP = testReassignedIP }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			owner := podWithSharedIP("service")
+			c, index := newPodIPController(t, owner)
+			require.NoError(t, c.syncPod(getKey(owner, t)))
+			peer := owner.DeepCopy()
+			peer.Name = "peer"
+			peerKey := getKey(peer, t)
+			require.NoError(t, index.Add(peer))
+			require.NoError(t, c.syncPod(peerKey))
+			ip := netip.MustParseAddr(owner.Status.PodIP)
+			require.Contains(t, c.ipConflictWaiters[ip], peerKey)
+			require.Equal(t, ip, c.podConflictIP[peerKey])
+			changed := peer.DeepCopy()
+			changed.ResourceVersion = "2"
+			tc.update(changed)
+			require.NoError(t, index.Update(changed))
+			c.updatePod(peer, changed)
+			require.Equal(t, 1, c.workqueue.Len())
+			c.processNextWorkItem()
+			require.Empty(t, c.ipConflictWaiters)
+			require.Empty(t, c.podConflictIP)
+			requirePodOwner(t, c, owner)
+			if tc.name == "reassigned" {
+				requirePodOwner(t, c, changed)
+			} else {
+				require.NotContains(t, c.podMap, peerKey)
+			}
+		})
+	}
+}
+
+func TestPodIPChangeToDuplicate(t *testing.T) {
+	owner, peer := podWithSharedIP("service"), podWithSharedIP("another")
+	peer.Status.PodIP = testReassignedIP
+	c, index := newPodIPController(t, owner, peer)
+	peerKey := getKey(peer, t)
+	require.NoError(t, c.syncPod(getKey(owner, t)))
+	require.NoError(t, c.syncPod(peerKey))
+	duplicate := peer.DeepCopy()
+	duplicate.Status.PodIP = owner.Status.PodIP
+	require.NoError(t, index.Update(duplicate))
+	require.NoError(t, c.syncPod(peerKey))
+	require.NotContains(t, c.podMap, peerKey)
+	require.Empty(t, c.dp.GetIPSet(ipsets.NewIPSetMetadata(peer.Namespace, ipsets.Namespace).GetPrefixName()).IPPodKey)
+	requirePodOwner(t, c, owner)
+
+	require.NoError(t, index.Update(peer))
+	require.NoError(t, c.syncPod(peerKey))
+	requirePodOwner(t, c, owner)
+	requirePodOwner(t, c, peer)
+	require.Empty(t, c.podConflictIP)
+	require.Empty(t, c.ipConflictWaiters)
+}
+
+func TestPodIPTakeover(t *testing.T) {
+	terminate := func(p *corev1.Pod) {
+		now := metav1.Now()
+		p.DeletionTimestamp = &now
+	}
+	for _, tc := range []struct {
+		name        string
+		waiterFirst bool
+		release     func(*corev1.Pod)
+	}{
+		{"terminating before reuse", false, terminate},
+		{"terminating after reuse", true, terminate},
+		{"deleted before reuse", false, nil},
+		{"deleted after reuse", true, nil},
+		{"completed before reuse", false, func(p *corev1.Pod) { p.Status.Phase = corev1.PodSucceeded }},
+		{"completed after reuse", true, func(p *corev1.Pod) { p.Status.Phase = corev1.PodFailed }},
+		{"IP changed before reuse", false, func(p *corev1.Pod) { p.Status.PodIP = testReassignedIP }},
+		{"IP changed after reuse", true, func(p *corev1.Pod) { p.Status.PodIP = testReassignedIP }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			owner, next := podWithSharedIP("old"), podWithSharedIP("new")
+			c, index := newPodIPController(t, owner)
+			require.NoError(t, c.syncPod(getKey(owner, t)))
+			if tc.waiterFirst {
+				require.NoError(t, index.Add(next))
+				require.NoError(t, c.syncPod(getKey(next, t)))
+				require.NotContains(t, c.podMap, getKey(next, t))
+				requirePodOwner(t, c, owner)
+			}
+			changed := owner.DeepCopy()
+			changed.ResourceVersion = "2"
+			if tc.release == nil {
+				require.NoError(t, index.Delete(owner))
+			} else {
+				tc.release(changed)
+				require.NoError(t, index.Update(changed))
+			}
+			if tc.waiterFirst {
+				if tc.release == nil {
+					c.deletePod(owner)
+				} else {
+					c.updatePod(owner, changed)
+				}
+				require.Equal(t, 1, c.workqueue.Len())
+				c.processNextWorkItem()
+				require.Equal(t, 1, c.workqueue.Len(), "owner must wake its waiter")
+				c.processNextWorkItem()
+			} else {
+				require.NoError(t, index.Add(next))
+				require.NoError(t, c.syncPod(getKey(next, t)))
+			}
+
+			requirePodOwner(t, c, next)
+			require.Empty(t, c.ipConflictWaiters)
+			require.Empty(t, c.podConflictIP)
+			oldNS := c.dp.GetIPSet(ipsets.NewIPSetMetadata(owner.Namespace, ipsets.Namespace).GetPrefixName())
+			require.NotContains(t, oldNS.IPPodKey, owner.Status.PodIP)
+			if tc.waiterFirst && changed.Status.PodIP != owner.Status.PodIP {
+				requirePodOwner(t, c, changed)
+			}
+			// A delayed delete for the old key must not remove the new owner's membership.
+			require.NoError(t, index.Delete(changed))
+			c.deletePod(changed)
+			require.Equal(t, 1, c.workqueue.Len())
+			c.processNextWorkItem()
+			require.Len(t, c.podMap, 1)
+			requirePodOwner(t, c, next)
+		})
+	}
+}
+
+func TestPodIPBothTerminating(t *testing.T) {
+	owner, peer := podWithSharedIP("old"), podWithSharedIP("new")
+	now := metav1.Now()
+	owner.DeletionTimestamp, peer.DeletionTimestamp = &now, &now
+	c, index := newPodIPController(t, owner)
+	require.NoError(t, c.syncPod(getKey(owner, t)))
+	require.NoError(t, index.Add(peer))
+	require.NoError(t, c.syncPod(getKey(peer, t)))
+	requirePodOwner(t, c, owner)
+	require.NotContains(t, c.podMap, getKey(peer, t))
+	require.Contains(t, c.podConflictIP, getKey(peer, t))
+}
+
+func TestPodIPColdStart(t *testing.T) {
+	winner := podWithSharedIP("b")
+	winner.CreationTimestamp = metav1.NewTime(time.Unix(2, 0))
+	terminating, later, tied := podWithSharedIP("old"), podWithSharedIP("a"), podWithSharedIP("c")
+	terminating.CreationTimestamp = metav1.NewTime(time.Unix(1, 0))
+	now := metav1.Now()
+	terminating.DeletionTimestamp = &now
+	later.CreationTimestamp = metav1.NewTime(time.Unix(3, 0))
+	tied.CreationTimestamp = winner.CreationTimestamp
+	c, _ := newPodIPController(t, terminating, later, tied, winner)
+	for _, pod := range []*corev1.Pod{terminating, later, tied} {
+		require.NoError(t, c.syncPod(getKey(pod, t)))
+	}
+	require.Empty(t, c.podMap)
+	require.Empty(t, c.npmNamespaceCache.NsMap)
+	require.Equal(t, 1, c.workqueue.Len())
+	c.processNextWorkItem()
+	requirePodOwner(t, c, winner)
+	require.Zero(t, c.workqueue.Len())
+}
+
+func TestPodIPPreferredOwnerDisappears(t *testing.T) {
+	winner, waiting := podWithSharedIP("a"), podWithSharedIP("b")
+	c, index := newPodIPController(t, winner, waiting)
+	require.NoError(t, c.syncPod(getKey(waiting, t)))
+	require.Equal(t, 1, c.workqueue.Len())
+	// The queued winner can disappear before it ever creates a podMap entry.
+	require.NoError(t, index.Delete(winner))
+	c.deletePod(winner)
+	c.processNextWorkItem()
+	require.Equal(t, 1, c.workqueue.Len())
+	c.processNextWorkItem()
+	requirePodOwner(t, c, waiting)
+	require.Empty(t, c.ipConflictWaiters)
+	require.Empty(t, c.podConflictIP)
+}
+
+func TestPodIPOwnershipOnPartialFailure(t *testing.T) {
+	owner, peer := podWithSharedIP("old"), podWithSharedIP("new")
+	c, index := newPodIPController(t, owner)
+	ownerKey, peerKey := getKey(owner, t), getKey(peer, t)
+	addr := netip.MustParseAddr(owner.Status.PodIP)
+	realDP := c.dp
+	dp := dpmocks.NewMockGenericDataplane(gomock.NewController(t))
+	dp.EXPECT().ApplyDataPlane().Return(nil).AnyTimes()
+	c.dp = dp
+	namespace := []*ipsets.IPSetMetadata{ipsets.NewIPSetMetadata(owner.Namespace, ipsets.Namespace)}
+	dp.EXPECT().AddToLists(gomock.Any(), namespace).DoAndReturn(realDP.AddToLists)
+	dp.EXPECT().AddToSets(namespace, gomock.Any()).Return(errControllerFake)
+	require.ErrorIs(t, c.syncPod(ownerKey), errControllerFake)
+	require.Empty(t, c.podMap)
+	require.Empty(t, c.ipOwnerMap)
+
+	dp.EXPECT().AddToSets(namespace, gomock.Any()).DoAndReturn(realDP.AddToSets)
+	dp.EXPECT().AddToSets(gomock.Any(), gomock.Any()).Return(errControllerFake)
+	require.ErrorIs(t, c.syncPod(ownerKey), errControllerFake)
+	require.Contains(t, c.podMap, ownerKey)
+	require.Equal(t, ownerKey, c.ipOwnerMap[addr])
+	require.NoError(t, index.Add(peer))
+	require.NoError(t, c.syncPod(peerKey))
+	require.Contains(t, c.ipConflictWaiters[addr], peerKey)
+	c.dp = realDP
+	require.NoError(t, c.syncPod(ownerKey))
+	requirePodOwner(t, c, owner)
+
+	require.NoError(t, index.Delete(owner))
+	c.dp = dp
+	dp.EXPECT().RemoveFromSets(namespace, gomock.Any()).Return(errControllerFake)
+	require.ErrorIs(t, c.syncPod(peerKey), errControllerFake)
+	require.Equal(t, ownerKey, c.ipOwnerMap[addr])
+	require.Contains(t, c.podMap, ownerKey)
+	require.NotContains(t, c.npmNamespaceCache.NsMap, peer.Namespace)
+	c.dp = realDP
+	require.NoError(t, c.syncPod(peerKey))
+	requirePodOwner(t, c, peer)
+	require.Empty(t, c.podConflictIP)
+	require.Empty(t, c.ipConflictWaiters)
+}
+
+func TestPodIPTakeoverAfterNamedPortFailure(t *testing.T) {
+	if util.IsWindowsDP() {
+		t.Skip("named ports are not supported by the Windows dataplane")
+	}
+	owner, next := podWithSharedIP("old"), podWithSharedIP("new")
+	container := &owner.Spec.Containers[0]
+	container.Ports = append(container.Ports, corev1.ContainerPort{Name: "metrics", ContainerPort: 9090, Protocol: corev1.ProtocolTCP})
+	c, index := newPodIPController(t, owner)
+	realDP := c.dp
+	dp := dpmocks.NewMockGenericDataplane(gomock.NewController(t))
+	dp.EXPECT().ApplyDataPlane().Return(nil)
+	dp.EXPECT().AddToLists(gomock.Any(), gomock.Any()).DoAndReturn(realDP.AddToLists)
+	dp.EXPECT().AddToSets(gomock.Any(), gomock.Any()).DoAndReturn(realDP.AddToSets).Times(3)
+	dp.EXPECT().AddToSets([]*ipsets.IPSetMetadata{ipsets.NewIPSetMetadata("metrics", ipsets.NamedPorts)}, gomock.Any()).Return(errControllerFake)
+	c.dp = dp
+	require.ErrorIs(t, c.syncPod(getKey(owner, t)), errControllerFake)
+	c.dp = realDP
+	requirePodOwner(t, c, owner)
+
+	require.NoError(t, index.Delete(owner))
+	require.NoError(t, index.Add(next))
+	require.NoError(t, c.syncPod(getKey(next, t)))
+	requirePodOwner(t, c, next)
+}
+
 func TestAddMultiplePods(t *testing.T) {
 	labels := map[string]string{
 		"app": "test-pod",
@@ -293,8 +778,8 @@ func TestAddMultiplePods(t *testing.T) {
 		ipsets.NewIPSetMetadata("app", ipsets.KeyLabelOfPod),
 		ipsets.NewIPSetMetadata("app:test-pod", ipsets.KeyValueLabelOfPod),
 	}
-	podMetadata1 := dataplane.NewPodMetadata("test-ns/test-pod-1", "1.2.3.4", "")
-	podMetadata2 := dataplane.NewPodMetadata("test-ns/test-pod-2", "1.2.3.5", "")
+	podMetadata1 := dataplane.NewPodMetadata("test-ns/test-pod-1", "1.2.3.4", testNodeName)
+	podMetadata2 := dataplane.NewPodMetadata("test-ns/test-pod-2", "1.2.3.5", testNodeName)
 
 	dp.EXPECT().AddToLists([]*ipsets.IPSetMetadata{kubeAllNamespaces}, mockIPSets[:1]).Return(nil).Times(1)
 	for _, metaData := range []*dataplane.PodMetadata{podMetadata1, podMetadata2} {
@@ -305,13 +790,13 @@ func TestAddMultiplePods(t *testing.T) {
 		dp.EXPECT().
 			AddToSets(
 				[]*ipsets.IPSetMetadata{ipsets.NewIPSetMetadata("app:test-pod-1", ipsets.NamedPorts)},
-				dataplane.NewPodMetadata("test-ns/test-pod-1", "1.2.3.4,8080", ""),
+				dataplane.NewPodMetadata("test-ns/test-pod-1", "1.2.3.4,8080", testNodeName),
 			).
 			Return(nil).Times(1)
 		dp.EXPECT().
 			AddToSets(
 				[]*ipsets.IPSetMetadata{ipsets.NewIPSetMetadata("app:test-pod-2", ipsets.NamedPorts)},
-				dataplane.NewPodMetadata("test-ns/test-pod-2", "1.2.3.5,8080", ""),
+				dataplane.NewPodMetadata("test-ns/test-pod-2", "1.2.3.5,8080", testNodeName),
 			).
 			Return(nil).Times(1)
 	}
@@ -356,7 +841,7 @@ func TestAddPod(t *testing.T) {
 		ipsets.NewIPSetMetadata("app", ipsets.KeyLabelOfPod),
 		ipsets.NewIPSetMetadata("app:test-pod", ipsets.KeyValueLabelOfPod),
 	}
-	podMetadata1 := dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4", "")
+	podMetadata1 := dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4", testNodeName)
 
 	dp.EXPECT().AddToLists([]*ipsets.IPSetMetadata{kubeAllNamespaces}, mockIPSets[:1]).Return(nil).Times(1)
 	dp.EXPECT().AddToSets(mockIPSets[:1], podMetadata1).Return(nil).Times(1)
@@ -365,7 +850,7 @@ func TestAddPod(t *testing.T) {
 		dp.EXPECT().
 			AddToSets(
 				[]*ipsets.IPSetMetadata{ipsets.NewIPSetMetadata("app:test-pod", ipsets.NamedPorts)},
-				dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4,8080", ""),
+				dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4,8080", testNodeName),
 			).
 			Return(nil).Times(1)
 	}
@@ -436,7 +921,8 @@ func TestDeletePod(t *testing.T) {
 		ipsets.NewIPSetMetadata("app", ipsets.KeyLabelOfPod),
 		ipsets.NewIPSetMetadata("app:test-pod", ipsets.KeyValueLabelOfPod),
 	}
-	podMetadata1 := dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4", "")
+	podMetadata1 := dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4", testNodeName)
+	deletePodMetadata1 := dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4", "")
 
 	dp.EXPECT().AddToLists([]*ipsets.IPSetMetadata{kubeAllNamespaces}, mockIPSets[:1]).Return(nil).Times(1)
 	dp.EXPECT().AddToSets(mockIPSets[:1], podMetadata1).Return(nil).Times(1)
@@ -445,14 +931,14 @@ func TestDeletePod(t *testing.T) {
 		dp.EXPECT().
 			AddToSets(
 				[]*ipsets.IPSetMetadata{ipsets.NewIPSetMetadata("app:test-pod", ipsets.NamedPorts)},
-				dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4,8080", ""),
+				dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4,8080", testNodeName),
 			).
 			Return(nil).Times(1)
 	}
 	dp.EXPECT().ApplyDataPlane().Return(nil).Times(2)
 	// Delete pod section
-	dp.EXPECT().RemoveFromSets(mockIPSets[:1], podMetadata1).Return(nil).Times(1)
-	dp.EXPECT().RemoveFromSets(mockIPSets[1:], podMetadata1).Return(nil).Times(1)
+	dp.EXPECT().RemoveFromSets(mockIPSets[:1], deletePodMetadata1).Return(nil).Times(1)
+	dp.EXPECT().RemoveFromSets(mockIPSets[1:], deletePodMetadata1).Return(nil).Times(1)
 	if !util.IsWindowsDP() {
 		dp.EXPECT().
 			RemoveFromSets(
@@ -498,7 +984,8 @@ func TestDeletePodControllerError(t *testing.T) {
 		ipsets.NewIPSetMetadata("app", ipsets.KeyLabelOfPod),
 		ipsets.NewIPSetMetadata("app:test-pod", ipsets.KeyValueLabelOfPod),
 	}
-	podMetadata1 := dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4", "")
+	podMetadata1 := dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4", testNodeName)
+	deletePodMetadata1 := dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4", "")
 
 	dp.EXPECT().AddToLists([]*ipsets.IPSetMetadata{kubeAllNamespaces}, mockIPSets[:1]).Return(nil).Times(1)
 	dp.EXPECT().AddToSets(mockIPSets[:1], podMetadata1).Return(nil).Times(1)
@@ -507,14 +994,14 @@ func TestDeletePodControllerError(t *testing.T) {
 		dp.EXPECT().
 			AddToSets(
 				[]*ipsets.IPSetMetadata{ipsets.NewIPSetMetadata("app:test-pod", ipsets.NamedPorts)},
-				dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4,8080", ""),
+				dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4,8080", testNodeName),
 			).
 			Return(nil).Times(1)
 	}
 	dp.EXPECT().ApplyDataPlane().Return(nil).Times(2)
 	// Delete pod section
-	dp.EXPECT().RemoveFromSets(mockIPSets[:1], podMetadata1).Return(nil).Times(1)
-	dp.EXPECT().RemoveFromSets(mockIPSets[1:], podMetadata1).Return(errControllerFake).Times(1)
+	dp.EXPECT().RemoveFromSets(mockIPSets[:1], deletePodMetadata1).Return(nil).Times(1)
+	dp.EXPECT().RemoveFromSets(mockIPSets[1:], deletePodMetadata1).Return(errControllerFake).Times(1)
 	deletePod(t, f, podObj, DeletedFinalStateknownObject)
 	testCases := []expectedValues{
 		{1, 1, 1, podPromVals{1, 1, 0, 1, 0, 0, 1}},
@@ -551,7 +1038,8 @@ func TestDeletePodDPError(t *testing.T) {
 		ipsets.NewIPSetMetadata("app", ipsets.KeyLabelOfPod),
 		ipsets.NewIPSetMetadata("app:test-pod", ipsets.KeyValueLabelOfPod),
 	}
-	podMetadata1 := dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4", "")
+	podMetadata1 := dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4", testNodeName)
+	deletePodMetadata1 := dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4", "")
 
 	dp.EXPECT().AddToLists([]*ipsets.IPSetMetadata{kubeAllNamespaces}, mockIPSets[:1]).Return(nil).Times(1)
 	dp.EXPECT().AddToSets(mockIPSets[:1], podMetadata1).Return(nil).Times(1)
@@ -560,15 +1048,15 @@ func TestDeletePodDPError(t *testing.T) {
 		dp.EXPECT().
 			AddToSets(
 				[]*ipsets.IPSetMetadata{ipsets.NewIPSetMetadata("app:test-pod", ipsets.NamedPorts)},
-				dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4,8080", ""),
+				dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4,8080", testNodeName),
 			).
 			Return(nil).Times(1)
 	}
 	dp.EXPECT().ApplyDataPlane().Return(nil).Times(1)
 	dp.EXPECT().ApplyDataPlane().Return(errDPFake).Times(1)
 	// Delete pod section
-	dp.EXPECT().RemoveFromSets(mockIPSets[:1], podMetadata1).Return(nil).Times(1)
-	dp.EXPECT().RemoveFromSets(mockIPSets[1:], podMetadata1).Return(nil).Times(1)
+	dp.EXPECT().RemoveFromSets(mockIPSets[:1], deletePodMetadata1).Return(nil).Times(1)
+	dp.EXPECT().RemoveFromSets(mockIPSets[1:], deletePodMetadata1).Return(nil).Times(1)
 	if !util.IsWindowsDP() {
 		dp.EXPECT().
 			RemoveFromSets(
@@ -674,7 +1162,8 @@ func TestDeletePodWithTombstoneAfterAddingPod(t *testing.T) {
 		ipsets.NewIPSetMetadata("app", ipsets.KeyLabelOfPod),
 		ipsets.NewIPSetMetadata("app:test-pod", ipsets.KeyValueLabelOfPod),
 	}
-	podMetadata1 := dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4", "")
+	podMetadata1 := dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4", testNodeName)
+	deletePodMetadata1 := dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4", "")
 
 	dp.EXPECT().AddToLists([]*ipsets.IPSetMetadata{kubeAllNamespaces}, mockIPSets[:1]).Return(nil).Times(1)
 	dp.EXPECT().AddToSets(mockIPSets[:1], podMetadata1).Return(nil).Times(1)
@@ -683,14 +1172,14 @@ func TestDeletePodWithTombstoneAfterAddingPod(t *testing.T) {
 		dp.EXPECT().
 			AddToSets(
 				[]*ipsets.IPSetMetadata{ipsets.NewIPSetMetadata("app:test-pod", ipsets.NamedPorts)},
-				dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4,8080", ""),
+				dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4,8080", testNodeName),
 			).
 			Return(nil).Times(1)
 	}
 	dp.EXPECT().ApplyDataPlane().Return(nil).Times(2)
 	// Delete pod section
-	dp.EXPECT().RemoveFromSets(mockIPSets[:1], podMetadata1).Return(nil).Times(1)
-	dp.EXPECT().RemoveFromSets(mockIPSets[1:], podMetadata1).Return(nil).Times(1)
+	dp.EXPECT().RemoveFromSets(mockIPSets[:1], deletePodMetadata1).Return(nil).Times(1)
+	dp.EXPECT().RemoveFromSets(mockIPSets[1:], deletePodMetadata1).Return(nil).Times(1)
 	if !util.IsWindowsDP() {
 		dp.EXPECT().
 			RemoveFromSets(
@@ -739,7 +1228,7 @@ func TestLabelUpdatePod(t *testing.T) {
 		ipsets.NewIPSetMetadata("app", ipsets.KeyLabelOfPod),
 		ipsets.NewIPSetMetadata("app:test-pod", ipsets.KeyValueLabelOfPod),
 	}
-	podMetadata1 := dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4", "")
+	podMetadata1 := dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4", testNodeName)
 
 	dp.EXPECT().AddToLists([]*ipsets.IPSetMetadata{kubeAllNamespaces}, mockIPSets[:1]).Return(nil).Times(1)
 	dp.EXPECT().AddToSets(mockIPSets[:1], podMetadata1).Return(nil).Times(1)
@@ -748,7 +1237,7 @@ func TestLabelUpdatePod(t *testing.T) {
 		dp.EXPECT().
 			AddToSets(
 				[]*ipsets.IPSetMetadata{ipsets.NewIPSetMetadata("app:test-pod", ipsets.NamedPorts)},
-				dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4,8080", ""),
+				dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4,8080", testNodeName),
 			).
 			Return(nil).Times(1)
 	}
@@ -797,7 +1286,8 @@ func TestEmptyIPUpdate(t *testing.T) {
 		ipsets.NewIPSetMetadata("app", ipsets.KeyLabelOfPod),
 		ipsets.NewIPSetMetadata("app:test-pod", ipsets.KeyValueLabelOfPod),
 	}
-	podMetadata1 := dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4", "")
+	podMetadata1 := dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4", testNodeName)
+	deletePodMetadata1 := dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4", "")
 
 	dp.EXPECT().AddToLists([]*ipsets.IPSetMetadata{kubeAllNamespaces}, mockIPSets[:1]).Return(nil).Times(1)
 	dp.EXPECT().AddToSets(mockIPSets[:1], podMetadata1).Return(nil).Times(1)
@@ -806,14 +1296,14 @@ func TestEmptyIPUpdate(t *testing.T) {
 		dp.EXPECT().
 			AddToSets(
 				[]*ipsets.IPSetMetadata{ipsets.NewIPSetMetadata("app:test-pod", ipsets.NamedPorts)},
-				dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4,8080", ""),
+				dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4,8080", testNodeName),
 			).
 			Return(nil).Times(1)
 	}
 	dp.EXPECT().ApplyDataPlane().Return(nil).Times(2)
 	// Delete pod section
-	dp.EXPECT().RemoveFromSets(mockIPSets[:1], podMetadata1).Return(nil).Times(1)
-	dp.EXPECT().RemoveFromSets(mockIPSets[1:], podMetadata1).Return(nil).Times(1)
+	dp.EXPECT().RemoveFromSets(mockIPSets[:1], deletePodMetadata1).Return(nil).Times(1)
+	dp.EXPECT().RemoveFromSets(mockIPSets[1:], deletePodMetadata1).Return(nil).Times(1)
 	if !util.IsWindowsDP() {
 		dp.EXPECT().
 			RemoveFromSets(
@@ -896,7 +1386,8 @@ func TestIPAddressUpdatePod(t *testing.T) {
 		ipsets.NewIPSetMetadata("app", ipsets.KeyLabelOfPod),
 		ipsets.NewIPSetMetadata("app:test-pod", ipsets.KeyValueLabelOfPod),
 	}
-	podMetadata1 := dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4", "")
+	podMetadata1 := dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4", testNodeName)
+	deletePodMetadata1 := dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4", "")
 
 	dp.EXPECT().AddToLists([]*ipsets.IPSetMetadata{kubeAllNamespaces}, mockIPSets[:1]).Return(nil).Times(1)
 	dp.EXPECT().AddToSets(mockIPSets[:1], podMetadata1).Return(nil).Times(1)
@@ -905,14 +1396,14 @@ func TestIPAddressUpdatePod(t *testing.T) {
 		dp.EXPECT().
 			AddToSets(
 				[]*ipsets.IPSetMetadata{ipsets.NewIPSetMetadata("app:test-pod", ipsets.NamedPorts)},
-				dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4,8080", ""),
+				dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4,8080", testNodeName),
 			).
 			Return(nil).Times(1)
 	}
 	dp.EXPECT().ApplyDataPlane().Return(nil).Times(2)
 	// Delete pod section
-	dp.EXPECT().RemoveFromSets(mockIPSets[:1], podMetadata1).Return(nil).Times(1)
-	dp.EXPECT().RemoveFromSets(mockIPSets[1:], podMetadata1).Return(nil).Times(1)
+	dp.EXPECT().RemoveFromSets(mockIPSets[:1], deletePodMetadata1).Return(nil).Times(1)
+	dp.EXPECT().RemoveFromSets(mockIPSets[1:], deletePodMetadata1).Return(nil).Times(1)
 	if !util.IsWindowsDP() {
 		dp.EXPECT().
 			RemoveFromSets(
@@ -922,14 +1413,14 @@ func TestIPAddressUpdatePod(t *testing.T) {
 			Return(nil).Times(1)
 	}
 	// New IP Pod add
-	podMetadata2 := dataplane.NewPodMetadata("test-namespace/test-pod", "4.3.2.1", "")
+	podMetadata2 := dataplane.NewPodMetadata("test-namespace/test-pod", "4.3.2.1", testNodeName)
 	dp.EXPECT().AddToSets(mockIPSets[:1], podMetadata2).Return(nil).Times(1)
 	dp.EXPECT().AddToSets(mockIPSets[1:], podMetadata2).Return(nil).Times(1)
 	if !util.IsWindowsDP() {
 		dp.EXPECT().
 			AddToSets(
 				[]*ipsets.IPSetMetadata{ipsets.NewIPSetMetadata("app:test-pod", ipsets.NamedPorts)},
-				dataplane.NewPodMetadata("test-namespace/test-pod", "4.3.2.1,8080", ""),
+				dataplane.NewPodMetadata("test-namespace/test-pod", "4.3.2.1,8080", testNodeName),
 			).
 			Return(nil).Times(1)
 	}
@@ -972,7 +1463,8 @@ func TestPodStatusUpdatePod(t *testing.T) {
 		ipsets.NewIPSetMetadata("app", ipsets.KeyLabelOfPod),
 		ipsets.NewIPSetMetadata("app:test-pod", ipsets.KeyValueLabelOfPod),
 	}
-	podMetadata1 := dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4", "")
+	podMetadata1 := dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4", testNodeName)
+	deletePodMetadata1 := dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4", "")
 
 	dp.EXPECT().AddToLists([]*ipsets.IPSetMetadata{kubeAllNamespaces}, mockIPSets[:1]).Return(nil).Times(1)
 	dp.EXPECT().AddToSets(mockIPSets[:1], podMetadata1).Return(nil).Times(1)
@@ -981,14 +1473,14 @@ func TestPodStatusUpdatePod(t *testing.T) {
 		dp.EXPECT().
 			AddToSets(
 				[]*ipsets.IPSetMetadata{ipsets.NewIPSetMetadata("app:test-pod", ipsets.NamedPorts)},
-				dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4,8080", ""),
+				dataplane.NewPodMetadata("test-namespace/test-pod", "1.2.3.4,8080", testNodeName),
 			).
 			Return(nil).Times(1)
 	}
 	dp.EXPECT().ApplyDataPlane().Return(nil).Times(2)
 	// Delete pod section
-	dp.EXPECT().RemoveFromSets(mockIPSets[:1], podMetadata1).Return(nil).Times(1)
-	dp.EXPECT().RemoveFromSets(mockIPSets[1:], podMetadata1).Return(nil).Times(1)
+	dp.EXPECT().RemoveFromSets(mockIPSets[:1], deletePodMetadata1).Return(nil).Times(1)
+	dp.EXPECT().RemoveFromSets(mockIPSets[1:], deletePodMetadata1).Return(nil).Times(1)
 	if !util.IsWindowsDP() {
 		dp.EXPECT().
 			RemoveFromSets(
