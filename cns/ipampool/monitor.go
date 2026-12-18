@@ -64,12 +64,12 @@ func NewMonitor(z *zap.Logger, store ipStateStore, nnccli nodeNetworkConfigSpecU
 	}
 }
 
-// Start begins the Monitor's pool reconcile loop.
-// On first run, it will block until a NodeNetworkConfig is received (through a call to Update()).
-// Subsequently, it will run run when Events happen or at least once per ReconcileDelay and attempt to re-reconcile the pool.
+// Start runs the pool reconcile loop.
+// Start waits for the first NodeNetworkConfig from nncSource before it reconciles.
+// After initialization, Start reconciles on each source update or every 60 seconds.
 func (pm *Monitor) Start(ctx context.Context) error {
 	pm.z.Debug("starting")
-	maxReconcileDelay := time.NewTicker(60 * time.Second) //nolint:gomnd // 60 seconds
+	maxReconcileDelay := time.NewTicker(60 * time.Second)
 	for {
 		// proceed when things happen:
 		select {
@@ -84,7 +84,7 @@ func (pm *Monitor) Start(ctx context.Context) error {
 		case nnc := <-pm.nncSource: // received a new NodeNetworkConfig, extract the data from it and recalculate request
 			pm.scaler.max = int64(math.Min(float64(nnc.Status.Scaler.MaxIPCount), DefaultMaxIPs))
 			pm.scaler.batch = int64(math.Min(math.Max(float64(nnc.Status.Scaler.BatchSize), 1), float64(pm.scaler.max)))
-			pm.scaler.buffer = math.Abs(float64(nnc.Status.Scaler.RequestThresholdPercent)) / 100 //nolint:gomnd // it's a percentage
+			pm.scaler.buffer = math.Abs(float64(nnc.Status.Scaler.RequestThresholdPercent)) / 100
 			pm.once.Do(func() {
 				pm.request = nnc.Spec.RequestedIPCount
 				close(pm.started) // close the init channel the first time we fully receive a NodeNetworkConfig.
@@ -160,12 +160,12 @@ func (pm *Monitor) WithLegacyMetricsObserver(observer func(context.Context) erro
 }
 
 // calculateTargetIPCountOrMax calculates the target IP count request
-// using the scaling function and clamps the result at the max IPs.
-func calculateTargetIPCountOrMax(demand, batch, max int64, buffer float64) int64 {
+// using the scaling function and clamps the result at maxIPs.
+func calculateTargetIPCountOrMax(demand, batch, maxIPs int64, buffer float64) int64 {
 	targetRequest := calculateTargetIPCount(demand, batch, buffer)
-	if targetRequest > max {
-		// clamp request at the max IPs
-		targetRequest = max
+	if targetRequest > maxIPs {
+		// clamp request at maxIPs
+		targetRequest = maxIPs
 	}
 	return targetRequest
 }

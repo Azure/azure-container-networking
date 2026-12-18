@@ -2,8 +2,10 @@ package ipampool
 
 import (
 	"context"
+	"maps"
 	"math/rand"
 	"net/netip"
+	"slices"
 	"testing"
 
 	"github.com/Azure/azure-container-networking/cns"
@@ -14,7 +16,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
-	"golang.org/x/exp/maps"
 )
 
 type ipStateStoreMock struct {
@@ -23,7 +24,7 @@ type ipStateStoreMock struct {
 }
 
 func (m *ipStateStoreMock) GetPendingReleaseIPConfigs() []cns.IPConfigurationStatus {
-	return maps.Values(m.pendingReleaseIPConfigs)
+	return slices.Collect(maps.Values(m.pendingReleaseIPConfigs))
 }
 
 func (m *ipStateStoreMock) MarkNIPsPendingRelease(n int) (map[string]cns.IPConfigurationStatus, error) {
@@ -95,8 +96,8 @@ func TestBuildNNCSpec(t *testing.T) {
 			}
 			spec := pm.buildNNCSpec(tt.request)
 			assert.Equal(t, tt.request, spec.RequestedIPCount)
-			assert.Equal(t, len(tt.pendingReleaseIPConfigs), len(spec.IPsNotInUse))
-			assert.ElementsMatch(t, maps.Keys(tt.pendingReleaseIPConfigs), spec.IPsNotInUse)
+			assert.Len(t, spec.IPsNotInUse, len(tt.pendingReleaseIPConfigs))
+			assert.ElementsMatch(t, slices.Collect(maps.Keys(tt.pendingReleaseIPConfigs)), spec.IPsNotInUse)
 		})
 	}
 }
