@@ -1,0 +1,9 @@
+{
+  "nodeName": "__NODE_NAME__",
+  "kubeconfig": "/etc/azure-vnet/cilium-ipam.kubeconfig",
+  "nicID": "__NIC_ID__",
+  "subnet": "10.10.0.0/16",
+  "minAllocate": 10,
+  "preAllocate": 8,
+  "maxAboveWatermark": 0
+}

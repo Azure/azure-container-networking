@@ -6,13 +6,14 @@ Image overrides choose images, not coverage; omit them for normal builds.
 
 | Bundle | Image category | Stage pairs below |
 | --- | --- | --- |
-| `full` (default) | All components | Original full path, including pairs 1-18 |
-| `cni-cns` | `azure-cni`, `azure-cns` | 1-18 |
+| `full` (default) | All components | Original full path, including pairs 1-19 |
+| `cni-cns` | `azure-cni`, `azure-cns` | 1-19 |
 | `ipam` | `azure-ipam` | 1-14, 17-18 |
 | `cilium` | `cilium-log-collector` | 1-9 |
 | `cilium-ebpf` | `azure-iptables-monitor` | 3, 7, 8 |
 | `cilium-masq` | `azure-ip-masq-merger` | 7, 8 |
 | `ipv6-bpf` | `ipv6-hp-bpf` | 6, 8 |
+| `cilium-pool` | `azure-cni` | 19 |
 | `npm` | `azure-npm` | Separate pipeline `195725`, not an ACN `testBundle` value |
 
 ## Selected stage pairs
@@ -41,6 +42,7 @@ bypass those filters. No jobs, assertions, or failure/exception policies change.
 | 16 | `win22e2e` | `aks_windows_22_e2e` |
 | 17 | `lnxdsovere2e` | `linux_dualstackoverlay_e2e` |
 | 18 | `windsovere2e` | `win_dualstackoverlay_e2e` |
+| 19 | `azcilpoole2e` | `azure_cilium_pool_e2e` |
 
 Unchanged base stages: `setup`, `test`, `test_windows`, `code_coverage`, `binaries`,
 `containerize`, `containerize_npm`, `publish`, `publish_npm`, `sbom`, `delete_clusters`.
