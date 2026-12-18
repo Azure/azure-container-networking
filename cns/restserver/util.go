@@ -1105,6 +1105,7 @@ func (service *HTTPRestService) handleGetNetworkContainers(w http.ResponseWriter
 	service.RLock()
 	networkContainers := make([]cns.GetNetworkContainerResponse, len(service.state.ContainerStatus))
 	i := 0
+	var invalidNCs []string
 	for ncID := range service.state.ContainerStatus {
 		ncDetails := service.state.ContainerStatus[ncID]
 		getNcResp := cns.GetNetworkContainerResponse{
@@ -1120,6 +1121,14 @@ func (service *HTTPRestService) handleGetNetworkContainers(w http.ResponseWriter
 			AllowNCToHostCommunication: ncDetails.CreateNetworkContainerRequest.AllowNCToHostCommunication,
 			SkipDefaultRoutes:          ncDetails.CreateNetworkContainerRequest.SkipDefaultRoutes,
 		}
+		// Same address-only validation as buildNetworkContainerResponses; persisted state is left unchanged.
+		if err := cns.ValidateIPConfigurationAddresses(getNcResp.LocalIPConfiguration, "LocalIPConfiguration"); err != nil {
+			getNcResp.Response = cns.Response{
+				ReturnCode: types.InvalidRequest,
+				Message:    fmt.Sprintf("NetworkContainer has an invalid stored LocalIPConfiguration: %v", err),
+			}
+			invalidNCs = append(invalidNCs, getNcResp.NetworkContainerID)
+		}
 		networkContainers[i] = getNcResp
 		i++
 	}
@@ -1130,6 +1139,13 @@ func (service *HTTPRestService) handleGetNetworkContainers(w http.ResponseWriter
 		Response: cns.Response{
 			ReturnCode: types.Success,
 		},
+	}
+	if len(invalidNCs) > 0 {
+		slices.Sort(invalidNCs)
+		response.Response = cns.Response{
+			ReturnCode: types.InvalidRequest,
+			Message:    "NetworkContainers have an invalid stored LocalIPConfiguration: " + strings.Join(invalidNCs, ", "),
+		}
 	}
 	err := acn.Encode(w, &response)
 	logger.Response(service.Name, response, response.Response.ReturnCode, err)

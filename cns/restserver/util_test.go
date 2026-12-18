@@ -520,7 +520,7 @@ func TestRestoreStatePreservesLocalIPConfiguration(t *testing.T) {
 				CreateNetworkContainerRequest: cns.CreateNetworkContainerRequest{
 					NetworkContainerid: invalidGatewayNCID,
 					LocalIPConfiguration: cns.IPConfiguration{
-						GatewayIPAddress: "169.254.0.1; calc.exe",
+						GatewayIPAddress: invalidStoredGatewayIP,
 						IPSubnet:         cns.IPSubnet{IPAddress: "169.254.0.2"},
 					},
 				},
@@ -553,7 +553,7 @@ func TestRestoreStatePreservesLocalIPConfiguration(t *testing.T) {
 	// use of the invalid value is enforced at each actual consumer instead (see api.go and
 	// networkcontainers_windows.go).
 	invalidLocal := svc.state.ContainerStatus[invalidGatewayNCID].CreateNetworkContainerRequest.LocalIPConfiguration
-	assert.Equal(t, "169.254.0.1; calc.exe", invalidLocal.GatewayIPAddress,
+	assert.Equal(t, invalidStoredGatewayIP, invalidLocal.GatewayIPAddress,
 		"restoreState must preserve the original (invalid) gateway rather than silently clearing it")
 	assert.Equal(t, "169.254.0.2", invalidLocal.IPSubnet.IPAddress,
 		"restoreState must not destroy a valid sibling field alongside an invalid one")

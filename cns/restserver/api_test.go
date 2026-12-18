@@ -2597,7 +2597,7 @@ func TestCreateHostNCApipaEndpointRejectsStoredInvalidLocalIPConfiguration(t *te
 			NetworkContainerid:         ncID,
 			AllowNCToHostCommunication: true,
 			LocalIPConfiguration: cns.IPConfiguration{
-				GatewayIPAddress: "169.254.0.1; calc.exe",
+				GatewayIPAddress: invalidStoredGatewayIP,
 			},
 		},
 	}
@@ -2766,6 +2766,67 @@ func getAllNetworkContainers(t *testing.T, ncParams []createOrUpdateNetworkConta
 
 	t.Logf("GetNetworkContainers succeeded with response: %+v", resp)
 	return resp, nil
+}
+
+// invalidStoredGatewayIP is a malformed LocalIPConfiguration gateway as it could appear in restored state.
+const invalidStoredGatewayIP = "169.254.0.1; calc.exe"
+
+func TestGetAllNetworkContainersRejectsStoredInvalidLocalIPConfiguration(t *testing.T) {
+	const ncID = "11111111-2222-3333-4444-666666666666"
+
+	svc.Lock()
+	if svc.state.ContainerStatus == nil {
+		svc.state.ContainerStatus = make(map[string]containerstatus)
+	}
+	svc.state.ContainerStatus[ncID] = containerstatus{
+		ID: ncID,
+		CreateNetworkContainerRequest: cns.CreateNetworkContainerRequest{
+			NetworkContainerid: ncID,
+			LocalIPConfiguration: cns.IPConfiguration{
+				GatewayIPAddress: invalidStoredGatewayIP,
+			},
+		},
+	}
+	svc.Unlock()
+	defer func() {
+		svc.Lock()
+		delete(svc.state.ContainerStatus, ncID)
+		svc.Unlock()
+	}()
+
+	req, err := http.NewRequestWithContext(context.TODO(), http.MethodGet, cns.NetworkContainersURLPath, http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+
+	var resp cns.GetAllNetworkContainersResponse
+	if err := decodeResponse(w, &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Response.ReturnCode != types.InvalidRequest || !strings.Contains(resp.Response.Message, ncID) {
+		t.Errorf("expected InvalidRequest naming %s, got %+v", ncID, resp.Response)
+	}
+	found := false
+	for i := range resp.NetworkContainers {
+		if resp.NetworkContainers[i].NetworkContainerID == ncID {
+			found = true
+			if resp.NetworkContainers[i].Response.ReturnCode != types.InvalidRequest {
+				t.Errorf("expected NC %s to be marked InvalidRequest, got %+v", ncID, resp.NetworkContainers[i].Response)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("expected NC %s in response", ncID)
+	}
+
+	svc.RLock()
+	stored := svc.state.ContainerStatus[ncID].CreateNetworkContainerRequest.LocalIPConfiguration.GatewayIPAddress
+	svc.RUnlock()
+	if stored != invalidStoredGatewayIP {
+		t.Errorf("expected persisted state to be unchanged, got %q", stored)
+	}
 }
 
 func TestPostNetworkContainers(t *testing.T) {

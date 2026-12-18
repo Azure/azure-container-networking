@@ -208,14 +208,15 @@ func (service *HTTPRestService) requestIPConfigHandlerHelperStandalone(ctx conte
 		// communication, so standalone IPAM never allocates from an NC that other response paths
 		// reject. Other statuses (e.g. the expected SwiftV2 VFP-pending status) are still allowed.
 		if resp[i].Response.ReturnCode == types.InvalidRequest {
-			return &cns.IPConfigsResponse{
-					Response: cns.Response{
-						ReturnCode: types.InvalidRequest,
-						Message: fmt.Sprintf("AllocateIPConfig failed: network container %s: %s",
-							resp[i].NetworkContainerID, resp[i].Response.Message),
-					},
-				}, fmt.Errorf("%w: network container %s: %s", errInvalidStoredNetworkContainer,
-					resp[i].NetworkContainerID, resp[i].Response.Message)
+			invalidNCErr := fmt.Errorf("%w: network container %s: %s", errInvalidStoredNetworkContainer,
+				resp[i].NetworkContainerID, resp[i].Response.Message)
+			response := &cns.IPConfigsResponse{
+				Response: cns.Response{
+					ReturnCode: types.InvalidRequest,
+					Message:    fmt.Sprintf("AllocateIPConfig failed: %v", invalidNCErr),
+				},
+			}
+			return response, invalidNCErr
 		}
 		podIPInfo := cns.PodIpInfo{
 			PodIPConfig:                     resp[i].IPConfiguration.IPSubnet,

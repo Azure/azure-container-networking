@@ -134,14 +134,17 @@ func (r *multiTenantCrdReconciler) Reconcile(ctx context.Context, request reconc
 		return ctrl.Result{}, nil
 	}
 
-	// return any error except UnknownContainerID
+	// Reprogram the NC if CNS doesn't have it, or if its stored state fails validation (InvalidRequest);
+	// return any other error.
 	var cnsRESTErr *restserver.CNSRESTError
-	if !errors.As(err, &cnsRESTErr) || cnsRESTErr.ResponseCode != types.UnknownContainerID {
+	if !errors.As(err, &cnsRESTErr) ||
+		(cnsRESTErr.ResponseCode != types.UnknownContainerID && cnsRESTErr.ResponseCode != types.InvalidRequest) {
 		logger.Errorf("Failed to fetch NC %s (UUID: %s) from CNS: %v", request.NamespacedName.String(), nc.Spec.UUID, err)
 		return ctrl.Result{}, err
 	}
-
-	if nc.Status.State == NCStateSucceeded {
+	if cnsRESTErr.ResponseCode == types.InvalidRequest {
+		logger.Warnf("NC %s (UUID: %s) has invalid stored state in CNS, reprogramming", request.NamespacedName.String(), nc.Spec.UUID) //nolint:staticcheck // TODO: migrate to cns/logger/v2
+	} else if nc.Status.State == NCStateSucceeded {
 		logger.Warnf("NC %s (UUID: %s) missing from CNS despite CR state Succeeded, reprogramming", request.NamespacedName.String(), nc.Spec.UUID) //nolint:staticcheck // TODO: migrate to cns/logger/v2
 	}
 

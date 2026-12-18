@@ -2598,6 +2598,24 @@ func TestGetAllNCsFromCns(t *testing.T) {
 	assert.Equal(t, exp.Response.ReturnCode, got.Response.ReturnCode)
 }
 
+func TestGetAllNCsFromCnsReturnsErrorOnFailureCode(t *testing.T) {
+	emptyRoutes, _ := buildRoutes(defaultBaseURL, clientPaths)
+	client := &Client{
+		client: &mockdo{
+			objToReturn: cns.GetAllNetworkContainersResponse{
+				Response: cns.Response{ReturnCode: types.InvalidRequest, Message: "invalid stored NC"},
+			},
+			httpStatusCodeToReturn: http.StatusOK,
+		},
+		routes: emptyRoutes,
+	}
+
+	_, err := client.GetAllNCsFromCns(context.TODO())
+	var cnsErr *CNSClientError
+	require.ErrorAs(t, err, &cnsErr)
+	assert.Equal(t, types.InvalidRequest, cnsErr.Code)
+}
+
 func TestPostAllNetworkContainers(t *testing.T) {
 	postAllNcsRequests := cns.PostNetworkContainersRequest{
 		CreateNetworkContainerRequests: []cns.CreateNetworkContainerRequest{
