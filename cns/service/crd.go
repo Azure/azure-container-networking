@@ -13,7 +13,6 @@ import (
 	"github.com/Azure/azure-container-networking/cns/configuration"
 	"github.com/Azure/azure-container-networking/cns/ipampool"
 	"github.com/Azure/azure-container-networking/cns/ipampool/metrics"
-	ipampoolv2 "github.com/Azure/azure-container-networking/cns/ipampool/v2"
 	"github.com/Azure/azure-container-networking/cns/kubecontroller/ciliumnode"
 	cssctrl "github.com/Azure/azure-container-networking/cns/kubecontroller/clustersubnetstate"
 	mtpncctrl "github.com/Azure/azure-container-networking/cns/kubecontroller/multitenantpodnetworkconfig"
@@ -49,10 +48,7 @@ import (
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 )
 
-const (
-	poolIPAMRefreshRateInMilliseconds = 1000
-	kubeSystemNamespace               = "kube-system"
-)
+const kubeSystemNamespace = "kube-system"
 
 func initializeCRD(ctx context.Context, z *zap.Logger, service *restserver.HTTPRestService, cnsconfig *configuration.CNSConfig) error {
 	logger.Log.SetAPIServer(os.Getenv("KUBERNETES_SERVICE_HOST"))
@@ -180,7 +176,6 @@ func InitializeCRDState(ctx context.Context, z *zap.Logger, httpRestService *res
 	// check the Node labels for Swift V2
 	if _, ok := node.Labels[configuration.LabelNodeSwiftV2]; ok {
 		cnsconfig.EnableSwiftV2 = true
-		cnsconfig.WatchPods = true
 	}
 
 	// populate the NodeInfo CRD if any scenario requires it (SwiftV2, SwiftV1 DualStack, or HomeAz)
@@ -247,13 +242,10 @@ func InitializeCRDState(ctx context.Context, z *zap.Logger, httpRestService *res
 			&mtv1alpha1.NodeInfo{}: {
 				Field: fields.SelectorFromSet(fields.Set{"metadata.name": nodeName}),
 			},
+			&corev1.Pod{}: {
+				Field: fields.SelectorFromSet(fields.Set{"spec.nodeName": nodeName}),
+			},
 		},
-	}
-
-	if cnsconfig.WatchPods {
-		cacheOpts.ByObject[&corev1.Pod{}] = cache.ByObject{
-			Field: fields.SelectorFromSet(fields.Set{"spec.nodeName": nodeName}),
-		}
 	}
 
 	if cnsconfig.EnableSubnetScarcity {
@@ -276,41 +268,28 @@ func InitializeCRDState(ctx context.Context, z *zap.Logger, httpRestService *res
 		return errors.Wrap(err, "failed to create manager")
 	}
 
-	// this cachedscopedclient is built using the Manager's cached client, which is
-	// NOT SAFE TO USE UNTIL THE MANAGER IS STARTED!
-	// This is okay because it is only used to build the IPAMPoolMonitor, which does not
-	// attempt to use the client until it has received a NodeNetworkConfig to update, and
-	// that can only happen once the Manager has started and the NodeNetworkConfig
-	// reconciler has pushed the Monitor a NodeNetworkConfig.
+	// cachedscopedcli uses the Manager cached client, which is not safe to use until the Manager starts.
+	// ipampool.Monitor only calls cachedscopedcli after the reconciler sends the first NodeNetworkConfig.
 	cachedscopedcli := nncctrl.NewScopedClient(nodenetworkconfig.NewClient(manager.GetClient()), types.NamespacedName{Namespace: kubeSystemNamespace, Name: nodeName})
 
 	// Build the IPAM Pool monitor
-	var poolMonitor cns.IPAMPoolMonitor
 	cssCh := make(chan cssv1alpha1.ClusterSubnetState)
 	ipDemandCh := make(chan int)
-	if cnsconfig.EnableIPAMv2 {
-		cssSrc := func(context.Context) ([]cssv1alpha1.ClusterSubnetState, error) { return nil, nil }
-		if cnsconfig.EnableSubnetScarcity {
-			cssSrc = clustersubnetstate.NewClient(manager.GetClient()).List
-		}
-		nncCh := make(chan v1alpha.NodeNetworkConfig)
-		pmv2 := ipampoolv2.NewMonitor(z, httpRestService, cachedscopedcli, ipDemandCh, nncCh, cssCh)
-		obs := metrics.NewLegacyMetricsObserver(httpRestService.GetPodIPConfigState, cachedscopedcli.Get, cssSrc)
-		pmv2.WithLegacyMetricsObserver(obs)
-		poolMonitor = pmv2.AsV1(nncCh)
-	} else {
-		poolOpts := ipampool.Options{
-			RefreshDelay: poolIPAMRefreshRateInMilliseconds * time.Millisecond,
-		}
-		poolMonitor = ipampool.NewMonitor(httpRestService, cachedscopedcli, cssCh, &poolOpts)
+	nncCh := make(chan v1alpha.NodeNetworkConfig)
+	cssSrc := func(context.Context) ([]cssv1alpha1.ClusterSubnetState, error) { return nil, nil }
+	if cnsconfig.EnableSubnetScarcity {
+		cssSrc = clustersubnetstate.NewClient(manager.GetClient()).List
 	}
+	poolMonitor := ipampool.NewMonitor(z, httpRestService, cachedscopedcli, ipDemandCh, nncCh, cssCh)
+	obs := metrics.NewLegacyMetricsObserver(httpRestService.GetPodIPConfigState, cachedscopedcli.Get, cssSrc)
+	poolMonitor.WithLegacyMetricsObserver(obs)
 
 	// Start building the NNC Reconciler
 
 	// get CNS Node IP to compare NC Node IP with this Node IP to ensure NCs were created for this node
 	nodeIP := configuration.NodeIP()
 	nncReconciler := nncctrl.NewReconciler(
-		httpRestService, initializerWrapper, poolMonitor, nodeIP,
+		httpRestService, initializerWrapper, nncCh, nodeIP,
 		cnsconfig.EnableSwiftV2, cnsconfig.IPv6PrefixClamp, cnsconfig.EnableOverlayBlackholeRoutes,
 	)
 	// Publish the overlay pod CIDRs to the CiliumNode in the background. Reads use the
@@ -327,10 +306,7 @@ func InitializeCRDState(ctx context.Context, z *zap.Logger, httpRestService *res
 		})
 	}
 	// pass Node to the Reconciler for Controller xref
-	// IPAMv1 - reconcile only status changes (where generation doesn't change).
-	// IPAMv2 - reconcile all updates.
-	filterGenerationChange := !cnsconfig.EnableIPAMv2
-	if err := nncReconciler.SetupWithManager(manager, node, filterGenerationChange); err != nil { //nolint:govet // intentional shadow
+	if err := nncReconciler.SetupWithManager(manager, node); err != nil { //nolint:govet // intentional shadow
 		return errors.Wrapf(err, "failed to setup nnc reconciler with manager")
 	}
 
@@ -342,18 +318,13 @@ func InitializeCRDState(ctx context.Context, z *zap.Logger, httpRestService *res
 		}
 	}
 
-	// TODO: add pod listeners based on Swift V1 vs MT/V2 configuration
-	if cnsconfig.WatchPods {
-		pw := podctrl.New(z)
-		if cnsconfig.EnableIPAMv2 {
-			hostNetworkListOpt := &client.ListOptions{FieldSelector: fields.SelectorFromSet(fields.Set{"spec.hostNetwork": "false"})} // filter only podsubnet pods
-			// don't relist pods more than every 500ms
-			limit := rate.NewLimiter(rate.Every(500*time.Millisecond), 1)
-			pw.With(pw.NewNotifierFunc(hostNetworkListOpt, limit, ipampoolv2.PodIPDemandListener(ipDemandCh)))
-		}
-		if err := pw.SetupWithManager(ctx, manager); err != nil {
-			return errors.Wrapf(err, "failed to setup pod watcher with manager")
-		}
+	pw := podctrl.New(z)
+	hostNetworkListOpt := &client.ListOptions{FieldSelector: fields.SelectorFromSet(fields.Set{"spec.hostNetwork": "false"})} // filter only podsubnet pods
+	// Do not relist pods more than once every 500ms.
+	limit := rate.NewLimiter(rate.Every(500*time.Millisecond), 1)
+	pw.With(pw.NewNotifierFunc(hostNetworkListOpt, limit, ipampool.PodIPDemandListener(ipDemandCh)))
+	if err := pw.SetupWithManager(ctx, manager); err != nil {
+		return errors.Wrapf(err, "failed to setup pod watcher with manager")
 	}
 
 	if cnsconfig.EnableSwiftV2 {

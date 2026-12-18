@@ -13,7 +13,6 @@ import (
 	"github.com/Azure/azure-container-networking/cns/common"
 	"github.com/Azure/azure-container-networking/cns/types"
 	"github.com/Azure/azure-container-networking/crd/multitenancy/api/v1alpha1"
-	"github.com/Azure/azure-container-networking/crd/nodenetworkconfig/api/v1alpha"
 	"github.com/pkg/errors"
 )
 
@@ -52,7 +51,6 @@ type HTTPService interface {
 	GetAssignedIPConfigs() []IPConfigurationStatus
 	GetPendingReleaseIPConfigs() []IPConfigurationStatus
 	GetPodIPConfigState() map[string]IPConfigurationStatus
-	MarkIPAsPendingRelease(numberToMark int) (map[string]IPConfigurationStatus, error)
 	AttachIPConfigsHandlerMiddleware(IPConfigsHandlerMiddleware)
 	MarkNIPsPendingRelease(n int) (map[string]IPConfigurationStatus, error)
 }
@@ -289,20 +287,6 @@ type NodeConfiguration struct {
 	NodeIP     string
 	NodeID     string
 	NodeSubnet Subnet
-}
-
-// IpamPoolMonitorStateSnapshot struct to expose state values for IPAMPoolMonitor struct
-type IPAMPoolMonitor interface {
-	Start(ctx context.Context) error
-	Update(nnc *v1alpha.NodeNetworkConfig) error
-	GetStateSnapshot() IpamPoolMonitorStateSnapshot
-}
-
-type IpamPoolMonitorStateSnapshot struct {
-	MinimumFreeIps           int64
-	MaximumFreeIps           int64
-	UpdatingIpsNotInUseCount int64
-	CachedNNC                v1alpha.NodeNetworkConfig
 }
 
 // Response describes generic response from CNS.
