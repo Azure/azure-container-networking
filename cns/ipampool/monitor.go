@@ -43,7 +43,6 @@ type Monitor struct {
 	store                 ipStateStore
 	demand                int64
 	request               int64
-	retryPatch            bool
 	demandSource          <-chan int
 	cssSource             <-chan v1alpha1.ClusterSubnetState
 	nncSource             <-chan v1alpha.NodeNetworkConfig
@@ -65,12 +64,12 @@ func NewMonitor(z *zap.Logger, store ipStateStore, nnccli nodeNetworkConfigSpecU
 	}
 }
 
-// Start runs the pool reconcile loop.
-// Start waits for the first NodeNetworkConfig from nncSource before it reconciles.
-// After initialization, Start reconciles on each source update or every 60 seconds.
+// Start begins the Monitor's pool reconcile loop.
+// On first run, it will block until a NodeNetworkConfig is received (through a call to Update()).
+// Subsequently, it will run run when Events happen or at least once per ReconcileDelay and attempt to re-reconcile the pool.
 func (pm *Monitor) Start(ctx context.Context) error {
 	pm.z.Debug("starting")
-	maxReconcileDelay := time.NewTicker(60 * time.Second)
+	maxReconcileDelay := time.NewTicker(60 * time.Second) //nolint:gomnd // 60 seconds
 	for {
 		// proceed when things happen:
 		select {
@@ -83,12 +82,9 @@ func (pm *Monitor) Start(ctx context.Context) error {
 			pm.scaler.exhausted = css.Status.Exhausted
 			pm.z.Info("exhaustion update", zap.Bool("exhausted", pm.scaler.exhausted))
 		case nnc := <-pm.nncSource: // received a new NodeNetworkConfig, extract the data from it and recalculate request
-			pm.scaler.max = min(nnc.Status.Scaler.MaxIPCount, DefaultMaxIPs)
-			if pm.scaler.max < 1 {
-				pm.scaler.max = DefaultMaxIPs
-			}
-			pm.scaler.batch = min(max(nnc.Status.Scaler.BatchSize, 1), pm.scaler.max)
-			pm.scaler.buffer = math.Abs(float64(nnc.Status.Scaler.RequestThresholdPercent)) / 100
+			pm.scaler.max = int64(math.Min(float64(nnc.Status.Scaler.MaxIPCount), DefaultMaxIPs))
+			pm.scaler.batch = int64(math.Min(math.Max(float64(nnc.Status.Scaler.BatchSize), 1), float64(pm.scaler.max)))
+			pm.scaler.buffer = math.Abs(float64(nnc.Status.Scaler.RequestThresholdPercent)) / 100 //nolint:gomnd // it's a percentage
 			pm.once.Do(func() {
 				pm.request = nnc.Spec.RequestedIPCount
 				close(pm.started) // close the init channel the first time we fully receive a NodeNetworkConfig.
@@ -127,29 +123,19 @@ func (pm *Monitor) reconcile(ctx context.Context) error {
 	target := calculateTargetIPCountOrMax(pm.demand, s.batch, s.max, s.buffer)
 	pm.z.Info("calculated new request", zap.Int64("demand", pm.demand), zap.Int64("batch", s.batch), zap.Int64("max", s.max), zap.Float64("buffer", s.buffer), zap.Int64("target", target))
 	delta := target - pm.request
-	if delta == 0 && !pm.retryPatch {
+	if delta == 0 {
 		pm.z.Info("NNC already at target IPs, no scaling required")
 		return nil
 	}
 	pm.z.Info("scaling pool", zap.Int64("delta", delta))
-	if delta < 0 {
-		if _, err := pm.store.MarkNIPsPendingRelease(int(-delta)); err != nil {
-			if !pm.retryPatch {
-				return errors.Wrapf(err, "failed to mark sufficient IPs as PendingRelease, wanted %d", -delta)
-			}
-			// Publish the existing reservations even if CNS cannot release more IPs yet.
-			pm.z.Warn("cannot reserve additional IPs for release", zap.Int64("count", -delta), zap.Error(err))
-			target = pm.request
-		}
-		// The store holds these IPs even if the patch fails. Do not reserve them again.
-		pm.request = target
+	// try to release -delta IPs. this is no-op if delta is negative.
+	if _, err := pm.store.MarkNIPsPendingRelease(int(-delta)); err != nil {
+		return errors.Wrapf(err, "failed to mark sufficient IPs as PendingRelease, wanted %d", pm.request-target)
 	}
 	spec := pm.buildNNCSpec(target)
 	if _, err := pm.nnccli.PatchSpec(ctx, &spec, fieldManager); err != nil {
-		pm.retryPatch = true
-		return errors.Wrap(err, "failed to patch NNC spec")
+		return errors.Wrap(err, "failed to UpdateSpec with NNC client")
 	}
-	pm.retryPatch = false
 	pm.request = target
 	pm.z.Info("scaled pool", zap.Int64("request", pm.request))
 	return nil
@@ -174,12 +160,12 @@ func (pm *Monitor) WithLegacyMetricsObserver(observer func(context.Context) erro
 }
 
 // calculateTargetIPCountOrMax calculates the target IP count request
-// using the scaling function and clamps the result at maxIPs.
-func calculateTargetIPCountOrMax(demand, batch, maxIPs int64, buffer float64) int64 {
+// using the scaling function and clamps the result at the max IPs.
+func calculateTargetIPCountOrMax(demand, batch, max int64, buffer float64) int64 {
 	targetRequest := calculateTargetIPCount(demand, batch, buffer)
-	if targetRequest > maxIPs {
-		// clamp request at maxIPs
-		targetRequest = maxIPs
+	if targetRequest > max {
+		// clamp request at the max IPs
+		targetRequest = max
 	}
 	return targetRequest
 }
