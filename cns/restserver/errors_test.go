@@ -36,3 +36,9 @@ func TestResponseCodeToError(t *testing.T) {
 		})
 	}
 }
+
+func TestCNSRESTErrorNilReceiver(t *testing.T) {
+	var err error = (*CNSRESTError)(nil)
+
+	assert.Equal(t, nilErrorString, err.Error())
+}
