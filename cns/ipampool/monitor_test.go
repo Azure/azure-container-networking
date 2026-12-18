@@ -171,15 +171,21 @@ func TestReconcileRetriesScaleDown(t *testing.T) {
 	// Only 11 of the 27 free IPs remain after the first reservation.
 	store.err = errors.New("not enough IPs for another batch")
 	require.ErrorIs(t, pm.reconcile(t.Context()), client.err)
+	require.Len(t, client.attempts, 2)
+	assert.Equal(t, first.RequestedIPCount, client.attempts[1].RequestedIPCount)
+	assert.ElementsMatch(t, first.IPsNotInUse, client.attempts[1].IPsNotInUse)
+
+	// The server can apply a patch even if the client never receives the response.
+	delete(store.pendingReleaseIPConfigs, first.IPsNotInUse[0])
 	client.err = nil
 	require.NoError(t, pm.reconcile(t.Context()))
 	require.NoError(t, pm.reconcile(t.Context()))
 	require.Len(t, client.attempts, 3)
-	assert.Equal(t, first, client.attempts[1])
-	assert.Equal(t, first, client.attempts[2])
+	assert.Equal(t, first.RequestedIPCount, client.req.RequestedIPCount)
+	assert.ElementsMatch(t, first.IPsNotInUse[1:], client.req.IPsNotInUse)
 }
 
-func TestReconcileAppliesNewDemandAfterRetry(t *testing.T) {
+func TestReconcileRetriesWithCurrentDemand(t *testing.T) {
 	t.Parallel()
 	client := &nncClientMock{err: errors.New("patch failed")}
 	pm := &Monitor{
@@ -194,10 +200,37 @@ func TestReconcileAppliesNewDemandAfterRetry(t *testing.T) {
 	pm.demand = 20
 	client.err = nil
 	require.NoError(t, pm.reconcile(t.Context()))
-	require.Len(t, client.attempts, 3)
-	assert.Equal(t, client.attempts[0], client.attempts[1])
+	require.Len(t, client.attempts, 2)
 	assert.Equal(t, int64(32), client.req.RequestedIPCount)
 	assert.ElementsMatch(t, client.attempts[0].IPsNotInUse, client.req.IPsNotInUse)
+}
+
+func TestReconcileRetriesWhenFurtherReleaseFails(t *testing.T) {
+	t.Parallel()
+	client := &nncClientMock{err: errors.New("patch failed")}
+	store := &ipStateStoreMock{}
+	pm := &Monitor{
+		z:       zap.NewNop(),
+		demand:  20,
+		request: 48,
+		scaler:  scaler{batch: 16, buffer: .5, max: 250},
+		nnccli:  client,
+		store:   store,
+	}
+	require.ErrorIs(t, pm.reconcile(t.Context()), client.err)
+
+	pm.demand = 5
+	client.err = nil
+	store.err = errors.New("not enough IPs for another batch")
+	require.NoError(t, pm.reconcile(t.Context()))
+	require.Len(t, client.attempts, 2)
+	assert.Equal(t, int64(32), client.req.RequestedIPCount)
+	assert.ElementsMatch(t, client.attempts[0].IPsNotInUse, client.req.IPsNotInUse)
+
+	store.err = nil
+	require.NoError(t, pm.reconcile(t.Context()))
+	assert.Equal(t, int64(16), client.req.RequestedIPCount)
+	assert.Len(t, client.req.IPsNotInUse, 32)
 }
 
 func TestReconcile(t *testing.T) {
