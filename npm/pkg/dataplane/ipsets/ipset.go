@@ -3,6 +3,7 @@ package ipsets
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/Azure/azure-container-networking/log"
 	"github.com/Azure/azure-container-networking/npm/metrics"
@@ -207,9 +208,10 @@ type IPSet struct {
 	HashedName string
 	// SetProperties embedding set properties
 	SetProperties
-	// IpPodKey is used for setMaps to store Ips and ports as keys
-	// and podKey as value
+	// IPPodKey has one entry per kernel member, with its smallest pod key.
 	IPPodKey map[string]string
+	// Only shared members need additional owners, sorted by pod key.
+	additionalIPPodKeys map[string][]string
 	// This is used for listMaps to store child IP Sets
 	MemberIPSets map[string]*IPSet
 	// Using a map to emulate set and value as struct{} for
@@ -251,6 +253,75 @@ func NewIPSet(setMetadata *IPSetMetadata) *IPSet {
 		set.MemberIPSets = make(map[string]*IPSet)
 	}
 	return set
+}
+
+// addPodOwner reports whether the member is new, not just the owner.
+func (set *IPSet) addPodOwner(member, podKey string) bool {
+	first, ok := set.IPPodKey[member]
+	if !ok {
+		set.IPPodKey[member] = podKey
+		return true
+	}
+	if first == podKey {
+		return false
+	}
+	if podKey < first {
+		set.IPPodKey[member], podKey = podKey, first
+	}
+	if set.additionalIPPodKeys == nil {
+		set.additionalIPPodKeys = make(map[string][]string)
+	}
+	others := set.additionalIPPodKeys[member]
+	if i, found := slices.BinarySearch(others, podKey); !found {
+		set.additionalIPPodKeys[member] = slices.Insert(others, i, podKey)
+	}
+	return false
+}
+
+// removePodOwner reports whether the last owner released the member.
+func (set *IPSet) removePodOwner(member, podKey string) bool {
+	first, ok := set.IPPodKey[member]
+	if !ok {
+		return false
+	}
+	others := set.additionalIPPodKeys[member]
+	if first == podKey {
+		if len(others) == 0 {
+			delete(set.IPPodKey, member)
+			return true
+		}
+		set.IPPodKey[member] = others[0]
+		others = slices.Delete(others, 0, 1)
+	} else {
+		i, found := slices.BinarySearch(others, podKey)
+		if !found {
+			return false
+		}
+		others = slices.Delete(others, i, i+1)
+	}
+	if len(others) > 0 {
+		set.additionalIPPodKeys[member] = others
+	} else {
+		delete(set.additionalIPPodKeys, member)
+		if len(set.additionalIPPodKeys) == 0 {
+			set.additionalIPPodKeys = nil
+		}
+	}
+	return false
+}
+
+// PodOwners yields owners in pod key order within each member. Do not mutate the set during iteration.
+func (set *IPSet) PodOwners(yield func(member, podKey string) bool) {
+	for member, first := range set.IPPodKey {
+		if !yield(member, first) {
+			return
+		}
+		for _, key := range set.additionalIPPodKeys[member] {
+			if !yield(member, key) {
+				return
+			}
+		}
+	}
 }
 
 // GetSetMetadata returns set metadata with unprefixed original name and SetType

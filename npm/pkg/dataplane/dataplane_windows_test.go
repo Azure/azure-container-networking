@@ -9,6 +9,7 @@ import (
 	"github.com/Azure/azure-container-networking/common"
 	"github.com/Azure/azure-container-networking/npm/metrics"
 	"github.com/Azure/azure-container-networking/npm/pkg/dataplane/ipsets"
+	"github.com/Azure/azure-container-networking/npm/pkg/dataplane/policies"
 	dptestutils "github.com/Azure/azure-container-networking/npm/pkg/dataplane/testutils"
 	"github.com/Microsoft/hcsshim/hcn"
 	"github.com/google/go-cmp/cmp"
@@ -67,6 +68,33 @@ func TestBasics(t *testing.T) {
 
 func TestPodEndpointAssignment(t *testing.T) {
 	testSerialCases(t, updatePodTests(), 0)
+}
+
+func TestSharedIPLocalEndpoint(t *testing.T) {
+	const ip = "10.224.0.23"
+	metrics.InitializeAll()
+	dp := &DataPlane{
+		ipsetMgr:      ipsets.NewIPSetManager(&ipsets.IPSetManagerCfg{IPSetMode: ipsets.ApplyOnNeed}, common.NewMockIOShim(nil)),
+		endpointCache: newEndpointCache(),
+	}
+	ep := &npmEndpoint{ip: ip, id: "local", podKey: unspecifiedPodKey, netPolReference: make(map[string]struct{})}
+	dp.endpointCache.cache[ip] = ep
+	policy := &policies.NPMNetworkPolicy{PolicyKey: "ns/policy", PodSelectorIPSets: []*ipsets.TranslatedIPSet{setPodKey1}}
+	sets := []*ipsets.IPSetMetadata{setPodKey1.Metadata}
+	local := newUpdateNPMPod(NewPodMetadata("ns/z", ip+"/32", "local"))
+	local.updateIPSetsToAdd(sets)
+	require.NoError(t, dp.ipsetMgr.AddToSets(sets, local.PodIP, local.PodKey))
+	require.NoError(t, dp.updatePod(local))
+	require.Equal(t, local.PodKey, ep.podKey)
+	require.NoError(t, dp.ipsetMgr.AddToSets(sets, ip, "ns/a"))
+	endpoints, err := dp.getEndpointsToApplyPolicies([]*policies.NPMNetworkPolicy{policy})
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{ip: ep.id}, endpoints)
+
+	require.NoError(t, dp.ipsetMgr.RemoveFromSets(sets, ip, ep.podKey))
+	endpoints, err = dp.getEndpointsToApplyPolicies([]*policies.NPMNetworkPolicy{policy})
+	require.NoError(t, err)
+	require.Empty(t, endpoints)
 }
 
 func TestCapzCalico(t *testing.T) {

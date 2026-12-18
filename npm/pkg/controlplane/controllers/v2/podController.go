@@ -5,6 +5,7 @@ package controllers
 import (
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"reflect"
 	"sync"
 	"time"
@@ -35,9 +36,14 @@ const (
 
 	addEvent    string = "ADD"
 	updateEvent string = "UPDATE"
+
+	podIPIndexName = "podIP"
 )
 
-var kubeAllNamespaces = &ipsets.IPSetMetadata{Name: util.KubeAllNamespacesFlag, Type: ipsets.KeyLabelOfNamespace}
+var (
+	kubeAllNamespaces      = &ipsets.IPSetMetadata{Name: util.KubeAllNamespacesFlag, Type: ipsets.KeyLabelOfNamespace}
+	errUnexpectedPodObject = errors.New("controllers: unexpected pod informer object")
+)
 
 type PodController struct {
 	podLister corelisters.PodLister
@@ -46,24 +52,40 @@ type PodController struct {
 	podMap    map[string]*common.NpmPod // Key is <nsname>/<podname>
 	sync.RWMutex
 	npmNamespaceCache *NpmNamespaceCache
+
+	podIndexer        cache.Indexer
+	ipOwnerMap        map[netip.Addr]string
+	ipConflictWaiters map[netip.Addr]map[string]struct{}
+	podConflictIP     map[string]netip.Addr
 }
 
 func NewPodController(podInformer coreinformer.PodInformer, dp dataplane.GenericDataplane, npmNamespaceCache *NpmNamespaceCache) *PodController {
+	informer := podInformer.Informer()
+	indexer := informer.GetIndexer()
+	if _, exists := indexer.GetIndexers()[podIPIndexName]; !exists {
+		// The controller cannot safely choose an owner without the initial informer snapshot.
+		utilruntime.Must(informer.AddIndexers(cache.Indexers{podIPIndexName: podIPIndexFunc}))
+	}
 	podController := &PodController{
 		podLister:         podInformer.Lister(),
+		podIndexer:        indexer,
 		workqueue:         workqueue.NewNamedRateLimitingQueue(workqueue.DefaultControllerRateLimiter(), "Pods"),
 		dp:                dp,
 		podMap:            make(map[string]*common.NpmPod),
+		ipOwnerMap:        make(map[netip.Addr]string),
+		ipConflictWaiters: make(map[netip.Addr]map[string]struct{}),
+		podConflictIP:     make(map[string]netip.Addr),
 		npmNamespaceCache: npmNamespaceCache,
 	}
 
-	podInformer.Informer().AddEventHandler(
+	_, err := informer.AddEventHandler(
 		cache.ResourceEventHandlerFuncs{
 			AddFunc:    podController.addPod,
 			UpdateFunc: podController.updatePod,
 			DeleteFunc: podController.deletePod,
 		},
 	)
+	utilruntime.Must(err)
 	return podController
 }
 
@@ -94,12 +116,7 @@ func (c *PodController) needSync(eventType string, obj interface{}) (string, boo
 		return key, needSync
 	}
 
-	// should enqueue updates for Pods with an empty IP if they are also Running
-	if !hasValidPodIP(podObj) && (eventType == addEvent || podObj.Status.Phase != corev1.PodRunning) {
-		return key, needSync
-	}
-
-	if isHostNetworkPod(podObj) {
+	if !isScheduledPod(podObj) || isHostNetworkPod(podObj) || !hasValidPodIP(podObj) {
 		return key, needSync
 	}
 
@@ -132,23 +149,21 @@ func (c *PodController) addPod(obj interface{}) {
 }
 
 func (c *PodController) updatePod(old, newp interface{}) {
-	key, needSync := c.needSync(updateEvent, newp)
-	if !needSync {
+	oldPod, oldOK := old.(*corev1.Pod)
+	newPod, newOK := newp.(*corev1.Pod)
+	if oldOK && newOK && oldPod.ResourceVersion == newPod.ResourceVersion {
+		// Periodic resync sends updates for all known pods.
 		return
 	}
 
-	// needSync checked validation of casting newPod.
-	newPod, _ := newp.(*corev1.Pod)
-	oldPod, ok := old.(*corev1.Pod)
-	if ok {
-		if oldPod.ResourceVersion == newPod.ResourceVersion {
-			// Periodic resync will send update events for all known pods.
-			// Two different versions of the same pods will always have different RVs.
-			return
-		}
+	key, enqueue := c.needSync(updateEvent, newp)
+	if !enqueue && oldOK && newOK {
+		// A previously eligible pod may have an old membership or a pending claim to release.
+		key, enqueue = c.needSync(updateEvent, oldPod)
 	}
-
-	c.workqueue.Add(key)
+	if enqueue {
+		c.workqueue.Add(key)
+	}
 }
 
 func (c *PodController) deletePod(obj interface{}) {
@@ -172,7 +187,7 @@ func (c *PodController) deletePod(obj interface{}) {
 
 	// TODO: Refactor non-error/warning klogs with Zap and set the following logs to "debug" level
 	// klog.Infof("[POD DELETE EVENT] for %s in %s", podObj.Name, podObj.Namespace)
-	if isHostNetworkPod(podObj) {
+	if !isScheduledPod(podObj) || isHostNetworkPod(podObj) {
 		return
 	}
 
@@ -255,15 +270,15 @@ func (c *PodController) syncPod(key string) error {
 	// timer for recording execution times
 	timer := metrics.StartNewTimer()
 
-	// Convert the namespace/name string into a distinct namespace and name
-	namespace, name, err := cache.SplitMetaNamespaceKey(key)
+	// The queue already contains the informer's key. Avoid splitting and rebuilding it on each sync.
+	obj, exists, err := c.podIndexer.GetByKey(key)
 	if err != nil {
-		utilruntime.HandleError(fmt.Errorf("failed to split meta namespace key %s with err %w", key, err))
-		return nil //nolint HandleError  is used instead of returning error to caller
+		return fmt.Errorf("getting pod %s: %w", key, err)
 	}
-
-	// Get the Pod resource with this namespace/name
-	pod, err := c.podLister.Pods(namespace).Get(name)
+	pod, ok := obj.(*corev1.Pod)
+	if exists && !ok {
+		return fmt.Errorf("%w for %s: %T", errUnexpectedPodObject, key, obj)
+	}
 
 	// apply dataplane and record exec time after syncing
 	operationKind := metrics.NoOp
@@ -297,44 +312,28 @@ func (c *PodController) syncPod(key string) error {
 	c.Lock()
 	defer c.Unlock()
 
-	if err != nil {
-		if apierrors.IsNotFound(err) {
-			klog.Infof("pod %s not found, may be it is deleted", key)
-
-			if _, ok := c.podMap[key]; ok {
-				// record time to delete pod if it exists (can't call within cleanUpDeletedPod because this can be called by a pod update)
-				operationKind = metrics.DeleteOp
-			}
-
-			// cleanUpDeletedPod will check if the pod exists in cache, if it does then proceeds with deletion
-			// if it does not exists, then event will be no-op
-			err = c.cleanUpDeletedPod(key)
-			if err != nil {
-				// need to retry this cleaning-up process
-				return fmt.Errorf("error: %w when pod is not found", err)
-			}
-			return err
-		}
-
-		return err
-	}
-
-	// If this pod is completely in terminated states (which means pod is gracefully shutdown),
-	// NPM starts clean-up the lastly applied states even in update events.
-	// This proactive clean-up helps to miss stale pod object in case delete event is missed.
-	if isCompletePod(pod) {
+	if !exists || !isScheduledPod(pod) || isHostNetworkPod(pod) || isCompletePod(pod) {
 		if _, ok := c.podMap[key]; ok {
 			// record time to delete pod if it exists (can't call within cleanUpDeletedPod because this can be called by a pod update)
 			operationKind = metrics.DeleteOp
 		}
 		if err = c.cleanUpDeletedPod(key); err != nil {
-			return fmt.Errorf("error: %w when when pod is in completed state", err)
+			return fmt.Errorf("cleaning up pod %s: %w", key, err)
 		}
 		return nil
 	}
 
+	if ip, waiting := c.podConflictIP[key]; waiting && ip.String() != pod.Status.PodIP {
+		c.clearConflictWaiter(key)
+	}
 	cachedNpmPod, npmPodExists := c.podMap[key]
 	if npmPodExists {
+		// DeletionTimestamp is not part of NoUpdate. CNI can reuse the IP during the grace period.
+		if pod.DeletionTimestamp != nil {
+			if cachedIP, ok := parsePodIPv4(cachedNpmPod.PodIP); ok {
+				c.requeueConflictWaiters(cachedIP)
+			}
+		}
 		// if pod does not have different states against lastly applied states stored in cachedNpmPod,
 		// podController does not need to reconcile this update.
 		// in this updatePod event, newPod was updated with states which PodController does not need to reconcile.
@@ -343,7 +342,7 @@ func (c *PodController) syncPod(key string) error {
 		}
 	}
 
-	operationKind, err = c.syncAddAndUpdatePod(pod)
+	operationKind, err = c.syncAddAndUpdatePod(key, pod)
 	if err != nil {
 		return fmt.Errorf("failed to sync pod due to %w", err)
 	}
@@ -351,24 +350,38 @@ func (c *PodController) syncPod(key string) error {
 	return nil
 }
 
-func (c *PodController) syncAddedPod(podObj *corev1.Pod) error {
-	// TODO: Refactor non-error/warning klogs with Zap and set the following logs to "debug" level
-	// klog.Infof("POD CREATING: [%s/%s/%s/%s/%+v/%s]", string(podObj.GetUID()), podObj.Namespace,
-	// 	podObj.Name, podObj.Spec.NodeName, podObj.Labels, podObj.Status.PodIP)
-
-	if !util.IsIPV4(podObj.Status.PodIP) {
-		msg := fmt.Sprintf("[syncAddedPod] warning: ADD POD  [%s/%s/%s/%+v] ignored as the PodIP is not valid ipv4 address. ip: [%s]", podObj.Namespace,
-			podObj.Name, podObj.Spec.NodeName, podObj.Labels, podObj.Status.PodIP)
-		metrics.SendLog(util.PodID, msg, metrics.PrintLog)
-		// return nil so that we don't requeue.
-		// Wait until an update event comes from API Server where the IP is valid e.g. if the IP is empty.
-		// There may be latency in receiving the update event versus retrying on our own,
-		// but this prevents us from retrying indefinitely for pods stuck in Running state with no IP as seen in AKS Windows Server '22.
+func (c *PodController) ensureNamespaceInCache(namespace string) error {
+	c.npmNamespaceCache.Lock()
+	defer c.npmNamespaceCache.Unlock()
+	if _, exists := c.npmNamespaceCache.NsMap[namespace]; exists {
 		return nil
 	}
+	sets := []*ipsets.IPSetMetadata{ipsets.NewIPSetMetadata(namespace, ipsets.Namespace)}
+	if err := c.dp.AddToLists([]*ipsets.IPSetMetadata{kubeAllNamespaces}, sets); err != nil {
+		return fmt.Errorf("adding %s to all-namespace ipset list: %w", namespace, err)
+	}
+	c.npmNamespaceCache.NsMap[namespace] = common.NewNs(namespace)
+	return nil
+}
 
-	var err error
-	podKey, _ := cache.MetaNamespaceKeyFunc(podObj)
+func (c *PodController) syncAddedPod(podKey string, podObj *corev1.Pod) (metrics.OperationKind, error) {
+	if !isScheduledPod(podObj) || isHostNetworkPod(podObj) || isCompletePod(podObj) {
+		c.clearConflictWaiter(podKey)
+		return metrics.NoOp, nil
+	}
+	podIP, valid := parsePodIPv4(podObj.Status.PodIP)
+	if !valid {
+		// Wait for a valid status update rather than retrying a running pod with no IP.
+		c.clearConflictWaiter(podKey)
+		return metrics.NoOp, nil
+	}
+	canOwn, err := c.resolveIPOwnership(podKey, podObj, podIP)
+	if err != nil || !canOwn {
+		return metrics.NoOp, err
+	}
+	if nsErr := c.ensureNamespaceInCache(podObj.Namespace); nsErr != nil {
+		return metrics.CreateOp, nsErr
+	}
 
 	podMetadata := dataplane.NewPodMetadata(podKey, podObj.Status.PodIP, podObj.Spec.NodeName)
 
@@ -378,12 +391,14 @@ func (c *PodController) syncAddedPod(podObj *corev1.Pod) error {
 	// TODO: Refactor non-error/warning klogs with Zap and set the following logs to "debug" level
 	// klog.Infof("Adding pod %s (ip : %s) to ipset %s", podKey, podObj.Status.PodIP, podObj.Namespace)
 	if err = c.dp.AddToSets(namespaceSet, podMetadata); err != nil {
-		return fmt.Errorf("[syncAddedPod] Error: failed to add pod to namespace ipset with err: %w", err)
+		return metrics.CreateOp, fmt.Errorf("adding pod to namespace ipset: %w", err)
 	}
 
-	// Create npmPod and add it to the podMap
+	// Reserve the IP with the first membership, even if later label or port updates need a retry.
 	npmPodObj := common.NewNpmPod(podObj)
 	c.podMap[podKey] = npmPodObj
+	c.ipOwnerMap[podIP] = podKey
+	c.clearConflictWaiter(podKey)
 	metrics.AddPod()
 
 	// Get lists of podLabelKey and podLabelKey + podLavelValue ,and then start adding them to ipsets.
@@ -398,52 +413,29 @@ func (c *PodController) syncAddedPod(podObj *corev1.Pod) error {
 		// klog.Infof("Creating ipsets %+v and %+v if they do not exist", targetSetKey, targetSetKeyValue)
 		// klog.Infof("Adding pod %s (ip : %s) to ipset %s and %s", podKey, npmPodObj.PodIP, labelKey, labelKeyValue)
 		if err = c.dp.AddToSets(allSets, podMetadata); err != nil {
-			return fmt.Errorf("[syncAddedPod] Error: failed to add pod to label ipset with err: %w", err)
+			return metrics.CreateOp, fmt.Errorf("adding pod to label ipset: %w", err)
 		}
-		npmPodObj.AppendLabels(map[string]string{labelKey: labelVal}, common.AppendToExistingLabels)
+		npmPodObj.Labels[labelKey] = labelVal
 	}
 
 	// Add pod's named ports from its ipset.
 	// TODO: Refactor non-error/warning klogs with Zap and set the following logs to "debug" level
 	// klog.Infof("Adding named port ipsets")
 	containerPorts := common.GetContainerPortList(podObj)
-	if err = c.manageNamedPortIpsets(containerPorts, podKey, npmPodObj.PodIP, podObj.Spec.NodeName, addNamedPort); err != nil {
-		return fmt.Errorf("[syncAddedPod] Error: failed to add pod to named port ipset with err: %w", err)
+	npmPodObj.ContainerPorts, err = c.manageNamedPortIpsets(containerPorts, podKey, npmPodObj.PodIP, podObj.Spec.NodeName, addNamedPort)
+	if err != nil {
+		return metrics.CreateOp, fmt.Errorf("adding pod to named port ipset: %w", err)
 	}
-	npmPodObj.AppendContainerPorts(podObj)
 
-	return nil
+	return metrics.CreateOp, nil
 }
 
 // syncAddAndUpdatePod handles updating pod ip in its label's ipset.
-func (c *PodController) syncAddAndUpdatePod(newPodObj *corev1.Pod) (metrics.OperationKind, error) {
+func (c *PodController) syncAddAndUpdatePod(podKey string, newPodObj *corev1.Pod) (metrics.OperationKind, error) {
 	var err error
-	podKey, _ := cache.MetaNamespaceKeyFunc(newPodObj)
-
-	// lock before using nsMap since nsMap is shared with namespace controller
-	c.npmNamespaceCache.Lock()
-	if _, exists := c.npmNamespaceCache.NsMap[newPodObj.Namespace]; !exists {
-		// Create ipset related to namespace which this pod belong to if it does not exist.
-
-		toBeAdded := []*ipsets.IPSetMetadata{ipsets.NewIPSetMetadata(newPodObj.Namespace, ipsets.Namespace)}
-		if err = c.dp.AddToLists([]*ipsets.IPSetMetadata{kubeAllNamespaces}, toBeAdded); err != nil {
-			c.npmNamespaceCache.Unlock()
-			// since the namespace doesn't exist, this must be a pod create event, so we'll return metrics.CreateOp
-			return metrics.CreateOp, fmt.Errorf("[syncAddAndUpdatePod] Error: failed to add %s to all-namespace ipset list with err: %w", newPodObj.Namespace, err)
-		}
-
-		// Add namespace object into NsMap cache only when two ipset operations are successful.
-		npmNs := common.NewNs(newPodObj.Namespace)
-		c.npmNamespaceCache.NsMap[newPodObj.Namespace] = npmNs
-	}
-	c.npmNamespaceCache.Unlock()
-
 	cachedNpmPod, exists := c.podMap[podKey]
-	// TODO: Refactor non-error/warning klogs with Zap and set the following logs to "debug" level
-	// klog.Infof("[syncAddAndUpdatePod] updating Pod with key %s", podKey)
-	// No cached npmPod exists. start adding the pod in a cache
 	if !exists {
-		return metrics.CreateOp, c.syncAddedPod(newPodObj)
+		return c.syncAddedPod(podKey, newPodObj)
 	}
 	// now we know this is an update event, and we'll return metrics.UpdateOp
 
@@ -468,7 +460,12 @@ func (c *PodController) syncAddAndUpdatePod(newPodObj *corev1.Pod) (metrics.Oper
 
 		// TODO: Refactor non-error/warning klogs with Zap and set the following logs to "debug" level
 		// klog.Infof("Adding back Pod with key:%s after IP Mistmatch", podKey)
-		return metrics.UpdateOp, c.syncAddedPod(newPodObj)
+		_, err = c.syncAddedPod(podKey, newPodObj)
+		return metrics.UpdateOp, err
+	}
+
+	if nsErr := c.ensureNamespaceInCache(newPodObj.Namespace); nsErr != nil {
+		return metrics.UpdateOp, nsErr
 	}
 
 	// Dealing with #1 pod update event, the IP addresses of cached npmPod and newPodObj are same
@@ -538,18 +535,16 @@ func (c *PodController) syncAddAndUpdatePod(newPodObj *corev1.Pod) (metrics.Oper
 	newPodPorts := common.GetContainerPortList(newPodObj)
 	if !reflect.DeepEqual(cachedNpmPod.ContainerPorts, newPodPorts) {
 		// Delete cached pod's named ports from its ipset.
-		if err = c.manageNamedPortIpsets(
+		if _, err = c.manageNamedPortIpsets(
 			cachedNpmPod.ContainerPorts, podKey, cachedNpmPod.PodIP, "", deleteNamedPort); err != nil {
 			return metrics.UpdateOp, fmt.Errorf("[syncAddAndUpdatePod] Error: failed to delete pod from named port ipset with err: %w", err)
 		}
-		// Since portList ipset deletion is successful, NPM can remove cachedContainerPorts
-		cachedNpmPod.RemoveContainerPorts()
 
 		// Add new pod's named ports from its ipset.
-		if err = c.manageNamedPortIpsets(newPodPorts, podKey, newPodObj.Status.PodIP, newPodObj.Spec.NodeName, addNamedPort); err != nil {
+		cachedNpmPod.ContainerPorts, err = c.manageNamedPortIpsets(newPodPorts, podKey, newPodObj.Status.PodIP, newPodObj.Spec.NodeName, addNamedPort)
+		if err != nil {
 			return metrics.UpdateOp, fmt.Errorf("[syncAddAndUpdatePod] Error: failed to add pod to named port ipset with err: %w", err)
 		}
-		cachedNpmPod.AppendContainerPorts(newPodObj)
 	}
 	cachedNpmPod.UpdateNpmPodAttributes(newPodObj)
 
@@ -558,6 +553,11 @@ func (c *PodController) syncAddAndUpdatePod(newPodObj *corev1.Pod) (metrics.Oper
 
 // cleanUpDeletedPod cleans up all ipset associated with this pod
 func (c *PodController) cleanUpDeletedPod(cachedNpmPodKey string) error {
+	return c.cleanUpPod(cachedNpmPodKey, true)
+}
+
+func (c *PodController) cleanUpPod(cachedNpmPodKey string, notifyWaiters bool) error {
+	c.clearConflictWaiter(cachedNpmPodKey)
 	// TODO: Refactor non-error/warning klogs with Zap and set the following logs to "debug" level
 	// klog.Infof("[cleanUpDeletedPod] deleting Pod with key %s", cachedNpmPodKey)
 	// If cached npmPod does not exist, return nil
@@ -593,26 +593,132 @@ func (c *PodController) cleanUpDeletedPod(cachedNpmPodKey string) error {
 	}
 
 	// Delete pod's named ports from its ipset. Need to pass true in the manageNamedPortIpsets function call
-	if err = c.manageNamedPortIpsets(
+	if _, err = c.manageNamedPortIpsets(
 		cachedNpmPod.ContainerPorts, cachedNpmPodKey, cachedNpmPod.PodIP, "", deleteNamedPort); err != nil {
 		return fmt.Errorf("[cleanUpDeletedPod] Error: failed to delete pod from named port ipset with err: %w", err)
 	}
 
 	metrics.RemovePod()
 	delete(c.podMap, cachedNpmPodKey)
+	if ip, valid := parsePodIPv4(cachedNpmPod.PodIP); valid && c.ipOwnerMap[ip] == cachedNpmPodKey {
+		delete(c.ipOwnerMap, ip)
+		if notifyWaiters {
+			c.requeueConflictWaiters(ip)
+		}
+	}
 	return nil
 }
 
-// manageNamedPortIpsets helps with adding or deleting Pod namedPort IPsets.
-func (c *PodController) manageNamedPortIpsets(portList []corev1.ContainerPort, podKey,
-	podIP, nodeName string, namedPortOperation NamedPortOperation) error {
+// A live owner is sticky. Consult the informer when it may have released its IP
+// before its own update or delete reached the workqueue.
+func (c *PodController) resolveIPOwnership(podKey string, podObj *corev1.Pod, podIP netip.Addr) (bool, error) {
+	ownerKey, owned := c.ipOwnerMap[podIP]
+	if owned && ownerKey != podKey {
+		ns, name, err := cache.SplitMetaNamespaceKey(ownerKey)
+		if err != nil {
+			return false, fmt.Errorf("splitting IP owner key %q: %w", ownerKey, err)
+		}
+		ownerPod, err := c.podLister.Pods(ns).Get(name)
+		if err != nil && !apierrors.IsNotFound(err) {
+			return false, fmt.Errorf("getting IP owner %s: %w", ownerKey, err)
+		}
+		if apierrors.IsNotFound(err) || !isActivePodWithIP(ownerPod, podIP) ||
+			(ownerPod.DeletionTimestamp != nil && podObj.DeletionTimestamp == nil) {
+			if err := c.cleanUpPod(ownerKey, false); err != nil {
+				return false, fmt.Errorf("cleaning up previous owner %s of %s: %w", ownerKey, podIP, err)
+			}
+			owned = false
+		}
+	}
+
+	if !owned {
+		winner, err := c.findPreferredIPOwner(podKey, podObj, podIP)
+		if err != nil {
+			return false, err
+		}
+		ownerKey = winner
+		// Until the first membership succeeds, the winner can disappear without a podMap entry.
+		if winner != podKey || len(c.ipConflictWaiters[podIP]) != 0 {
+			c.addConflictWaiter(podIP, winner)
+		}
+		if winner != podKey {
+			c.workqueue.Add(winner)
+		}
+	}
+	if ownerKey == podKey {
+		return true, nil
+	}
+	if c.addConflictWaiter(podIP, podKey) {
+		klog.Warningf("ignoring pod %s claiming IP %s owned by %s", podKey, podIP, ownerKey)
+	}
+	return false, nil
+}
+
+func (c *PodController) findPreferredIPOwner(podKey string, pod *corev1.Pod, ip netip.Addr) (string, error) {
+	objects, err := c.podIndexer.ByIndex(podIPIndexName, pod.Status.PodIP)
+	if err != nil {
+		return "", fmt.Errorf("looking up pods for IP %s: %w", ip, err)
+	}
+	winner, winnerKey := pod, podKey
+	for _, obj := range objects {
+		candidate, ok := obj.(*corev1.Pod)
+		if !ok || candidate == pod || !isActivePodWithIP(candidate, ip) {
+			continue
+		}
+		key := cache.MetaObjectToName(candidate).String()
+		if key != podKey && isPreferredIPOwner(candidate, winner, key, winnerKey) {
+			winner, winnerKey = candidate, key
+		}
+	}
+	return winnerKey, nil
+}
+
+func (c *PodController) addConflictWaiter(ip netip.Addr, key string) bool {
+	if c.podConflictIP[key] == ip {
+		return false
+	}
+	c.clearConflictWaiter(key)
+	if c.ipConflictWaiters[ip] == nil {
+		c.ipConflictWaiters[ip] = make(map[string]struct{})
+	}
+	c.ipConflictWaiters[ip][key] = struct{}{}
+	c.podConflictIP[key] = ip
+	return true
+}
+
+func (c *PodController) clearConflictWaiter(key string) {
+	ip, exists := c.podConflictIP[key]
+	if !exists {
+		return
+	}
+	delete(c.podConflictIP, key)
+	delete(c.ipConflictWaiters[ip], key)
+	if len(c.ipConflictWaiters[ip]) == 0 {
+		delete(c.ipConflictWaiters, ip)
+	} else if _, owned := c.ipOwnerMap[ip]; !owned {
+		c.requeueConflictWaiters(ip)
+	}
+}
+
+func (c *PodController) requeueConflictWaiters(ip netip.Addr) {
+	for key := range c.ipConflictWaiters[ip] {
+		delete(c.podConflictIP, key)
+		c.workqueue.Add(key)
+	}
+	delete(c.ipConflictWaiters, ip)
+}
+
+// Return the applied prefix so cleanup can remove earlier ports if a later addition fails.
+func (c *PodController) manageNamedPortIpsets(
+	portList []corev1.ContainerPort, podKey, podIP, nodeName string, namedPortOperation NamedPortOperation,
+) ([]corev1.ContainerPort, error) {
 	if util.IsWindowsDP() {
 		// NOTE: if we support namedport operations, need to be careful of implications of including the node name in the pod metadata below
 		// since we say the node name is "" in cleanUpDeletedPod
 		klog.Warningf("Windows Dataplane does not support NamedPort operations. Operation: %s portList is %+v", namedPortOperation, portList)
-		return nil
+		return portList, nil
 	}
-	for _, port := range portList {
+	for i, port := range portList {
 		// TODO: Refactor non-error/warning klogs with Zap and set the following logs to "debug" level
 		// klog.Infof("port is %+v", port)
 		if port.Name == "" {
@@ -633,16 +739,16 @@ func (c *PodController) manageNamedPortIpsets(portList []corev1.ContainerPort, p
 		switch namedPortOperation {
 		case deleteNamedPort:
 			if err := c.dp.RemoveFromSets([]*ipsets.IPSetMetadata{ipsets.NewIPSetMetadata(port.Name, ipsets.NamedPorts)}, podMetadata); err != nil {
-				return fmt.Errorf("failed to remove from set when deleting named port with err %w", err)
+				return portList[:i], fmt.Errorf("removing named port: %w", err)
 			}
 		case addNamedPort:
 			if err := c.dp.AddToSets([]*ipsets.IPSetMetadata{ipsets.NewIPSetMetadata(port.Name, ipsets.NamedPorts)}, podMetadata); err != nil {
-				return fmt.Errorf("failed to add to set when deleting named port with err %w", err)
+				return portList[:i], fmt.Errorf("adding named port: %w", err)
 			}
 		}
 	}
 
-	return nil
+	return portList, nil
 }
 
 // isCompletePod evaluates whether this pod is completely in terminated states,
@@ -666,9 +772,45 @@ func isCompletePod(podObj *corev1.Pod) bool {
 }
 
 func hasValidPodIP(podObj *corev1.Pod) bool {
-	return len(podObj.Status.PodIP) > 0
+	_, ok := parsePodIPv4(podObj.Status.PodIP)
+	return ok
 }
 
 func isHostNetworkPod(podObj *corev1.Pod) bool {
 	return podObj.Spec.HostNetwork
+}
+
+func isScheduledPod(pod *corev1.Pod) bool {
+	return pod != nil && pod.Spec.NodeName != ""
+}
+
+func parsePodIPv4(ip string) (netip.Addr, bool) {
+	addr, err := netip.ParseAddr(ip)
+	return addr, err == nil && addr.Is4() && addr.String() == ip
+}
+
+func podIPIndexFunc(obj any) ([]string, error) {
+	pod, ok := obj.(*corev1.Pod)
+	if !ok || !isScheduledPod(pod) || isHostNetworkPod(pod) || isCompletePod(pod) || !hasValidPodIP(pod) {
+		return nil, nil
+	}
+	return []string{pod.Status.PodIP}, nil
+}
+
+func isActivePodWithIP(pod *corev1.Pod, ip netip.Addr) bool {
+	if !isScheduledPod(pod) || isHostNetworkPod(pod) || isCompletePod(pod) {
+		return false
+	}
+	addr, ok := parsePodIPv4(pod.Status.PodIP)
+	return ok && addr == ip
+}
+
+func isPreferredIPOwner(candidate, current *corev1.Pod, candidateKey, currentKey string) bool {
+	if (candidate.DeletionTimestamp != nil) != (current.DeletionTimestamp != nil) {
+		return candidate.DeletionTimestamp == nil
+	}
+	if !candidate.CreationTimestamp.Equal(&current.CreationTimestamp) {
+		return candidate.CreationTimestamp.Before(&current.CreationTimestamp)
+	}
+	return candidateKey < currentKey
 }
