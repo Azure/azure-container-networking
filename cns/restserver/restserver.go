@@ -33,9 +33,6 @@ import (
 // All helper/utility functions - util.go
 // Constants - const.go
 
-// Named Lock for accessing different states in httpRestServiceState
-var namedLock = acn.InitNamedLock()
-
 type interfaceGetter interface {
 	GetInterfaces(ctx context.Context) (*wireserver.GetInterfacesResult, error)
 }
@@ -129,6 +126,9 @@ type HTTPRestService struct {
 	// last NMAgent NC version list, reused by VFP pending retries. Guarded by the service lock.
 	ncVersionList   nma.NCVersionList
 	ncVersionListAt time.Time
+
+	// ncLock serializes creates of the same NC, so stale HNS cleanup never sees an NC as new while another request saves it.
+	ncLock acn.NamedLock
 }
 
 type CNIConflistGenerator interface {
