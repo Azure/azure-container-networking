@@ -574,6 +574,6 @@ func startPodDeleteWatcher(ctx context.Context, z *zap.Logger, cnsconfig *config
 				return errors.Wrap(err, "failed to start fsnotify watcher, will retry")
 			}
 			return nil
-		}, retry.DelayType(retry.BackOffDelay), retry.UntilSucceeded(), retry.Context(ctx))
+		}, retry.DelayType(retry.BackOffDelay), retry.MaxDelay(2*time.Minute), retry.UntilSucceeded(), retry.Context(ctx))
 	}()
 }
