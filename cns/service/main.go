@@ -128,6 +128,22 @@ func startTelemetryService(ctx context.Context) {
 	tb.PushData(ctx)
 }
 
+func newReadyChecker(started <-chan any, requireConflist bool, conflistGenerated func() bool) healthz.CheckHandler {
+	return healthz.CheckHandler{
+		Checker: func(*http.Request) error {
+			select {
+			default:
+				return errors.New("not ready")
+			case <-started:
+			}
+			if requireConflist && !conflistGenerated() {
+				return errors.New("cni conflist not ready")
+			}
+			return nil
+		},
+	}
+}
+
 // Main is the entry point for CNS.
 func main() {
 	// Initialize and parse command line arguments.
@@ -166,9 +182,10 @@ func main() {
 
 	// Initialize CNS.
 	var (
-		err                error
-		config             common.ServiceConfig
-		endpointStateStore store.KeyValueStore
+		err                   error
+		config                common.ServiceConfig
+		endpointStateStore    store.KeyValueStore
+		httpRemoteRestService *restserver.HTTPRestService
 	)
 
 	config.Version = version
@@ -203,6 +220,18 @@ func main() {
 		}
 	}
 	configuration.SetCNSConfigDefaults(cnsconfig)
+	if err = configuration.ApplyStateStoreEnvOverrides(cnsconfig); err != nil {
+		logger.Errorf("fatal: invalid CNS state store environment override: %v", err) //nolint:staticcheck // the structured logger is initialized after configuration
+		os.Exit(1)
+	}
+	if err = cnsconfig.ValidateStateStore(); err != nil {
+		if errors.Is(err, configuration.ErrStateStoreFeatureUnavailable) {
+			logger.Errorf("fatal: CNS state store feature unavailable: %v", err) //nolint:staticcheck // the structured logger is initialized after configuration
+		} else {
+			logger.Errorf("fatal: invalid CNS state store configuration: %v", err) //nolint:staticcheck // the structured logger is initialized after configuration
+		}
+		os.Exit(1)
+	}
 	cnsconfig.EnableIPAMUnixSocket, err = configuration.IPAMUnixSocketEnabled(cnsconfig.EnableIPAMUnixSocket)
 	if err != nil {
 		//nolint:staticcheck // the structured logger is initialized after configuration.
@@ -285,16 +314,9 @@ func main() {
 
 	// start the healthz/readyz/metrics server
 	readyCh := make(chan any)
-	readyChecker := healthz.CheckHandler{
-		Checker: healthz.Checker(func(*http.Request) error {
-			select {
-			default:
-				return errors.New("not ready")
-			case <-readyCh:
-			}
-			return nil
-		}),
-	}
+	readyChecker := newReadyChecker(readyCh, conflistGenerator != nil, func() bool {
+		return httpRemoteRestService.CNIConflistGenerated()
+	})
 
 	healthzHandler, err := healthserver.NewHealthzHandlerWithChecks(&healthserver.Config{PingAPIServer: cnsconfig.EnableAPIServerHealthPing})
 	if err != nil {
@@ -390,7 +412,7 @@ func main() {
 	}
 
 	imdsClient := imds.NewClient()
-	httpRemoteRestService, err := restserver.NewHTTPRestService(&config, wsclient, &wsProxy, &restserver.IPtablesProvider{}, nmaClient,
+	httpRemoteRestService, err = restserver.NewHTTPRestService(&config, wsclient, &wsProxy, &restserver.IPtablesProvider{}, nmaClient,
 		endpointStateStore, conflistGenerator, nmagentMonitor, imdsClient)
 	if err != nil {
 		logger.Errorf("Failed to create CNS object, err:%v.\n", err)
