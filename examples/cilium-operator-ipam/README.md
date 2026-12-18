@@ -50,10 +50,58 @@ Install matching network and IPAM binaries together.
 
 ## Operator and permissions
 
-Use the Azure-capable Cilium v1.20.1 contract with its matching chart and CRD.
-`operator-values.yaml` pins the Azure operator image, disables agent/CNI
-installation, excludes primary-address allocation and disables excess release.
-Verify initial allocation and usage-driven growth on the selected deployment.
+Use the Azure-capable Cilium v1.20.1 image with the upstream 1.20.1 chart.
+`operator-values.yaml` disables agent/CNI installation, excludes primary-address
+allocation and disables excess release. It pins the upstream reference image;
+override that image with the qualified MCR runtime digest as shown below.
+`operator-generic` does not contain the Azure allocator. The operator installs
+its matching CRDs; no separate chart or CRD publication is needed.
+
+Run from this directory with Helm 3, curl and sha256sum available. Set
+`OPERATOR_DIGEST` to the published, qualified digest (`sha256:...`) for
+`mcr.microsoft.com/oss/v2/cilium/operator-azure:v1.20.1-1`, not the upstream
+reference image's digest. Publication and qualification are prerequisites;
+the repository contains no released MCR digest to substitute automatically.
+Set the Azure subscription, resource group and target Kubernetes version.
+The operator's managed identity needs permission to update the VM NICs.
+The explicit node-management arguments preserve the profile's disabled
+settings: this chart omits their false values from the ConfigMap, while the
+operator defaults taint removal and node-condition updates to enabled.
+
+```sh
+set -eu
+: "${OPERATOR_DIGEST:?Set the qualified MCR operator digest}"
+: "${AZURE_SUBSCRIPTION_ID:?Set the Azure subscription ID}"
+: "${AZURE_RESOURCE_GROUP:?Set the VM resource group}"
+: "${KUBE_VERSION:?Set the target Kubernetes version}"
+curl --fail --location --output cilium-1.20.1.tgz \
+  https://helm.cilium.io/cilium-1.20.1.tgz
+printf '%s  %s\n' \
+  06210eef7c23d15f7699c79e2fe3a1ec9c389024c5c5c006ea04022d322449a2 \
+  cilium-1.20.1.tgz | sha256sum --check
+helm template cilium ./cilium-1.20.1.tgz --namespace kube-system \
+  --kube-version "$KUBE_VERSION" --values operator-values.yaml \
+  --set-string "operator.image.override=mcr.microsoft.com/oss/v2/cilium/operator-azure@${OPERATOR_DIGEST}" \
+  --set-string "operator.extraArgs[0]=--remove-cilium-node-taints=false" \
+  --set-string "operator.extraArgs[1]=--set-cilium-is-up-condition=false" \
+  --set-string "azure.subscriptionID=${AZURE_SUBSCRIPTION_ID}" \
+  --set-string "azure.resourceGroup=${AZURE_RESOURCE_GROUP}" > operator-rendered.yaml
+```
+
+Inspect the rendered resources before applying them. The only workload should
+be the host-networked Azure operator using the selected MCR image; retain the
+profile's allocation and node-management settings.
+
+```sh
+kubectl apply -f operator-rendered.yaml
+kubectl rollout status --namespace kube-system deployment/cilium-operator --timeout=300s
+```
+
+Qualify the distributed image on all nodes, including the control-plane VM:
+verify initial allocation, usage-driven pool growth and same-node/cross-node
+NSG enforcement without weakening Azure CNI validation. Version 1.20.1 can
+report standalone-VM incremental-refresh warnings that delay replenishment
+until full resynchronization; this upgrade does not claim to fix them.
 The plugin does not use the multi-pool release protocol.
 
 Use `node-rbac.yaml` as a per-node template. Normal credentials can read their
