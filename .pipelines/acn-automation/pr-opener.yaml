@@ -8,7 +8,7 @@ pr: none
 trigger: none
 
 schedules:
-  - cron: "*/15 * * * *"
+  - cron: "0 * * * *"
     displayName: Open PRs for auto/* branches
     branches:
       include:
@@ -22,9 +22,10 @@ parameters:
     values:
       - open-prs
       - canary
+  # Keep true until a scheduled run on master is green, then flip to false.
   - name: dryRun
     type: boolean
-    default: false
+    default: true
 
 variables:
   BUILD_POOL_NAME_DEFAULT: acn-ado-azure-linux-3-amd64-pt-pool

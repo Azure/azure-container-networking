@@ -15,9 +15,14 @@ fi
 token=$(PERMISSIONS_JSON="$PERMISSIONS_JSON" "$script_dir/../../.github/scripts/mint-app-token.sh")
 echo "##vso[task.setsecret]$token"
 revoke() {
+  local rc=$?
   if curl -fsS -o /dev/null -X DELETE -H "Authorization: Bearer $token" https://api.github.com/installation/token; then
     echo "token revoked" >&2
+  else
+    echo "token revocation failed" >&2
+    [ "$rc" -ne 0 ] || rc=1
   fi
+  exit "$rc"
 }
 trap revoke EXIT
 
