@@ -1,0 +1,106 @@
+# Opens PRs as acn-automation[bot] when GitHub Actions pushes an auto/* branch
+# (Go upgrade, backports). GitHub Actions cannot mint the App token itself: corp
+# tenant Conditional Access blocks GitHub OIDC federation, so signing happens in
+# ADO via a WIF service connection.
+#
+# A push to auto/* runs the dispatch stage, which holds no credentials and only
+# queues this pipeline on master for that branch. The open_prs stage runs only on
+# master; the service connection's Branch control check (refs/heads/master) makes
+# that the only run able to use the App key, so YAML on a pushed branch cannot.
+
+pr: none
+trigger:
+  branches:
+    include:
+      - auto/*
+
+parameters:
+  - name: mode
+    type: string
+    default: open-prs
+    values:
+      - open-prs
+      - canary
+  # Keep true until a run on master is green, then flip to false.
+  - name: dryRun
+    type: boolean
+    default: true
+  # Set by the dispatch stage; empty sweeps all auto/* branches.
+  - name: branch
+    type: string
+    default: " "
+
+variables:
+  BUILD_POOL_NAME_DEFAULT: acn-ado-azure-linux-3-amd64-pt-pool
+  ACN_AUTOMATION_SERVICE_CONNECTION: acn-automation GH App
+
+resources:
+  repositories:
+    - repository: 1ESPipelineTemplates
+      type: git
+      name: 1ESPipelineTemplates/1ESPipelineTemplates
+      ref: refs/tags/release
+
+extends:
+  template: v1/1ES.Official.PipelineTemplate.yml@1ESPipelineTemplates
+  parameters:
+    pool:
+      name: $(BUILD_POOL_NAME_DEFAULT)
+      os: linux
+    sdl:
+      sourceAnalysisPool:
+        name: Networking-ContainerNetworking-VMSS-Windows
+        os: windows
+    stages:
+      - ${{ if startsWith(variables['Build.SourceBranch'], 'refs/heads/auto/') }}:
+          - stage: dispatch
+            displayName: Queue PR opener on master
+            jobs:
+              - job: dispatch
+                displayName: Queue PR opener on master
+                timeoutInMinutes: 5
+                pool:
+                  name: $(BUILD_POOL_NAME_DEFAULT)
+                  os: linux
+                steps:
+                  - checkout: none
+                  - bash: |
+                      set -euo pipefail
+                      body=$(jq -nc --arg b "$BRANCH" --arg d "$DRY_RUN" \
+                        '{resources:{repositories:{self:{refName:"refs/heads/master"}}},templateParameters:{mode:"open-prs",dryRun:$d,branch:$b}}')
+                      curl -fsS -X POST -H "Authorization: Bearer $SYSTEM_ACCESSTOKEN" -H "Content-Type: application/json" \
+                        "$(System.CollectionUri)$(System.TeamProject)/_apis/pipelines/$(System.DefinitionId)/runs?api-version=7.1" \
+                        -d "$body" | jq -r '"queued master run \(.id) for \(env.BRANCH): \(._links.web.href)"'
+                    displayName: Queue master run
+                    env:
+                      SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+                      BRANCH: $(Build.SourceBranch)
+                      DRY_RUN: ${{ parameters.dryRun }}
+
+      - ${{ if eq(variables['Build.SourceBranch'], 'refs/heads/master') }}:
+          - stage: open_prs
+            displayName: Open auto/* PRs
+            jobs:
+              - job: open_prs
+                displayName: Open auto/* PRs
+                timeoutInMinutes: 10
+                pool:
+                  name: $(BUILD_POOL_NAME_DEFAULT)
+                  os: linux
+                steps:
+                  - task: AzureCLI@2
+                    displayName: Mint App token and open PRs
+                    inputs:
+                      azureSubscription: $(ACN_AUTOMATION_SERVICE_CONNECTION)
+                      scriptType: bash
+                      scriptLocation: scriptPath
+                      scriptPath: .pipelines/acn-automation/open-auto-prs.sh
+                    env:
+                      KV_NAME: GH-AzureNetworking-KV
+                      KV_KEY_NAME: gh-app-acn-automation
+                      APP_CLIENT_ID: Iv23liNkk2XaNRlwqOXN
+                      REPO: Azure/azure-container-networking
+                      MODE: ${{ parameters.mode }}
+                      DRY_RUN: ${{ parameters.dryRun }}
+                      SOURCE_BRANCH: ${{ parameters.branch }}
+                      RUN_URL: $(System.CollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)
