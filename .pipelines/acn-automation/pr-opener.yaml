@@ -21,10 +21,10 @@ parameters:
     values:
       - open-prs
       - canary
-  # Keep true until a run on master is green, then flip to false.
+  # Set true on a manual run to log what would be opened without creating PRs.
   - name: dryRun
     type: boolean
-    default: true
+    default: false
   # Set by the dispatch stage; empty sweeps all auto/* branches.
   - name: branch
     type: string
