@@ -991,8 +991,14 @@ func (c *Client) GetAllNCsFromCns(ctx context.Context) (cns.GetAllNetworkContain
 	// Decode the response
 	var response cns.GetAllNetworkContainersResponse
 	err = json.NewDecoder(resp.Body).Decode(&response)
-	if err != nil || response.Response.ReturnCode != types.Success {
+	if err != nil {
 		return cns.GetAllNetworkContainersResponse{}, errors.Wrap(err, "decoding GetAllNetworkContainersResponse as JSON")
+	}
+	if response.Response.ReturnCode != types.Success {
+		return cns.GetAllNetworkContainersResponse{}, &CNSClientError{
+			Code: response.Response.ReturnCode,
+			Err:  errors.New(response.Response.Message),
+		}
 	}
 
 	return response, nil
