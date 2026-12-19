@@ -98,7 +98,7 @@ func setWeakHostOnInterface(ipAddress, ncID string) error {
 	ethIndexString := strconv.Itoa(targetIface.Index)
 
 	args := []string{
-		"/C", acnBinaryPath, "/logpath", log.GetLogDirectory(),
+		"/logpath", log.GetLogDirectory(),
 		"/index",
 		ethIndexString,
 		"/operation",
@@ -110,7 +110,7 @@ func setWeakHostOnInterface(ipAddress, ncID string) error {
 	}
 
 	logger.Printf("[Azure CNS] Going to enable weak host send/receive on interface: %v for NC: %s", args, ncID)
-	c := exec.Command("cmd", args...)
+	c := exec.Command(acnBinaryPath, args...)
 
 	bytes, err := c.Output()
 
@@ -145,7 +145,7 @@ func createOrUpdateWithOperation(adapterName string, ipConfig cns.IPConfiguratio
 	logger.Printf("[Azure CNS] Created netmask in string format %v", ipv4NetStr)
 
 	args := []string{
-		"/C", acnBinaryPath, "/logpath", log.GetLogDirectory(),
+		"/logpath", log.GetLogDirectory(),
 		"/name",
 		adapterName,
 		"/operation",
@@ -162,7 +162,7 @@ func createOrUpdateWithOperation(adapterName string, ipConfig cns.IPConfiguratio
 		"true",
 	}
 
-	c := exec.Command("cmd", args...)
+	c := exec.Command(acnBinaryPath, args...)
 
 	loopbackOperationLock.Lock()
 	logger.Printf("[Azure CNS] Going to create/update network loopback adapter: %v", args)
@@ -194,14 +194,14 @@ func deleteInterface(interfaceName string) error {
 	}
 
 	args := []string{
-		"/C", acnBinaryPath, "/logpath", log.GetLogDirectory(),
+		"/logpath", log.GetLogDirectory(),
 		"/name",
 		interfaceName,
 		"/operation",
 		"DELETE",
 	}
 
-	c := exec.Command("cmd", args...)
+	c := exec.Command(acnBinaryPath, args...)
 
 	loopbackOperationLock.Lock()
 	logger.Printf("[Azure CNS] Going to delete network loopback adapter: %v", args)

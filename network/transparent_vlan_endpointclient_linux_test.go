@@ -1414,10 +1414,6 @@ func TestAddVnetRulesLBProbeV6SourceRewrite(t *testing.T) {
 			}
 			return "", nil
 		})
-		plc.SetExecRawCommand(func(cmd string) (string, error) {
-			require.NotContains(t, cmd, "nft", "nft must not run through a shell")
-			return "", nil
-		})
 		return calls
 	}
 

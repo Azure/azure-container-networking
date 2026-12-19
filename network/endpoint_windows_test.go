@@ -24,13 +24,13 @@ import (
 )
 
 var (
-	instanceID      = "12345-abcde-789"
-	locationPath    = "12345-abcde-789-fea14"
-	pnpID           = "PCI\\VEN_15B3&DEV_101C&SUBSYS_000715B3&REV_00\\5&8c5acce&0&0"
-	macAddress      = "60-45-bd-12-45-65"
-	networkID       = "azure-23:34:56:78:90:ab"
-	networkName     = "l1vh"
-	l1vhNetworkType = hcn.Transparent
+	instanceID      PnPID = "12345-abcde-789"
+	locationPath          = "12345-abcde-789-fea14"
+	pnpID           PnPID = "PCI\\VEN_15B3&DEV_101C&SUBSYS_000715B3&REV_00\\5&8c5acce&0&0"
+	macAddress            = "60-45-bd-12-45-65"
+	networkID             = "azure-23:34:56:78:90:ab"
+	networkName           = "l1vh"
+	l1vhNetworkType       = hcn.Transparent
 )
 
 func TestNewAndDeleteEndpointImplHnsV2(t *testing.T) {
@@ -374,13 +374,16 @@ func TestDismountVFDeviceHappyPath(t *testing.T) {
 
 	// happy path
 	mockExecClient.SetPowershellCommandResponder(func(cmd string) (string, error) {
+		if strings.Contains(cmd, "Get-PnpDeviceProperty") {
+			return locationPath, nil
+		}
 		if strings.Contains(cmd, "Dismount-VMHostAssignableDevice") {
 			return succededCaseReturn, nil
 		}
 		return "", nil
 	})
 
-	err := dismountVFDevice(locationPath, nm.plClient)
+	err := dismountVFDevice(instanceID, nm.plClient)
 	if err != nil {
 		t.Fatalf("Failed to test dismount vf device happy path due to %v", err)
 	}
