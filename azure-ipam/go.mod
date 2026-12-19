@@ -3,7 +3,7 @@ module github.com/Azure/azure-container-networking/azure-ipam
 go 1.26.8
 
 require (
-	github.com/Azure/azure-container-networking v1.8.20
+	github.com/Azure/azure-container-networking v1.8.21
 	github.com/containernetworking/cni v1.3.1
 	github.com/containernetworking/plugins v1.10.0
 	github.com/pkg/errors v0.9.1
