@@ -1,223 +1,129 @@
 package zapai
 
 import (
-	"bytes"
-	"encoding/gob"
-	"fmt"
+	"encoding/base64"
+	"encoding/json"
+	"slices"
 	"strconv"
-	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/microsoft/ApplicationInsights-Go/appinsights"
-	"github.com/pkg/errors"
 	"go.uber.org/zap/zapcore"
 )
 
-type traceEncoder interface {
-	zapcore.ObjectEncoder
-	encode(*appinsights.TraceTelemetry) ([]byte, error)
-	setTraceTelemetry(*appinsights.TraceTelemetry)
+type property struct {
+	key, value string
 }
 
-type traceDecoder interface {
-	decode([]byte) (*appinsights.TraceTelemetry, error)
+type fieldEncoder struct {
+	prefix string
+	add    func(key, value string)
 }
 
-// gobber is a synchronized encoder/decoder for appinsights.TraceTelemetry <-> []byte.
-//
-// A thread-safe object is necessary because, for efficiency, we reuse the gob.Enc/Decoder objects, and they must be
-// attached to a common buffer (per gobber) to stream data in and out.
-//
-// This impl lets consumers deal with the gobber.enc/decode methods synchronously without having to synchronize a
-// pipe or buffer and the gob.Enc/Decoders directly.
-//
-// Encoders and Decoders also need to be matched up 1:1, as the first thing an Encoder sends (once!) is type data, and
-// it is an error for a Decoder to receive the same type data from its stream more than once.
-type gobber struct {
-	encoder        *gob.Encoder
-	decoder        *gob.Decoder
-	buffer         *bytes.Buffer
-	traceTelemetry *appinsights.TraceTelemetry
-	keyPrefix      string
-	sync.Mutex
+func (e *fieldEncoder) OpenNamespace(key string) {
+	e.prefix += key + "_"
 }
 
-func (g *gobber) AddObject(key string, marshaler zapcore.ObjectMarshaler) error {
-	curPrefix := g.keyPrefix
-	if len(g.keyPrefix) == 0 {
-		g.keyPrefix = key
-	} else {
-		g.keyPrefix = g.keyPrefix + "_" + key
+func (e *fieldEncoder) AddObject(key string, value zapcore.ObjectMarshaler) error {
+	child := *e
+	child.OpenNamespace(key)
+	return value.MarshalLogObject(&child)
+}
+
+func (e *fieldEncoder) AddReflected(key string, value any) error {
+	b, err := json.Marshal(value)
+	if err != nil {
+		return err
 	}
-	marshaler.MarshalLogObject(g)
-	g.keyPrefix = curPrefix
+	e.AddString(key, string(b))
 	return nil
 }
 
-func (g *gobber) AddString(key, value string) {
-	g.traceTelemetry.Properties[g.keyPrefix+"_"+key] = value
-}
-
-func (g *gobber) AddBool(key string, value bool) {
-	g.traceTelemetry.Properties[g.keyPrefix+"_"+key] = strconv.FormatBool(value)
-}
-
-func (g *gobber) AddInt(key string, value int) {
-	g.traceTelemetry.Properties[g.keyPrefix+"_"+key] = strconv.Itoa(value)
-}
-
-func (g *gobber) AddInt64(key string, value int64) {
-	g.traceTelemetry.Properties[g.keyPrefix+"_"+key] = strconv.FormatInt(value, 10)
-}
-
-func (g *gobber) AddUint16(key string, value uint16) {
-	g.traceTelemetry.Properties[g.keyPrefix+"_"+key] = strconv.FormatUint(uint64(value), 10)
-}
-
-func (g *gobber) AddArray(_ string, _ zapcore.ArrayMarshaler) error {
-	// TODO to be implemented
+// Use Zap's array encoder so nested arrays and objects follow the same
+// time and duration formats as scalar fields.
+func (e *fieldEncoder) AddArray(key string, value zapcore.ArrayMarshaler) error {
+	enc := zapcore.NewJSONEncoder(zapcore.EncoderConfig{
+		EncodeDuration: zapcore.StringDurationEncoder,
+		EncodeTime:     zapcore.RFC3339NanoTimeEncoder,
+	})
+	if err := enc.AddArray("items", value); err != nil {
+		return err
+	}
+	buf, err := enc.EncodeEntry(zapcore.Entry{}, nil)
+	if err != nil {
+		return err
+	}
+	defer buf.Free()
+	var wrapper struct{ Items json.RawMessage }
+	if err := json.Unmarshal(buf.Bytes(), &wrapper); err != nil {
+		return err
+	}
+	e.AddString(key, string(wrapper.Items))
 	return nil
 }
 
-func (g *gobber) AddBinary(_ string, _ []byte) {
-	// TODO to be implemented
+func (e *fieldEncoder) AddString(k, v string) { e.add(e.prefix+k, v) }
+func (e *fieldEncoder) AddBinary(k string, v []byte) {
+	e.AddString(k, base64.StdEncoding.EncodeToString(v))
 }
-
-func (g *gobber) AddByteString(_ string, _ []byte) {
-	// TODO to be implemented
+func (e *fieldEncoder) AddByteString(k string, v []byte)      { e.AddString(k, string(v)) }
+func (e *fieldEncoder) AddBool(k string, v bool)              { e.AddString(k, strconv.FormatBool(v)) }
+func (e *fieldEncoder) AddDuration(k string, v time.Duration) { e.AddString(k, v.String()) }
+func (e *fieldEncoder) AddTime(k string, v time.Time)         { e.AddString(k, v.Format(time.RFC3339Nano)) }
+func (e *fieldEncoder) AddComplex64(k string, v complex64) {
+	e.AddString(k, strconv.FormatComplex(complex128(v), 'g', -1, 64))
 }
-
-func (g *gobber) AddComplex128(_ string, _ complex128) {
-	// TODO to be implemented
+func (e *fieldEncoder) AddComplex128(k string, v complex128) {
+	e.AddString(k, strconv.FormatComplex(v, 'g', -1, 128))
 }
-
-func (g *gobber) AddComplex64(_ string, _ complex64) {
-	// TODO to be implemented
+func (e *fieldEncoder) AddFloat32(k string, v float32) {
+	e.AddString(k, strconv.FormatFloat(float64(v), 'g', -1, 32))
 }
-
-func (g *gobber) AddDuration(_ string, _ time.Duration) {
-	// TODO to be implemented
+func (e *fieldEncoder) AddFloat64(k string, v float64) {
+	e.AddString(k, strconv.FormatFloat(v, 'g', -1, 64))
 }
+func (e *fieldEncoder) AddInt(k string, v int)         { e.AddInt64(k, int64(v)) }
+func (e *fieldEncoder) AddInt8(k string, v int8)       { e.AddInt64(k, int64(v)) }
+func (e *fieldEncoder) AddInt16(k string, v int16)     { e.AddInt64(k, int64(v)) }
+func (e *fieldEncoder) AddInt32(k string, v int32)     { e.AddInt64(k, int64(v)) }
+func (e *fieldEncoder) AddInt64(k string, v int64)     { e.AddString(k, strconv.FormatInt(v, 10)) }
+func (e *fieldEncoder) AddUint(k string, v uint)       { e.AddUint64(k, uint64(v)) }
+func (e *fieldEncoder) AddUint8(k string, v uint8)     { e.AddUint64(k, uint64(v)) }
+func (e *fieldEncoder) AddUint16(k string, v uint16)   { e.AddUint64(k, uint64(v)) }
+func (e *fieldEncoder) AddUint32(k string, v uint32)   { e.AddUint64(k, uint64(v)) }
+func (e *fieldEncoder) AddUintptr(k string, v uintptr) { e.AddUint64(k, uint64(v)) }
+func (e *fieldEncoder) AddUint64(k string, v uint64)   { e.AddString(k, strconv.FormatUint(v, 10)) }
 
-func (g *gobber) AddFloat64(_ string, _ float64) {
-	// TODO to be implemented
-}
-
-func (g *gobber) AddFloat32(_ string, _ float32) {
-	// TODO to be implemented
-}
-
-func (g *gobber) AddInt32(_ string, _ int32) {
-	// TODO to be implemented
-}
-
-func (g *gobber) AddInt16(_ string, _ int16) {
-	// TODO to be implemented
-}
-
-func (g *gobber) AddInt8(_ string, _ int8) {
-	// TODO to be implemented
-}
-
-func (g *gobber) AddTime(_ string, _ time.Time) {
-	// TODO to be implemented
-}
-
-func (g *gobber) AddUint(_ string, _ uint) {
-	// TODO to be implemented
-}
-
-func (g *gobber) AddUint64(_ string, _ uint64) {
-	// TODO to be implemented
-}
-
-func (g *gobber) AddUint32(_ string, _ uint32) {
-	// TODO to be implemented
-}
-
-func (g *gobber) AddUint8(_ string, _ uint8) {
-	// TODO to be implemented
-}
-
-func (g *gobber) AddUintptr(_ string, _ uintptr) {
-	// TODO to be implemented
-}
-
-func (g *gobber) AddReflected(_ string, _ interface{}) error {
-	// TODO to be implemented
-	return nil
-}
-
-func (g *gobber) OpenNamespace(_ string) {
-	// TODO to be implemented
-}
-
-func (g *gobber) setTraceTelemetry(traceTelemetry *appinsights.TraceTelemetry) {
-	g.traceTelemetry = traceTelemetry
-}
-
-// newTraceEncoder creates a gobber that can only encode.
-func newTraceEncoder() traceEncoder {
-	buf := &bytes.Buffer{}
-	return &gobber{
-		encoder: gob.NewEncoder(buf),
-		buffer:  buf,
+// MessageData.Sanitize in ApplicationInsights-Go truncates by byte count.
+// Mark cuts explicitly and never split a UTF-8 character at either limit.
+func limitTrace(t *appinsights.TraceTelemetry) {
+	const maxProperty, maxMessage = 8192, 32768
+	var large []string
+	for k, v := range t.Properties {
+		if len(v) > maxProperty {
+			large = append(large, k)
+		}
 	}
+	slices.Sort(large)
+	for _, k := range large {
+		v := t.Properties[k]
+		t.Properties[k] = truncate(v, maxProperty)
+		if len(t.Message) <= maxMessage {
+			t.Message += " " + k + "=" + v[:min(len(v), maxMessage+1)]
+		}
+	}
+	t.Message = truncate(t.Message, maxMessage)
 }
 
-// newTraceDecoder creates a gobber that can only decode.
-func newTraceDecoder() traceDecoder {
-	buf := &bytes.Buffer{}
-	return &gobber{
-		decoder: gob.NewDecoder(buf),
-		buffer:  buf,
+func truncate(value string, limit int) string {
+	if len(value) <= limit {
+		return value
 	}
-}
-
-// encode turns an appinsights.TraceTelemetry into a []byte gob.
-// encode is safe for concurrent use.
-func (g *gobber) encode(t *appinsights.TraceTelemetry) ([]byte, error) {
-	g.Lock()
-	defer g.Unlock()
-	if err := g.encoder.Encode(t); err != nil {
-		return nil, errors.Wrap(err, "gobber failed to encode trace")
+	const marker = " [truncated]"
+	end := limit - len(marker)
+	for end > 0 && !utf8.RuneStart(value[end]) {
+		end--
 	}
-	b := make([]byte, g.buffer.Len())
-	if _, err := g.buffer.Read(b); err != nil {
-		return nil, errors.Wrap(err, "gobber failed to read from buffer")
-	}
-	return b, nil
-}
-
-// decode turns a []byte gob in to an appinsights.TraceTelemetry.
-// decode is safe for concurrent use.
-func (g *gobber) decode(b []byte) (*appinsights.TraceTelemetry, error) {
-	g.Lock()
-	defer g.Unlock()
-	if _, err := g.buffer.Write(b); err != nil {
-		return nil, errors.Wrap(err, "gobber failed to write to buffer")
-	}
-	trace := appinsights.TraceTelemetry{}
-	if err := g.decoder.Decode(&trace); err != nil {
-		return nil, errors.Wrap(err, "gobber failed to decode trace")
-	}
-	return &trace, nil
-}
-
-// fieldStringer evaluates a zapcore.Field in to a best-effort string.
-func fieldStringer(f *zapcore.Field) string {
-	switch f.Type {
-	case zapcore.StringType:
-		return f.String
-	case zapcore.Int64Type:
-		return strconv.FormatInt(f.Integer, 10)
-	case zapcore.Uint16Type:
-		return strconv.FormatInt(f.Integer, 10)
-	case zapcore.ErrorType:
-		return f.Interface.(error).Error()
-	case zapcore.BoolType:
-		return strconv.FormatBool(f.Integer == 1)
-	default:
-		return fmt.Sprintf("%v", f)
-	}
+	return value[:end] + marker
 }

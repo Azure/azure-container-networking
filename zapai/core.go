@@ -1,11 +1,16 @@
 package zapai
 
 import (
+	"bytes"
+	"encoding/gob"
+	"maps"
+	"slices"
+	"sync"
+
 	"github.com/microsoft/ApplicationInsights-Go/appinsights"
 	"github.com/microsoft/ApplicationInsights-Go/appinsights/contracts"
 	"github.com/pkg/errors"
 	"go.uber.org/zap/zapcore"
-	"sync"
 )
 
 var levelToSev = map[zapcore.Level]contracts.SeverityLevel{
@@ -20,54 +25,86 @@ var levelToSev = map[zapcore.Level]contracts.SeverityLevel{
 
 var _ zapcore.Core = (*Core)(nil)
 
-// Core implements zapcore.Core for appinsights.
-// Core only knows how to write to, and should only be used with, a corresponding appinsights Sink.
-//
-// Internally, the Core implements Write(zapcore.Entry, []zapcore.Field) by building an appinsights.TraceTelemetry
-// out of the zap inputs, then serializing it to a []byte using a shared common gob.Encoder, and passes that to
-// the Sink.Write([]byte) (which knows how to decode it back in to a TraceTelemetry).
+// Core sends one Application Insights trace per log entry.
+// It joins object and namespace keys with underscores. Arrays and reflected
+// objects use JSON. Properties over 8192 bytes retain a marked preview.
+// The message includes those values in key order, up to 32768 bytes total.
 type Core struct {
 	zapcore.LevelEnabler
-	enc          traceEncoder
-	fieldMappers map[string]fieldTagMapper
-	fields       []zapcore.Field
-	out          zapcore.WriteSyncer
-	lock         *sync.Mutex
+	fieldMappers map[string]string
+	fields       []property
+	namespace    string
+	out          *output
 }
 
-// NewCore creates a new appinsights zap core. Should only be initialized using an appinsights Sink as the
-// zapcore.WriteSyncer argument - other sinks will not error but will also not produce meaningful output.
+// Child cores share the same output and serialize delivery with flushes.
+type output struct {
+	mu    sync.Mutex
+	write func(*appinsights.TraceTelemetry) error
+	sync  func() error
+}
+
+// NewCore writes to an Application Insights Sink from zap.Open.
 func NewCore(le zapcore.LevelEnabler, out zapcore.WriteSyncer) *Core {
-	return &Core{
-		LevelEnabler: le,
-		enc:          newTraceEncoder(),
-		fieldMappers: make(map[string]fieldTagMapper),
-		out:          out,
-		lock:         &sync.Mutex{},
-	}
-}
-
-func (c *Core) WithFieldMappers(fieldMappers ...map[string]string) *Core {
-	clone := c.clone()
-	for _, fieldMapper := range fieldMappers {
-		for field, tag := range fieldMapper {
-			tag := tag // anchor tag var in the closure
-			clone.fieldMappers[field] = func(t *appinsights.TraceTelemetry, val string) {
-				// set the tag to the value of the field
-				t.Tags[tag] = val
-			}
+	write := func(t *appinsights.TraceTelemetry) error {
+		// Each write carries its own type information so cores can share a sink.
+		var buf bytes.Buffer
+		if err := gob.NewEncoder(&buf).Encode(t); err != nil {
+			return errors.Wrap(err, "core failed to encode trace")
 		}
+		_, err := out.Write(buf.Bytes())
+		return errors.Wrap(err, "core failed to write to sink")
 	}
-	return clone
+	return &Core{LevelEnabler: le, out: &output{write: write, sync: out.Sync}}
 }
 
+// NewTraceCore sends traces directly to a caller-owned client without a sink.
+// Both callbacks are required. Each call to track owns a new trace and can
+// add current metadata before delivery. Sync calls flush. The caller closes
+// the client after logging stops. Callbacks must not reenter this core.
+func NewTraceCore(le zapcore.LevelEnabler, track func(*appinsights.TraceTelemetry), flush func()) *Core {
+	if track == nil || flush == nil {
+		panic("zapai: track and flush are required")
+	}
+	return &Core{LevelEnabler: le, out: &output{
+		write: func(t *appinsights.TraceTelemetry) error {
+			track(t)
+			return nil
+		},
+		sync: func() error {
+			flush()
+			return nil
+		},
+	}}
+}
+
+// WithFieldMappers maps field names to Application Insights tags on a child core.
+func (c *Core) WithFieldMappers(fieldMappers ...map[string]string) *Core {
+	child := *c
+	child.fieldMappers = make(map[string]string, len(c.fieldMappers))
+	maps.Copy(child.fieldMappers, c.fieldMappers)
+	for _, m := range fieldMappers {
+		maps.Copy(child.fieldMappers, m)
+	}
+	return &child
+}
+
+// With captures field values now, including the namespace for subsequent writes.
 func (c *Core) With(fields []zapcore.Field) zapcore.Core {
-	clone := c.clone()
-	clone.fields = append(clone.fields, fields...)
-	return clone
+	child := *c
+	child.fields = slices.Clone(c.fields)
+	enc := fieldEncoder{prefix: c.namespace, add: func(key, value string) {
+		child.fields = append(child.fields, property{key, value})
+	}}
+	for i := range fields {
+		fields[i].AddTo(&enc)
+	}
+	child.namespace = enc.prefix
+	return &child
 }
 
 // Check implements zapcore.Core
+//
 //nolint:gocritic // ignore hugeparam in interface impl
 func (c *Core) Check(entry zapcore.Entry, checked *zapcore.CheckedEntry) *zapcore.CheckedEntry {
 	if c.Enabled(entry.Level) {
@@ -77,65 +114,44 @@ func (c *Core) Check(entry zapcore.Entry, checked *zapcore.CheckedEntry) *zapcor
 }
 
 // Write implements zapcore.Core
+//
 //nolint:gocritic // ignore hugeparam in interface impl
 func (c *Core) Write(entry zapcore.Entry, fields []zapcore.Field) error {
-	c.lock.Lock()
-	defer c.lock.Unlock()
 	t := appinsights.NewTraceTelemetry(entry.Message, levelToSev[entry.Level])
-
-	// add fields from core
-	fields = append(c.fields, fields...)
-
-	// reset the traceTelemetry in encoder
-	c.enc.setTraceTelemetry(t)
-
-	// set caller
+	if !entry.Time.IsZero() {
+		t.SetTime(entry.Time)
+	}
+	enc := fieldEncoder{prefix: c.namespace, add: func(key, value string) {
+		if tag, ok := c.fieldMappers[key]; ok {
+			t.Tags[tag] = value
+		} else {
+			t.Properties[key] = value
+		}
+	}}
+	for _, f := range c.fields {
+		enc.add(f.key, f.value)
+	}
+	for i := range fields {
+		fields[i].AddTo(&enc)
+	}
 	if entry.Caller.Defined {
 		t.Properties["caller"] = entry.Caller.String()
 	}
+	if entry.LoggerName != "" {
+		t.Properties["logger"] = entry.LoggerName
+	}
+	if entry.Stack != "" {
+		t.Properties["stacktrace"] = entry.Stack
+	}
+	limitTrace(t)
 
-	// set fields
-	for i := range fields {
-		// handle zap object first
-		if fields[i].Type == zapcore.ObjectMarshalerType {
-			fields[i].AddTo(c.enc)
-		} else if mapper, ok := c.fieldMappers[fields[i].Key]; ok {
-			// check mapped fields
-			mapper(t, fieldStringer(&fields[i]))
-		} else {
-			t.Properties[fields[i].Key] = fieldStringer(&fields[i])
-		}
-	}
-	b, err := c.enc.encode(t)
-	if err != nil {
-		return errors.Wrap(err, "core failed to encode trace")
-	}
-	if _, err = c.out.Write(b); err != nil {
-		return errors.Wrap(err, "core failed to write to sink")
-	}
-	return nil
+	c.out.mu.Lock()
+	defer c.out.mu.Unlock()
+	return c.out.write(t)
 }
 
 func (c *Core) Sync() error {
-	return errors.Wrap(c.out.Sync(), "core failed to sync")
-}
-
-// clone derives a new Core from this Core, copying the references to the encoder and sink
-// and duplicating the contents of the fields and fieldMappers so that children and parent
-// cores may mutate their fields and mappers independently after cloning.
-func (c *Core) clone() *Core {
-	fieldMappers := make(map[string]fieldTagMapper, len(c.fieldMappers))
-	for k, v := range c.fieldMappers {
-		fieldMappers[k] = v
-	}
-	fields := make([]zapcore.Field, len(c.fields))
-	copy(fields, c.fields)
-	return &Core{
-		LevelEnabler: c.LevelEnabler,
-		enc:          c.enc,
-		fieldMappers: fieldMappers,
-		fields:       fields,
-		out:          c.out,
-		lock:         c.lock,
-	}
+	c.out.mu.Lock()
+	defer c.out.mu.Unlock()
+	return errors.Wrap(c.out.sync(), "core failed to sync")
 }
