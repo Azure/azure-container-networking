@@ -94,9 +94,14 @@ steps:
     displayName: "Validate Node Restart"
     retryCountOnTaskFailure: 3
 
-  - script: |
-      echo "check the CNS IPAM Unix socket after a cold start"
-      bash hack/scripts/validate-cns-uds.sh
+  - task: AzureCLI@2
+    inputs:
+      azureSubscription: $(BUILD_VALIDATIONS_SERVICE_CONNECTION)
+      scriptLocation: inlineScript
+      scriptType: bash
+      inlineScript: |
+        echo "check the CNS IPAM Unix socket after a cold start"
+        bash hack/scripts/validate-cns-uds.sh
     condition: and(succeeded(), eq(variables['cnsUdsE2E'], 'true'))
     name: "validateCNSUDSAfterRestart"
     displayName: "Validate CNS IPAM Unix Socket After Node Restart"
