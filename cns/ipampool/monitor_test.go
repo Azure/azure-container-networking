@@ -44,7 +44,6 @@ type testState struct {
 	allocated               int64
 	assigned                int
 	batch                   int64
-	exhausted               bool
 	max                     int64
 	pendingRelease          int64
 	releaseThresholdPercent int64
@@ -72,11 +71,10 @@ func initFakes(state testState, nnccli nodeNetworkConfigSpecUpdater) (*fakes.HTT
 		nnccli = &fakeNodeNetworkConfigUpdater{fakerc.NNC}
 	}
 
-	poolmonitor := NewMonitor(fakecns, nnccli, nil, &Options{RefreshDelay: 100 * time.Second})
+	poolmonitor := NewMonitor(fakecns, nnccli, &Options{RefreshDelay: 100 * time.Second})
 	poolmonitor.metastate = metaState{
-		batch:     state.batch,
-		max:       state.max,
-		exhausted: state.exhausted,
+		batch: state.batch,
+		max:   state.max,
 	}
 	fakecns.PoolMonitor = &directUpdatePoolMonitor{m: poolmonitor}
 	if err := fakecns.SetNumberOfAssignedIPs(state.assigned); err != nil {
@@ -118,19 +116,6 @@ func TestPoolSizeIncrease(t *testing.T) {
 				requestThresholdPercent: 50,
 			},
 			want: 12,
-		},
-		{
-			name: "subnet exhausted",
-			in: testState{
-				allocated:               10,
-				assigned:                8,
-				batch:                   10,
-				exhausted:               true,
-				max:                     30,
-				releaseThresholdPercent: 150,
-				requestThresholdPercent: 50,
-			},
-			want: 9,
 		},
 	}
 
@@ -323,21 +308,6 @@ func TestPoolDecrease(t *testing.T) {
 			targetAssigned: 15,
 			want:           18,
 			wantReleased:   3,
-		},
-		{
-			name: "exhausted",
-			in: testState{
-				allocated:               20,
-				assigned:                15,
-				batch:                   10,
-				exhausted:               true,
-				max:                     30,
-				releaseThresholdPercent: 150,
-				requestThresholdPercent: 50,
-			},
-			targetAssigned: 15,
-			want:           16,
-			wantReleased:   4,
 		},
 	}
 	for _, tt := range tests {
