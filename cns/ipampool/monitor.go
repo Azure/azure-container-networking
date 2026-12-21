@@ -3,10 +3,9 @@ package ipampool
 import (
 	"context"
 	"math"
-	"sync"
+	"slices"
 	"time"
 
-	"github.com/Azure/azure-container-networking/cns"
 	"github.com/Azure/azure-container-networking/crd/nodenetworkconfig/api/v1alpha"
 	"github.com/pkg/errors"
 	"go.uber.org/zap"
@@ -24,8 +23,7 @@ type nodeNetworkConfigSpecUpdater interface {
 }
 
 type ipStateStore interface {
-	GetPendingReleaseIPConfigs() []cns.IPConfigurationStatus
-	MarkNIPsPendingRelease(n int) (map[string]cns.IPConfigurationStatus, error)
+	PreparePoolRelease(target int64, ncIDs []string) ([]string, error)
 }
 
 type scaler struct {
@@ -40,11 +38,8 @@ type Monitor struct {
 	nnccli                nodeNetworkConfigSpecUpdater
 	store                 ipStateStore
 	demand                int64
-	request               int64
 	demandSource          <-chan int
 	nncSource             <-chan v1alpha.NodeNetworkConfig
-	started               chan interface{}
-	once                  sync.Once
 	legacyMetricsObserver func(context.Context) error
 }
 
@@ -55,7 +50,6 @@ func NewMonitor(z *zap.Logger, store ipStateStore, nnccli nodeNetworkConfigSpecU
 		nnccli:                nnccli,
 		demandSource:          demandSource,
 		nncSource:             nncSource,
-		started:               make(chan interface{}),
 		legacyMetricsObserver: func(context.Context) error { return nil },
 	}
 }
@@ -66,6 +60,8 @@ func NewMonitor(z *zap.Logger, store ipStateStore, nnccli nodeNetworkConfigSpecU
 func (pm *Monitor) Start(ctx context.Context) error {
 	pm.z.Debug("starting")
 	maxReconcileDelay := time.NewTicker(60 * time.Second)
+	defer maxReconcileDelay.Stop()
+	var observed *v1alpha.NodeNetworkConfig
 	for {
 		// proceed when things happen:
 		select {
@@ -74,26 +70,21 @@ func (pm *Monitor) Start(ctx context.Context) error {
 		case demand := <-pm.demandSource: // updated demand for IPs, recalculate request
 			pm.demand = int64(demand)
 			pm.z.Info("demand update", zap.Int64("demand", pm.demand))
-		case nnc := <-pm.nncSource: // received a new NodeNetworkConfig, extract the data from it and recalculate request
-			pm.scaler.max = int64(math.Min(float64(nnc.Status.Scaler.MaxIPCount), DefaultMaxIPs))
-			pm.scaler.batch = int64(math.Min(math.Max(float64(nnc.Status.Scaler.BatchSize), 1), float64(pm.scaler.max)))
+		case nnc := <-pm.nncSource:
+			observed = &nnc
+			pm.scaler.max = min(nnc.Status.Scaler.MaxIPCount, DefaultMaxIPs)
+			if pm.scaler.max < 1 {
+				pm.scaler.max = DefaultMaxIPs
+			}
+			pm.scaler.batch = min(max(nnc.Status.Scaler.BatchSize, 1), pm.scaler.max)
 			pm.scaler.buffer = math.Abs(float64(nnc.Status.Scaler.RequestThresholdPercent)) / 100
-			pm.once.Do(func() {
-				pm.request = nnc.Spec.RequestedIPCount
-				close(pm.started) // close the init channel the first time we fully receive a NodeNetworkConfig.
-				pm.z.Debug("started", zap.Int64("initial request", pm.request))
-			})
-			pm.z.Info("scaler update", zap.Int64("batch", pm.scaler.batch), zap.Float64("buffer", pm.scaler.buffer), zap.Int64("max", pm.scaler.max), zap.Int64("request", pm.request))
+			pm.z.Info("scaler update", zap.Int64("batch", pm.scaler.batch), zap.Float64("buffer", pm.scaler.buffer), zap.Int64("max", pm.scaler.max), zap.Int64("request", nnc.Spec.RequestedIPCount))
 		case <-maxReconcileDelay.C: // try to reconcile the pool every maxReconcileDelay to prevent drift or lockups.
 		}
-		select {
-		case <-pm.started: // this blocks until we have initialized
-		default:
-			// if we haven't started yet, we need to wait for the first NNC to be received.
-			continue // jumps to the next iteration of the outer for-loop
+		if observed == nil {
+			continue
 		}
-		// if control has flowed through the select(s) to this point, we can now reconcile.
-		if err := pm.reconcile(ctx); err != nil {
+		if err := pm.reconcile(ctx, observed); err != nil {
 			pm.z.Error("reconcile failed", zap.Error(err))
 		}
 		if err := pm.legacyMetricsObserver(ctx); err != nil {
@@ -102,42 +93,37 @@ func (pm *Monitor) Start(ctx context.Context) error {
 	}
 }
 
-func (pm *Monitor) reconcile(ctx context.Context) error {
+func (pm *Monitor) reconcile(ctx context.Context, nnc *v1alpha.NodeNetworkConfig) error {
 	// calculate the target state from the current pool state and scaler
 	s := pm.scaler
 	target := calculateTargetIPCountOrMax(pm.demand, s.batch, s.max, s.buffer)
 	pm.z.Info("calculated new request", zap.Int64("demand", pm.demand), zap.Int64("batch", s.batch), zap.Int64("max", s.max), zap.Float64("buffer", s.buffer), zap.Int64("target", target))
-	delta := target - pm.request
-	if delta == 0 {
-		pm.z.Info("NNC already at target IPs, no scaling required")
-		return nil
+	var dynamicNCs []string
+	for i := range nnc.Status.NetworkContainers {
+		nc := &nnc.Status.NetworkContainers[i]
+		if nc.AssignmentMode != v1alpha.Static {
+			dynamicNCs = append(dynamicNCs, nc.ID)
+		}
 	}
-	pm.z.Info("scaling pool", zap.Int64("delta", delta))
-	// try to release -delta IPs. this is no-op if delta is negative.
-	if _, err := pm.store.MarkNIPsPendingRelease(int(-delta)); err != nil {
-		return errors.Wrapf(err, "failed to mark sufficient IPs as PendingRelease, wanted %d", pm.request-target)
+	pending, err := pm.store.PreparePoolRelease(target, dynamicNCs)
+	if err != nil {
+		return errors.Wrap(err, "failed to prepare IP release")
 	}
-	spec := pm.buildNNCSpec(target)
+	// The store returns IDs in map order. Do not reorder the informer's slice.
+	slices.Sort(pending)
+	if target == nnc.Spec.RequestedIPCount {
+		observed := slices.Clone(nnc.Spec.IPsNotInUse)
+		slices.Sort(observed)
+		if slices.Equal(pending, observed) {
+			return nil
+		}
+	}
+	spec := v1alpha.NodeNetworkConfigSpec{RequestedIPCount: target, IPsNotInUse: pending}
 	if _, err := pm.nnccli.PatchSpec(ctx, &spec, fieldManager); err != nil {
-		return errors.Wrap(err, "failed to UpdateSpec with NNC client")
+		return errors.Wrap(err, "failed to patch NNC spec")
 	}
-	pm.request = target
-	pm.z.Info("scaled pool", zap.Int64("request", pm.request))
+	pm.z.Info("scaled pool", zap.Int64("request", target))
 	return nil
-}
-
-// buildNNCSpec translates CNS's map of IPs to be released and requested IP count into an NNC Spec.
-func (pm *Monitor) buildNNCSpec(request int64) v1alpha.NodeNetworkConfigSpec {
-	// Get All Pending IPs from CNS and populate it again.
-	pendingReleaseIPs := pm.store.GetPendingReleaseIPConfigs()
-	spec := v1alpha.NodeNetworkConfigSpec{
-		RequestedIPCount: request,
-		IPsNotInUse:      make([]string, len(pendingReleaseIPs)),
-	}
-	for i := range pendingReleaseIPs {
-		spec.IPsNotInUse[i] = pendingReleaseIPs[i].ID
-	}
-	return spec
 }
 
 func (pm *Monitor) WithLegacyMetricsObserver(observer func(context.Context) error) {
