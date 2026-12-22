@@ -60,6 +60,7 @@ type CNSConfig struct {
 	WireserverIP                string
 	GRPCSettings                GRPCSettings
 	MinTLSVersion               string
+	EnableIPAMUnixSocket        bool
 }
 
 type TelemetrySettings struct {
