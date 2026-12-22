@@ -21,20 +21,20 @@ stages:
         cni_amd64:
           COMPONENT: cni
           ARCH: amd64
-          VERSION: $(CNI_VERSION)
+          ARCHIVE_VERSION: $(CNI_VERSION)
         cni_arm64:
           COMPONENT: cni
           ARCH: arm64
-          VERSION: $(CNI_VERSION)
+          ARCHIVE_VERSION: $(CNI_VERSION)
         ${{ if parameters.buildPodNsgController }}:
           controller_amd64:
             COMPONENT: pod-nsg-controller
             ARCH: amd64
-            VERSION: $(POD_NSG_CONTROLLER_VERSION)
+            ARCHIVE_VERSION: $(POD_NSG_CONTROLLER_VERSION)
           controller_arm64:
             COMPONENT: pod-nsg-controller
             ARCH: arm64
-            VERSION: $(POD_NSG_CONTROLLER_VERSION)
+            ARCHIVE_VERSION: $(POD_NSG_CONTROLLER_VERSION)
     variables:
       ob_outputDirectory: $(Build.ArtifactStagingDirectory)/out
       ob_artifactSuffix: _$(COMPONENT)_$(ARCH)
@@ -52,6 +52,7 @@ stages:
     - bash: bash "$(Pipeline.Workspace)/source/.pipelines/build/scripts/package-release-archive.sh"
       displayName: Archive signed payload without rebuilding
       env:
+        VERSION: $(ARCHIVE_VERSION)
         SOURCE_DIR: $(Pipeline.Workspace)/source
         PACKAGE_DIR: $(Pipeline.Workspace)/package
         OUT_DIR: $(ob_outputDirectory)
