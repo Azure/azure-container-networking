@@ -27,7 +27,6 @@ data:
       "CNIConflistScenario": "overlay",
       "EnableAsyncPodDelete": true,
       "EnableCNIConflistGeneration": false,
-      "EnableIPAMv2": true,
       "EnableStateMigration": false,
       "InitializeFromCNI": false,
       "ManageEndpointState": true,
