@@ -289,6 +289,11 @@ func (invoker *CNSIPAMInvoker) Add(addConfig IPAMAddConfig) (IPAMAddResult, erro
 }
 
 func setHostOptions(ncSubnetPrefix *net.IPNet, options map[string]interface{}, info *IPResultInfo) error {
+	ncPrimaryIP := net.ParseIP(info.ncPrimaryIP)
+	if ncPrimaryIP == nil {
+		return fmt.Errorf("network container primary IP address %q from response is invalid", info.ncPrimaryIP)
+	}
+
 	// get the host ip
 	hostIP := net.ParseIP(info.hostPrimaryIP)
 	if hostIP == nil {
@@ -313,9 +318,9 @@ func setHostOptions(ncSubnetPrefix *net.IPNet, options map[string]interface{}, i
 	azureDNSTCPMatch := fmt.Sprintf(" -m addrtype ! --dst-type local -s %s -d %s -p %s --dport %d", ncSubnetPrefix.String(), networkutils.AzureDNS, iptables.TCP, iptables.DNSPort)
 	azureIMDSMatch := fmt.Sprintf(" -m addrtype ! --dst-type local -s %s -d %s -p %s --dport %d", ncSubnetPrefix.String(), networkutils.AzureIMDS, iptables.TCP, iptables.HTTPPort)
 
-	snatPrimaryIPJump := fmt.Sprintf("%s --to %s", iptables.Snat, info.ncPrimaryIP)
+	snatPrimaryIPJump := fmt.Sprintf("%s --to %s", iptables.Snat, ncPrimaryIP.String())
 	// we need to snat IMDS traffic to node IP, this sets up snat '--to'
-	snatHostIPJump := fmt.Sprintf("%s --to %s", iptables.Snat, info.hostPrimaryIP)
+	snatHostIPJump := fmt.Sprintf("%s --to %s", iptables.Snat, hostIP.String())
 
 	iptablesClient := iptables.NewClient()
 	var iptableCmds []iptables.IPTableEntry
@@ -654,17 +659,16 @@ func addBackendNICToResult(info *IPResultInfo, addResult *IPAMAddResult, key str
 		return errors.Wrap(err, "Invalid mac address")
 	}
 
-	// return error if pnp id is missing in cns goalstate
-	if info.pnpID == "" {
-		logger.Error("pnp id is not received from cns")
-		return errors.Wrap(err, "pnp id is not received from cns")
+	pnpID, err := network.ParsePnPID(info.pnpID)
+	if err != nil {
+		return errors.Wrap(err, "invalid pnp id from cns")
 	}
 
 	addResult.interfaceInfo[key] = network.InterfaceInfo{
 		NICType:           info.nicType,
 		MacAddress:        macAddress,
 		SkipDefaultRoutes: info.skipDefaultRoutes,
-		PnPID:             info.pnpID,
+		PnPID:             pnpID,
 	}
 
 	return nil

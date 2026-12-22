@@ -4,6 +4,7 @@
 package network
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"strconv"
@@ -270,52 +271,48 @@ func isGreaterOrEqaulUbuntuVersion(versionToMatch int) bool {
 }
 
 func (nm *networkManager) systemVersion() (string, error) {
-	osVersion, err := nm.plClient.ExecuteRawCommand("lsb_release -rs")
+	osVersion, err := nm.plClient.ExecuteCommand(context.TODO(), "lsb_release", "-rs")
 	if err != nil {
 		return osVersion, errors.Wrap(err, "error retrieving the system distribution version")
 	}
 	return osVersion, nil
 }
 
-func (nm *networkManager) addDomain(ifName, domain string) (string, error) {
+func (nm *networkManager) addDomain(ifName, domain string) error {
 	osVersion, err := nm.systemVersion()
 	if err != nil {
-		return osVersion, err
+		return err
 	}
 
-	var cmd string
-	switch {
-	case strings.HasPrefix(osVersion, Ubuntu22):
-		cmd = fmt.Sprintf("resolvectl domain %s %s", ifName, domain)
-	default:
-		cmd = fmt.Sprintf("systemd-resolve --interface %s --set-domain %s", ifName, domain)
+	domains := strings.Fields(domain)
+	if strings.HasPrefix(osVersion, Ubuntu22) {
+		_, err = nm.plClient.ExecuteCommand(context.TODO(), "resolvectl", append([]string{"--", "domain", ifName}, domains...)...)
+	} else {
+		args := []string{"--interface", ifName}
+		for _, suffix := range domains {
+			args = append(args, "--set-domain", suffix)
+		}
+		_, err = nm.plClient.ExecuteCommand(context.TODO(), "systemd-resolve", args...)
 	}
-	return cmd, nil
+	return err
 }
 
-func (nm *networkManager) addDNSServers(ifName string, dnsServers []string) (string, error) {
+func (nm *networkManager) addDNSServers(ifName string, dnsServers []string) error {
 	osVersion, err := nm.systemVersion()
 	if err != nil {
-		return osVersion, err
+		return err
 	}
 
-	if len(dnsServers) == 0 {
-		logger.Warn("No dns servers to add")
-		return "", nil
-	}
-
-	var cmd string
-	switch {
-	case strings.HasPrefix(osVersion, Ubuntu22):
-		cmd = fmt.Sprintf("resolvectl dns %s %s", ifName, strings.Join(dnsServers, " "))
-	default:
-		serverList := ""
+	if strings.HasPrefix(osVersion, Ubuntu22) {
+		_, err = nm.plClient.ExecuteCommand(context.TODO(), "resolvectl", append([]string{"--", "dns", ifName}, dnsServers...)...)
+	} else {
+		args := []string{"--interface", ifName}
 		for _, server := range dnsServers {
-			serverList = serverList + " --set-dns " + server
+			args = append(args, "--set-dns", server)
 		}
-		cmd = fmt.Sprintf("systemd-resolve --interface %s %s", ifName, serverList)
+		_, err = nm.plClient.ExecuteCommand(context.TODO(), "systemd-resolve", args...)
 	}
-	return cmd, nil
+	return err
 }
 
 func (nm *networkManager) ifNameStatus(ifName string) (string, error) {
@@ -323,27 +320,18 @@ func (nm *networkManager) ifNameStatus(ifName string) (string, error) {
 	if err != nil {
 		return osVersion, err
 	}
-	var cmd string
-	switch {
-	case strings.HasPrefix(osVersion, Ubuntu22):
-		cmd = fmt.Sprintf("resolvectl status %s", ifName)
-	default:
-		cmd = fmt.Sprintf("systemd-resolve --status %s", ifName)
+	if strings.HasPrefix(osVersion, Ubuntu22) {
+		return nm.plClient.ExecuteCommand(context.TODO(), "resolvectl", "--", "status", ifName)
 	}
-	return cmd, nil
+	return nm.plClient.ExecuteCommand(context.TODO(), "systemd-resolve", "--status", "--", ifName)
 }
 
 func (nm *networkManager) readDNSInfo(ifName string) (DNSInfo, error) {
 	var dnsInfo DNSInfo
 
-	cmd, err := nm.ifNameStatus(ifName)
+	out, err := nm.ifNameStatus(ifName)
 	if err != nil {
-		return dnsInfo, errors.Wrap(err, "Error generating interface name status cmd")
-	}
-
-	out, err := nm.plClient.ExecuteRawCommand(cmd)
-	if err != nil {
-		return dnsInfo, errors.Wrapf(err, "Error executing interface status with cmd %s", cmd)
+		return dnsInfo, errors.Wrap(err, "reading interface DNS status")
 	}
 
 	logger.Info("console output for above cmd", zap.Any("out", out))
@@ -426,50 +414,28 @@ func (nm *networkManager) applyIPConfig(extIf *externalInterface, targetIf *net.
 }
 
 func (nm *networkManager) applyDNSConfig(extIf *externalInterface, ifName string) error {
-	var (
-		setDNSList []string
-		cmd        string
-		err        error
-	)
-
-	if extIf != nil {
-		for _, server := range extIf.DNSInfo.Servers {
-			if net.ParseIP(server).To4() == nil {
-				logger.Error("Invalid dns ip", zap.String("server", server))
-				continue
-			}
-
-			setDNSList = append(setDNSList, server)
-		}
-
-		if len(setDNSList) > 0 {
-			cmd, err = nm.addDNSServers(ifName, setDNSList)
-			if err != nil {
-				return errors.Wrap(err, "Error generating add DNS Servers cmd")
-			}
-			if cmd != "" {
-				_, err = nm.plClient.ExecuteRawCommand(cmd)
-				if err != nil {
-					return errors.Wrapf(err, "Error executing add DNS Servers with cmd %s", cmd)
-				}
-			}
-		}
-
-		if extIf.DNSInfo.Suffix != "" {
-			cmd, err = nm.addDomain(ifName, extIf.DNSInfo.Suffix)
-			if err != nil {
-				return errors.Wrap(err, "Error generating add domain cmd")
-			}
-
-			_, err = nm.plClient.ExecuteRawCommand(cmd)
-			if err != nil {
-				return errors.Wrapf(err, "Error executing add Domain with cmd %s", cmd)
-			}
-		}
-
+	if extIf == nil {
+		return nil
 	}
-
-	return err
+	var setDNSList []string
+	for _, server := range extIf.DNSInfo.Servers {
+		if net.ParseIP(server).To4() == nil {
+			logger.Error("Invalid dns ip", zap.String("server", server))
+			continue
+		}
+		setDNSList = append(setDNSList, server)
+	}
+	if len(setDNSList) > 0 {
+		if err := nm.addDNSServers(ifName, setDNSList); err != nil {
+			return errors.Wrap(err, "adding DNS servers")
+		}
+	}
+	if extIf.DNSInfo.Suffix != "" {
+		if err := nm.addDomain(ifName, extIf.DNSInfo.Suffix); err != nil {
+			return errors.Wrap(err, "adding DNS domains")
+		}
+	}
+	return nil
 }
 
 // ConnectExternalInterface connects the given host interface to a bridge.
@@ -547,7 +513,7 @@ func (nm *networkManager) connectExternalInterface(extIf *externalInterface, nwI
 	isSystemdResolvedActive := false
 	if isGreaterOrEqualUbuntu17 {
 		// Don't copy dns servers if systemd-resolved isn't available
-		if _, cmderr := nm.plClient.ExecuteRawCommand("systemctl status systemd-resolved"); cmderr == nil {
+		if _, cmderr := nm.plClient.ExecuteCommand(context.TODO(), "systemctl", "status", "systemd-resolved"); cmderr == nil {
 			isSystemdResolvedActive = true
 			logger.Info("Saving dns config from", zap.String("Name", hostIf.Name))
 			if err = nm.saveDNSConfig(extIf); err != nil {
