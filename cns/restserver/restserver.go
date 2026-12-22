@@ -93,6 +93,7 @@ type HTTPRestService struct {
 	imdsClient                 imdsClient
 	nodesubnetIPFetcher        *nodesubnet.IPFetcher
 	ipamServer                 *ipamServer
+	ipamSocket                 bool
 }
 
 type CNIConflistGenerator interface {
@@ -252,6 +253,7 @@ func (service *HTTPRestService) Init(config *common.ServiceConfig) error {
 		logger.Errorf("[Azure CNS]  Failed to initialize base service, err:%v.", err)
 		return err
 	}
+	service.ipamSocket = config.IPAMSocket
 
 	service.restoreState()
 	err = service.restoreNetworkState()
@@ -282,10 +284,12 @@ func (service *HTTPRestService) Init(config *common.ServiceConfig) error {
 	listener.AddHandler(cns.DeleteHostNCApipaEndpointPath, service.DeleteHostNCApipaEndpoint)
 	listener.AddHandler(cns.PublishNetworkContainer, service.publishNetworkContainer)
 	listener.AddHandler(cns.UnpublishNetworkContainer, service.unpublishNetworkContainer)
-	listener.AddHandler(cns.RequestIPConfig, NewIPAMHandler(service.RequestIPConfigHandler, "tcp"))
-	listener.AddHandler(cns.RequestIPConfigs, NewIPAMHandler(service.RequestIPConfigsHandler, "tcp"))
-	listener.AddHandler(cns.ReleaseIPConfig, NewIPAMHandler(service.ReleaseIPConfigHandler, "tcp"))
-	listener.AddHandler(cns.ReleaseIPConfigs, NewIPAMHandler(service.ReleaseIPConfigsHandler, "tcp"))
+	if !config.IPAMSocket {
+		listener.AddHandler(cns.RequestIPConfig, NewIPAMHandler(service.RequestIPConfigHandler, "tcp"))
+		listener.AddHandler(cns.RequestIPConfigs, NewIPAMHandler(service.RequestIPConfigsHandler, "tcp"))
+		listener.AddHandler(cns.ReleaseIPConfig, NewIPAMHandler(service.ReleaseIPConfigHandler, "tcp"))
+		listener.AddHandler(cns.ReleaseIPConfigs, NewIPAMHandler(service.ReleaseIPConfigsHandler, "tcp"))
+	}
 	listener.AddHandler(cns.NmAgentSupportedApisPath, service.nmAgentSupportedApisHandler)
 	listener.AddHandler(cns.PathDebugIPAddresses, service.HandleDebugIPAddresses)
 	listener.AddHandler(cns.PathDebugPodContext, service.HandleDebugPodContext)
@@ -372,6 +376,11 @@ func (service *HTTPRestService) Start(config *common.ServiceConfig) error {
 	}
 
 	return nil
+}
+
+// IPAMSocketEnabled reports whether the Unix socket listener serves IPAM routes.
+func (service *HTTPRestService) IPAMSocketEnabled() bool {
+	return service.ipamSocket
 }
 
 // Stop stops the CNS.
