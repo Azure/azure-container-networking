@@ -73,6 +73,7 @@ type NetworkConfig struct {
 	DisableHairpinOnHostInterface bool            `json:"disableHairpinOnHostInterface,omitempty"`
 	DisableIPTableLock            bool            `json:"disableIPTableLock,omitempty"`
 	CNSUrl                        string          `json:"cnsurl,omitempty"`
+	CNSSocketPath                 string          `json:"cnsSocketPath,omitempty"`
 	ExecutionMode                 string          `json:"executionMode,omitempty"`
 	IPAM                          IPAM            `json:"ipam,omitempty"`
 	DNS                           cniTypes.DNS    `json:"dns,omitempty"`
