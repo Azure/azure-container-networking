@@ -2,10 +2,12 @@ package restserver
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/pprof"
+	"slices"
 	"sync"
 	"time"
 
@@ -311,10 +313,10 @@ func (service *HTTPRestService) Init(config *common.ServiceConfig) error {
 	listener.AddHandler(cns.CreateNetworkPath, service.createNetwork)
 	listener.AddHandler(cns.DeleteNetworkPath, service.deleteNetwork)
 	listener.AddHandler(cns.GetHostLocalIPPath, service.getHostLocalIP)
-	listener.AddHandler(cns.CreateOrUpdateNetworkContainer, service.createOrUpdateNetworkContainer)
-	listener.AddHandler(cns.DeleteNetworkContainer, service.deleteNetworkContainer)
+	listener.AddHandler(cns.CreateOrUpdateNetworkContainer, rejectInCRDMode(config.ChannelMode, service.createOrUpdateNetworkContainer))
+	listener.AddHandler(cns.DeleteNetworkContainer, rejectInCRDMode(config.ChannelMode, service.deleteNetworkContainer))
 	listener.AddHandler(cns.GetInterfaceForContainer, service.getInterfaceForContainer)
-	listener.AddHandler(cns.SetOrchestratorType, service.setOrchestratorType)
+	listener.AddHandler(cns.SetOrchestratorType, rejectInCRDMode(config.ChannelMode, service.setOrchestratorType))
 	listener.AddHandler(cns.GetNetworkContainerByOrchestratorContext, service.GetNetworkContainerByOrchestratorContext)
 	listener.AddHandler(cns.GetAllNetworkContainers, service.GetAllNetworkContainers)
 	listener.AddHandler(cns.AttachContainerToNetwork, service.attachNetworkContainerToNetwork)
@@ -324,8 +326,8 @@ func (service *HTTPRestService) Init(config *common.ServiceConfig) error {
 	listener.AddHandler(cns.NumberOfCPUCoresPath, service.getNumberOfCPUCores)
 	listener.AddHandler(cns.CreateHostNCApipaEndpointPath, service.CreateHostNCApipaEndpoint)
 	listener.AddHandler(cns.DeleteHostNCApipaEndpointPath, service.DeleteHostNCApipaEndpoint)
-	listener.AddHandler(cns.PublishNetworkContainer, service.publishNetworkContainer)
-	listener.AddHandler(cns.UnpublishNetworkContainer, service.unpublishNetworkContainer)
+	listener.AddHandler(cns.PublishNetworkContainer, rejectInCRDMode(config.ChannelMode, service.publishNetworkContainer))
+	listener.AddHandler(cns.UnpublishNetworkContainer, rejectInCRDMode(config.ChannelMode, service.unpublishNetworkContainer))
 	if !config.IPAMSocket {
 		listener.AddHandler(cns.RequestIPConfig, NewIPAMHandler(service.RequestIPConfigHandler, "tcp"))
 		listener.AddHandler(cns.RequestIPConfigs, NewIPAMHandler(service.RequestIPConfigsHandler, "tcp"))
@@ -336,7 +338,7 @@ func (service *HTTPRestService) Init(config *common.ServiceConfig) error {
 	listener.AddHandler(cns.PathDebugIPAddresses, service.HandleDebugIPAddresses)
 	listener.AddHandler(cns.PathDebugPodContext, service.HandleDebugPodContext)
 	listener.AddHandler(cns.PathDebugRestData, service.HandleDebugRestData)
-	listener.AddHandler(cns.NetworkContainersURLPath, service.getOrRefreshNetworkContainers)
+	listener.AddHandler(cns.NetworkContainersURLPath, rejectInCRDMode(config.ChannelMode, service.getOrRefreshNetworkContainers, http.MethodPost))
 	listener.AddHandler(cns.GetHomeAz, service.getHomeAz)
 	listener.AddHandler(cns.EndpointPath, service.EndpointHandlerAPI)
 	listener.AddHandler(cns.GetNICResources, service.getNICResources)
@@ -353,10 +355,10 @@ func (service *HTTPRestService) Init(config *common.ServiceConfig) error {
 	listener.AddHandler(cns.V2Prefix+cns.CreateNetworkPath, service.createNetwork)
 	listener.AddHandler(cns.V2Prefix+cns.DeleteNetworkPath, service.deleteNetwork)
 	listener.AddHandler(cns.V2Prefix+cns.GetHostLocalIPPath, service.getHostLocalIP)
-	listener.AddHandler(cns.V2Prefix+cns.CreateOrUpdateNetworkContainer, service.createOrUpdateNetworkContainer)
-	listener.AddHandler(cns.V2Prefix+cns.DeleteNetworkContainer, service.deleteNetworkContainer)
+	listener.AddHandler(cns.V2Prefix+cns.CreateOrUpdateNetworkContainer, rejectInCRDMode(config.ChannelMode, service.createOrUpdateNetworkContainer))
+	listener.AddHandler(cns.V2Prefix+cns.DeleteNetworkContainer, rejectInCRDMode(config.ChannelMode, service.deleteNetworkContainer))
 	listener.AddHandler(cns.V2Prefix+cns.GetInterfaceForContainer, service.getInterfaceForContainer)
-	listener.AddHandler(cns.V2Prefix+cns.SetOrchestratorType, service.setOrchestratorType)
+	listener.AddHandler(cns.V2Prefix+cns.SetOrchestratorType, rejectInCRDMode(config.ChannelMode, service.setOrchestratorType))
 	listener.AddHandler(cns.V2Prefix+cns.GetNetworkContainerByOrchestratorContext, service.GetNetworkContainerByOrchestratorContext)
 	listener.AddHandler(cns.V2Prefix+cns.GetAllNetworkContainers, service.GetAllNetworkContainers)
 	listener.AddHandler(cns.V2Prefix+cns.AttachContainerToNetwork, service.attachNetworkContainerToNetwork)
@@ -385,6 +387,31 @@ func (service *HTTPRestService) Init(config *common.ServiceConfig) error {
 	logger.Printf("[Azure CNS]  Listening.")
 
 	return nil
+}
+
+// rejectInCRDMode guards an HTTP route for a network container lifecycle API that has no legitimate
+// HTTP caller in CRD channel mode (AKS). In that mode NCs are sourced from the NodeNetworkConfig CRD and
+// CNS sets its orchestrator type itself, both through internal calls that do not go through the HTTP
+// listener, so these routes are only reachable by other processes on the node and are rejected.
+// If methods is set, only requests with those methods are rejected. Outside CRD mode next is returned unchanged.
+func rejectInCRDMode(channelMode string, next http.HandlerFunc, methods ...string) http.HandlerFunc {
+	if channelMode != cns.CRD {
+		return next
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		if len(methods) > 0 && !slices.Contains(methods, r.Method) {
+			next(w, r)
+			return
+		}
+		resp := cns.Response{
+			ReturnCode: types.InvalidRequest,
+			Message:    fmt.Sprintf("%s %s is disabled in %s channel mode", r.Method, r.URL.Path, cns.CRD),
+		}
+		logger.Printf("[Azure CNS] rejected request: %s", resp.Message) //nolint:staticcheck // will migrate to logger/v2
+		w.Header().Set(acn.ContentType, acn.JsonContent)
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(&resp)
+	}
 }
 
 func (service *HTTPRestService) RegisterPProfEndpoints() {
