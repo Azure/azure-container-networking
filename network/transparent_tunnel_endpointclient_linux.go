@@ -1,6 +1,7 @@
 package network
 
 import (
+	"context"
 	stderrors "errors"
 	"fmt"
 	"net"
@@ -187,6 +188,10 @@ func (client *TransparentTunnelEndpointClient) addTransparentTunnelRules(epInfo 
 		zap.String("dev", client.hostPrimaryIfName),
 		zap.Int("table", transparentTunnelRouteTable))
 
+	if err := client.ensureLooseRPFilter(); err != nil {
+		return err
+	}
+
 	for _, ipAddr := range epInfo.IPAddresses {
 		if ipAddr.IP.To4() == nil {
 			continue
@@ -199,9 +204,10 @@ func (client *TransparentTunnelEndpointClient) addTransparentTunnelRules(epInfo 
 			zap.String("set", transparentTunnelLocalPodsSet), zap.String("ip", entry))
 	}
 
-	markMatch := "-i " + hostVeth
+	markMatch := buildTransparentTunnelMarkMatch(hostVeth)
 	markTarget := "MARK --set-mark " + markStr
-	// iptables -t mangle -A PREROUTING -i <hostVeth> -j MARK --set-mark 3
+	// iptables -t mangle -A PREROUTING -i <hostVeth> -m conntrack ! --ctstate DNAT \
+	//   -j MARK --set-mark 3
 	//
 	// Matched on the ingress veth, not on an ipset src match: the latter would also
 	// match the tunnelled packet coming back in on the physical NIC (both ends are
@@ -311,6 +317,46 @@ func (client *TransparentTunnelEndpointClient) ensureFwmarkRule() error {
 	return nil
 }
 
+// ensureLooseRPFilter sets loose reverse-path filtering on the host primary
+// interface by running:
+//
+//	sysctl -w net/ipv4/conf/<hostPrimaryIf>/rp_filter=2
+//
+// The slash-separated key is used so that an interface name containing a dot is
+// not misread as a key separator.
+//
+// A hairpinned same-node packet re-enters on the primary interface with a local
+// pod as its source, but the main table routes that source out of the pod's
+// host veth. Strict mode (1), which the AKS node image's CIS hardening sets in
+// /etc/sysctl.d/60-CIS.conf, therefore drops every same-node pod-to-pod packet
+// after VFP returns it. The kernel applies the larger of the "all" and
+// per-interface values, so raising only the primary interface keeps strict
+// filtering on every other interface.
+func (client *TransparentTunnelEndpointClient) ensureLooseRPFilter() error {
+	key := "net/ipv4/conf/" + client.hostPrimaryIfName + "/rp_filter=2"
+	if _, err := client.plClient.ExecuteCommand(context.TODO(), "sysctl", "-w", key); err != nil {
+		return errors.Wrapf(err, "failed to set loose rp_filter on %s", client.hostPrimaryIfName)
+	}
+	return nil
+}
+
+// buildTransparentTunnelMarkMatch builds the match half of the per-pod mangle
+// PREROUTING MARK rule. Shared by rule add, exists-check and delete so all three
+// agree on the exact match string.
+//
+// Connections that kube-proxy has DNATed to a Service backend are left unmarked
+// and routed locally. A marked reply from a same-node backend would leave the
+// primary interface after conntrack restores the Service address as its source,
+// and on hairpin re-entry that packet matches no conntrack entry and is dropped
+// as INVALID. The first packet of such a connection is DNATed only after mangle
+// PREROUTING, so it is still marked; kube-proxy's masquerade bit then changes
+// the mark away from the exact fwmark the ip rule selects, or, without
+// masquerade, it is tunnelled and re-enters untracked via the NOTRACK rule.
+// Either way the backend receives it and the rest of the flow stays local.
+func buildTransparentTunnelMarkMatch(hostVeth string) string {
+	return "-i " + hostVeth + " -m conntrack ! --ctstate DNAT"
+}
+
 // buildTransparentTunnelNotrackMatch builds the match half of the raw PREROUTING
 // NOTRACK rule: ingress on the host primary interface, with both source and
 // destination in the local-pods ipset. Shared by rule add, exists-check and delete
@@ -358,7 +404,7 @@ func (client *TransparentTunnelEndpointClient) deleteTransparentTunnelRules(ep *
 		}
 	}
 
-	markMatch := "-i " + hostVeth
+	markMatch := buildTransparentTunnelMarkMatch(hostVeth)
 	markTarget := "MARK --set-mark " + markStr
 	// Without a veth name the match would be "-i " and iptables would reject it, so
 	// the rule is left in place rather than issuing a malformed delete.
