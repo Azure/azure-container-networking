@@ -2,6 +2,7 @@ package network
 
 import (
 	"net"
+	"strings"
 	"testing"
 
 	"github.com/Azure/azure-container-networking/platform"
@@ -206,8 +207,8 @@ var _ = Describe("Test Network", func() {
 			It("Should call UpdateIPV6Setting with disable_ipv6=0", func() {
 				mockPlClient := platform.NewMockExecClient(false)
 				var capturedCmds []string
-				mockPlClient.SetExecRawCommand(func(cmd string) (string, error) {
-					capturedCmds = append(capturedCmds, cmd)
+				mockPlClient.SetExecCommand(func(cmd string, args ...string) (string, error) {
+					capturedCmds = append(capturedCmds, strings.Join(append([]string{cmd}, args...), " "))
 					return "", nil
 				})
 
@@ -236,8 +237,8 @@ var _ = Describe("Test Network", func() {
 			It("Should not call UpdateIPV6Setting", func() {
 				mockPlClient := platform.NewMockExecClient(false)
 				var capturedCmds []string
-				mockPlClient.SetExecRawCommand(func(cmd string) (string, error) {
-					capturedCmds = append(capturedCmds, cmd)
+				mockPlClient.SetExecCommand(func(cmd string, args ...string) (string, error) {
+					capturedCmds = append(capturedCmds, strings.Join(append([]string{cmd}, args...), " "))
 					return "", nil
 				})
 

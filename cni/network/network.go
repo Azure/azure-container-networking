@@ -33,6 +33,7 @@ import (
 	cniSkel "github.com/containernetworking/cni/pkg/skel"
 	cniTypes "github.com/containernetworking/cni/pkg/types"
 	cniTypesCurr "github.com/containernetworking/cni/pkg/types/100"
+	cniUtils "github.com/containernetworking/cni/pkg/utils"
 	"github.com/pkg/errors"
 	"go.uber.org/zap"
 )
@@ -420,7 +421,7 @@ func (plugin *NetPlugin) Add(args *cniSkel.CmdArgs) error {
 		return err
 	}
 
-	if argErr := plugin.validateArgs(args, nwCfg); argErr != nil {
+	if argErr := plugin.validateArgs(cni.CmdAdd, args, nwCfg); argErr != nil {
 		err = argErr
 		return err
 	}
@@ -462,7 +463,7 @@ func (plugin *NetPlugin) Add(args *cniSkel.CmdArgs) error {
 				cniResult.Interfaces = append(cniResult.Interfaces, &cniTypesCurr.Interface{
 					Name:  epInfo.MasterIfName,
 					Mac:   epInfo.MacAddress.String(),
-					PciID: epInfo.PnPID,
+					PciID: string(epInfo.PnPID),
 				})
 			}
 		}
@@ -990,7 +991,7 @@ func (plugin *NetPlugin) Get(args *cniSkel.CmdArgs) error {
 
 	logger.Info("Read network configuration", zap.Any("config", nwCfg))
 
-	if argErr := plugin.validateArgs(args, nwCfg); argErr != nil {
+	if argErr := plugin.validateArgs(cni.CmdGet, args, nwCfg); argErr != nil {
 		err = argErr
 		return err
 	}
@@ -1075,7 +1076,7 @@ func (plugin *NetPlugin) Delete(args *cniSkel.CmdArgs) error {
 		return err
 	}
 
-	if argErr := plugin.validateArgs(args, nwCfg); argErr != nil {
+	if argErr := plugin.validateArgs(cni.CmdDel, args, nwCfg); argErr != nil {
 		err = argErr
 		return err
 	}
@@ -1252,10 +1253,9 @@ func (plugin *NetPlugin) Delete(args *cniSkel.CmdArgs) error {
 
 // Update handles CNI update commands.
 // Update is only supported for multitenancy and to update routes.
-func (plugin *NetPlugin) Update(args *cniSkel.CmdArgs) error {
+func (plugin *NetPlugin) Update(args *cniSkel.CmdArgs) (err error) {
 	var (
 		result              *cniTypesCurr.Result
-		err                 error
 		nwCfg               *cni.NetworkConfig
 		existingEpInfo      *network.EndpointInfo
 		podCfg              *cni.K8SPodEnvArgs
@@ -1274,7 +1274,7 @@ func (plugin *NetPlugin) Update(args *cniSkel.CmdArgs) error {
 		return err
 	}
 
-	if argErr := plugin.validateArgs(args, nwCfg); argErr != nil {
+	if argErr := plugin.validateArgs(cni.CmdUpdate, args, nwCfg); argErr != nil {
 		err = argErr
 		return err
 	}
@@ -1532,9 +1532,17 @@ func convertCniResultToInterfaceInfo(result *cniTypesCurr.Result) network.Interf
 	return interfaceInfo
 }
 
-func (plugin *NetPlugin) validateArgs(args *cniSkel.CmdArgs, nwCfg *cni.NetworkConfig) error {
-	if !allowedInput.MatchString(args.ContainerID) || !allowedInput.MatchString(args.IfName) {
+func (plugin *NetPlugin) validateArgs(command string, args *cniSkel.CmdArgs, nwCfg *cni.NetworkConfig) error {
+	if args.ContainerID != "" {
+		if err := cniUtils.ValidateContainerID(args.ContainerID); err != nil {
+			return errors.Wrap(err, "invalid container id")
+		}
+	}
+	if !allowedInput.MatchString(args.IfName) {
 		return errors.New("invalid args value")
+	}
+	if err := validateInterfaceArgs(command, args.IfName, args.Netns); err != nil {
+		return err
 	}
 	if !allowedInput.MatchString(nwCfg.Bridge) {
 		return errors.New("invalid network config value")
