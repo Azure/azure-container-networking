@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"regexp"
 	"strings"
 
 	"github.com/Azure/azure-container-networking/cns"
@@ -269,6 +270,11 @@ func (nw *network) newEndpointImplHnsV1(epInfo *EndpointInfo, plc platform.ExecC
 	return ep, nil
 }
 
+// powershellLiteral returns s as a PowerShell single-quoted string. PowerShell does not expand variables or subexpressions in it.
+func powershellLiteral(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+}
+
 func (nw *network) addIPv6NeighborEntryForGateway(epInfo *EndpointInfo, plc platform.ExecClient) error {
 	var (
 		err error
@@ -281,8 +287,9 @@ func (nw *network) addIPv6NeighborEntryForGateway(epInfo *EndpointInfo, plc plat
 		}
 
 		// run powershell cmd to set neighbor entry for gw ip to 12-34-56-78-9a-bc
-		cmd := fmt.Sprintf("New-NetNeighbor -IPAddress %s -InterfaceAlias \"%s (%s)\" -LinkLayerAddress \"%s\"",
-			nw.Subnets[1].Gateway.String(), containerIfNamePrefix, epInfo.EndpointID, defaultGwMac)
+		alias := fmt.Sprintf("%s (%s)", containerIfNamePrefix, epInfo.EndpointID)
+		cmd := fmt.Sprintf("New-NetNeighbor -IPAddress %s -InterfaceAlias %s -LinkLayerAddress %s",
+			nw.Subnets[1].Gateway.String(), powershellLiteral(alias), powershellLiteral(defaultGwMac))
 
 		if out, err = plc.ExecutePowershellCommand(cmd); err != nil {
 			logger.Error("Adding ipv6 gw neigh entry failed", zap.Any("out", out), zap.Error(err))
@@ -667,28 +674,30 @@ func (epInfo *EndpointInfo) GetEndpointInfoByIPImpl(ipAddresses []net.IPNet, net
 }
 
 // Get PnP Device ID
-func getPnPDeviceID(instanceID string, plc platform.ExecClient) (string, error) {
-	// get device locationPath
-	getLocationPath := fmt.Sprintf("(Get-PnpDeviceProperty -KeyName DEVPKEY_Device_LocationPaths –InstanceId \"%s\").Data[0]", instanceID) //nolint
-	locationPath, err := plc.ExecutePowershellCommand(getLocationPath)
+func getPnPDeviceID(instanceID PnPID, plc platform.ExecClient) (PnPID, error) {
+	locationPath, err := getLocationPath(instanceID, plc)
 	if err != nil {
-		return "", fmt.Errorf("Failed to get VF locationPath due to error:%w", err)
+		return "", err
 	}
 
 	// get device PnP id by locationPath
 	getPnPDeviceID := fmt.Sprintf("(Get-VMHostAssignableDevice | Where-Object LocationPath -eq \"%s\").InstanceID", locationPath) //nolint
-	pnpDeviceID, err := plc.ExecutePowershellCommand(getPnPDeviceID)
+	out, err := plc.ExecutePowershellCommand(getPnPDeviceID)
 	if err != nil {
 		logger.Error("Failed to get PnP device ID", zap.Error(err))
 		return "", fmt.Errorf("Failed to get PnP device ID due to error:%w", err)
 	}
+	pnpDeviceID, err := ParsePnPID(out)
+	if err != nil {
+		return "", errors.Wrap(err, "invalid PnP device ID from Get-VMHostAssignableDevice")
+	}
 
-	logger.Info("Get PnP device ID succeeded", zap.String("new device pciID", pnpDeviceID))
+	logger.Info("Get PnP device ID succeeded", zap.String("new device pciID", string(pnpDeviceID)))
 	return pnpDeviceID, nil
 }
 
 // Disable VF device
-func disableVFDevice(instanceID string, plc platform.ExecClient) error {
+func disableVFDevice(instanceID PnPID, plc platform.ExecClient) error {
 	// disable device
 	disableVFDevice := fmt.Sprintf("Disable-PnpDevice -InstanceId \"%s\" -confirm:$false", instanceID) //nolint
 	_, err := plc.ExecutePowershellCommand(disableVFDevice)
@@ -697,12 +706,12 @@ func disableVFDevice(instanceID string, plc platform.ExecClient) error {
 		return fmt.Errorf("Failed to disable VF device due to error:%w", err)
 	}
 
-	logger.Info("pnp device disable succeeded", zap.String("VF device", instanceID))
+	logger.Info("pnp device disable succeeded", zap.String("VF device", string(instanceID)))
 	return nil
 }
 
 // Dismount VF device
-func dismountVFDevice(instanceID string, plc platform.ExecClient) error {
+func dismountVFDevice(instanceID PnPID, plc platform.ExecClient) error {
 	locationPath, err := getLocationPath(instanceID, plc)
 	if err != nil {
 		return err
@@ -716,27 +725,31 @@ func dismountVFDevice(instanceID string, plc platform.ExecClient) error {
 		return fmt.Errorf("Failed to disamount VF device due to error:%w", err)
 	}
 
-	logger.Info("PnP device dismount succeeded", zap.String("VF device", instanceID))
+	logger.Info("PnP device dismount succeeded", zap.String("VF device", string(instanceID)))
 	return nil
 }
 
 // Get LocationPath
-func getLocationPath(instanceID string, plc platform.ExecClient) (string, error) {
+func getLocationPath(instanceID PnPID, plc platform.ExecClient) (devLocationPath, error) {
 	// get device locationPath
 	getLocationPath := fmt.Sprintf("(Get-PnpDeviceProperty -KeyName DEVPKEY_Device_LocationPaths –InstanceId \"%s\").Data[0]", instanceID) //nolint
-	locationPath, err := plc.ExecutePowershellCommand(getLocationPath)
+	out, err := plc.ExecutePowershellCommand(getLocationPath)
 	if err != nil {
 		logger.Error("Failed to get VF locationPath", zap.Error(err))
 		return "", fmt.Errorf("Failed to get VF locationPath due to error:%w", err)
 	}
+	path, err := parseLocationPath(out)
+	if err != nil {
+		return "", err
+	}
 
-	logger.Info("Get pnp device locationPath succeeded", zap.String("locationPath", locationPath))
-	return locationPath, nil
+	logger.Info("Get pnp device locationPath succeeded", zap.String("locationPath", string(path)))
+	return path, nil
 }
 
 // Get PnP device state; PnP device objects represent the mounted/dismounted IB VFs
 // return devpkeyDeviceIsPresent and devpkeyDeviceProblemCode
-func getPnpDeviceState(instanceID string, plc platform.ExecClient) (string, string, error) { //nolint
+func getPnpDeviceState(instanceID PnPID, plc platform.ExecClient) (string, string, error) { //nolint
 	// get if device is present
 	getDeviceIsPresent := fmt.Sprintf("(Get-PnpDeviceProperty -InstanceId \"%s\" | Where-Object KeyName -eq DEVPKEY_Device_IsPresent).Data[0]", instanceID) //nolint
 	devpkeyDeviceIsPresent, err := plc.ExecutePowershellCommand(getDeviceIsPresent)
@@ -769,4 +782,17 @@ func getPnpDeviceState(instanceID string, plc platform.ExecClient) (string, stri
 
 	logger.Info("Retrieved device problem code", zap.String("code", devpkeyDeviceProblemCode))
 	return devpkeyDeviceIsPresent, devpkeyDeviceProblemCode, nil
+}
+
+// devLocationPath is a Windows device location path, for example
+// PCIROOT(0)#PCI(0300)#PCI(0000).
+type devLocationPath string
+
+var locationPathPattern = regexp.MustCompile(`^[A-Za-z0-9_#(){}.-]+$`)
+
+func parseLocationPath(s string) (devLocationPath, error) {
+	if !locationPathPattern.MatchString(s) {
+		return "", errors.Errorf("invalid device location path %q", s)
+	}
+	return devLocationPath(s), nil
 }

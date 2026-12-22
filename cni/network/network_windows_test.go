@@ -1381,3 +1381,16 @@ func TestPluginWindowsAdd(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateArgsWindows(t *testing.T) {
+	t.Parallel()
+	plugin := &NetPlugin{}
+	cfg := &cni.NetworkConfig{}
+	args := &cniSkel.CmdArgs{ContainerID: "abc123", IfName: "vEthernet (Ethernet 2)", Netns: "container:5419067fa51b"}
+	require.NoError(t, plugin.validateArgs(cni.CmdAdd, args, cfg))
+	args.Netns = "container:abc$(id)"
+	require.Error(t, plugin.validateArgs(cni.CmdAdd, args, cfg))
+	args.Netns = ""
+	args.IfName = "eth0;reboot"
+	require.Error(t, plugin.validateArgs(cni.CmdAdd, args, cfg))
+}

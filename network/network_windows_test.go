@@ -408,7 +408,7 @@ func TestAddIPv6DefaultRouteUnhappyPathAddRoute(t *testing.T) {
 }
 
 func TestNewNetworkImplHnsV2ForBackendNIC(t *testing.T) {
-	pnpID := "PCI\\VEN_15B3&DEV_101C&SUBSYS_000715B3&REV_00\\5&8c5acce&0&0"
+	pnpID := PnPID("PCI\\VEN_15B3&DEV_101C&SUBSYS_000715B3&REV_00\\5&8c5acce&0&0")
 
 	nm := &networkManager{
 		ExternalInterfaces: map[string]*externalInterface{},
