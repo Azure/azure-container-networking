@@ -410,7 +410,9 @@ func rejectInCRDMode(channelMode string, next http.HandlerFunc, methods ...strin
 		logger.Printf("[Azure CNS] rejected request: %s", resp.Message) //nolint:staticcheck // will migrate to logger/v2
 		w.Header().Set(acn.ContentType, acn.JsonContent)
 		w.WriteHeader(http.StatusForbidden)
-		_ = json.NewEncoder(w).Encode(&resp)
+		if err := json.NewEncoder(w).Encode(&resp); err != nil {
+			logger.Errorf("[Azure CNS] failed to encode rejection response: %v", err) //nolint:staticcheck // will migrate to logger/v2
+		}
 	}
 }
 
