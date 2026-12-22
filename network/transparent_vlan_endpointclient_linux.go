@@ -27,7 +27,6 @@ const (
 	numDefaultRoutes      = 2                                         // VNET NS, when no containers use it, has this many routes
 	tunnelingTable        = 2                                         // Packets not entering on the vlan interface go to this routing table
 	tunnelingMark         = 333                                       // The packets that are to tunnel will be marked with this number
-	DisableRPFilterCmd    = "sysctl -w net.ipv4.conf.all.rp_filter=0" // Command to disable the rp filter for tunneling
 	numRetries            = 5
 	sleepInMs             = 100
 
@@ -426,12 +425,11 @@ func (client *TransparentVlanEndpointClient) PopulateVnet(epInfo *EndpointInfo) 
 	}
 	client.vnetMac = vnetVethIf.HardwareAddr
 	// Disable rp filter again to allow asymmetric routing for tunneling packets
-	_, err = client.plClient.ExecuteRawCommand(DisableRPFilterCmd)
+	_, err = client.plClient.ExecuteCommand(context.TODO(), "sysctl", "-w", "net.ipv4.conf.all.rp_filter=0")
 	if err != nil {
 		return errors.Wrap(err, "transparent vlan failed to disable rp filter in vnet")
 	}
-	disableRPFilterVlanIfCmd := strings.Replace(DisableRPFilterCmd, "all", client.vlanIfName, 1)
-	_, err = client.plClient.ExecuteRawCommand(disableRPFilterVlanIfCmd)
+	_, err = client.netUtilsClient.SetInterfaceSysctl("ipv4", client.vlanIfName, "rp_filter", "0")
 	if err != nil {
 		return errors.Wrap(err, "transparent vlan failed to disable rp filter vlan interface in vnet")
 	}
@@ -448,8 +446,7 @@ func (client *TransparentVlanEndpointClient) PopulateVnet(epInfo *EndpointInfo) 
 
 // Set ARP proxy on the specified interface to respond to ARP requests for the gateway IP
 func (client *TransparentVlanEndpointClient) setArpProxy(ifName string) error {
-	cmd := fmt.Sprintf("echo 1 > /proc/sys/net/ipv4/conf/%v/proxy_arp", ifName)
-	_, err := client.plClient.ExecuteRawCommand(cmd)
+	err := client.netUtilsClient.SetProxyArp(ifName)
 	if err != nil {
 		logger.Error("Failed to set ARP proxy", zap.String("interface", ifName), zap.Error(err))
 		return errors.Wrap(err, "failed to set arp proxy")
