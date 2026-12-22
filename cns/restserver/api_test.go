@@ -386,6 +386,28 @@ func TestDeleteContainerIDByOrchestratorContext(t *testing.T) {
 	}
 }
 
+func TestDeleteWebAppsRejectsInvalidStoredID(t *testing.T) {
+	const id = "invalid-id"
+	service := &HTTPRestService{
+		Service: &cns.Service{Service: &common.Service{}},
+		state: &httpRestServiceState{
+			ContainerStatus: map[string]containerstatus{
+				id: {CreateNetworkContainerRequest: cns.CreateNetworkContainerRequest{
+					NetworkContainerType: cns.WebApps,
+					NetworkContainerid:   id,
+				}},
+			},
+		},
+	}
+	req := httptest.NewRequest(http.MethodPost, cns.DeleteNetworkContainer, strings.NewReader(`{"NetworkContainerid":"invalid-id"}`))
+	w := httptest.NewRecorder()
+	service.deleteNetworkContainer(w, req)
+	var resp cns.DeleteNetworkContainerResponse
+	require.NoError(t, decodeResponse(w, &resp))
+	require.Equal(t, types.InvalidParameter, resp.Response.ReturnCode)
+	require.Contains(t, service.state.ContainerStatus, id)
+}
+
 func TestDeleteNetworkContainers(t *testing.T) {
 	fmt.Println("Test: TestDeleteNetworkContainers")
 
@@ -1458,6 +1480,35 @@ func TestHostNCApipaEndpointAPIsDisabled(t *testing.T) {
 			}
 			if resp.Response.ReturnCode != types.InvalidRequest || resp.Response.Message != tt.wantMsg {
 				t.Errorf("expected %s to be disabled, got response %+v", tt.path, resp.Response)
+			}
+		})
+	}
+}
+func TestNetworkAPIsRejectInvalidNetworkName(t *testing.T) {
+	initialized := svc.state.Initialized
+	svc.state.Initialized = true
+	defer func() { svc.state.Initialized = initialized }()
+
+	for _, path := range []string{cns.CreateNetworkPath, cns.DeleteNetworkPath} {
+		t.Run(path, func(t *testing.T) {
+			var body bytes.Buffer
+			if err := json.NewEncoder(&body).Encode(cns.CreateNetworkRequest{NetworkName: "azure/../../containers/x"}); err != nil { //nolint:musttag // request types use their existing Go field names as JSON keys
+				t.Fatal(err)
+			}
+			req, err := http.NewRequestWithContext(context.TODO(), http.MethodPost, path, &body)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, req)
+
+			var resp cns.Response
+			if err := decodeResponse(w, &resp); err != nil {
+				t.Fatal(err)
+			}
+			if resp.ReturnCode != types.InvalidParameter {
+				t.Fatalf("expected InvalidParameter, got %+v", resp)
 			}
 		})
 	}

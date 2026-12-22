@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -590,7 +591,11 @@ func (service *HTTPRestService) restoreNetworkState() error {
 			}
 
 			if enableSnat {
-				err := platform.SetOutboundSNAT(nwInfo.NicInfo.Subnet)
+				subnet, err := netip.ParsePrefix(nwInfo.NicInfo.Subnet)
+				if err != nil {
+					return errors.Wrapf(err, "invalid subnet in saved network %s", nwInfo.NetworkName)
+				}
+				err = platform.SetOutboundSNAT(context.TODO(), subnet)
 				if err != nil {
 					logger.Printf("[Azure CNS] Error setting up SNAT outbound rule %v", err)
 					return err

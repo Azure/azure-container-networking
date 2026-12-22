@@ -254,7 +254,7 @@ func setHostOptions(ncSubnetPrefix *net.IPNet, options map[string]interface{}, i
 
 	snatPrimaryIPJump := fmt.Sprintf("%s --to %s", iptables.Snat, ncPrimaryIP.String())
 	// we need to snat IMDS traffic to node IP, this sets up snat '--to'
-	snatHostIPJump := fmt.Sprintf("%s --to %s", iptables.Snat, info.hostPrimaryIP)
+	snatHostIPJump := fmt.Sprintf("%s --to %s", iptables.Snat, hostIP.String())
 
 	iptablesClient := iptables.NewClient()
 	var iptableCmds []iptables.IPTableEntry
@@ -370,7 +370,7 @@ func getRoutes(cnsRoutes []cns.Route, skipDefaultRoutes bool) ([]network.RouteIn
 		}
 
 		gw := net.ParseIP(route.GatewayIPAddress)
-		if gw == nil && skipDefaultRoutes {
+		if gw == nil && (skipDefaultRoutes || route.GatewayIPAddress != "") {
 			return nil, errors.Wrap(errInvalidGatewayIP, route.GatewayIPAddress)
 		}
 
@@ -520,17 +520,16 @@ func addBackendNICToResult(info *IPResultInfo, addResult *IPAMAddResult, key str
 		return errors.Wrap(err, "Invalid mac address")
 	}
 
-	// return error if pnp id is missing in cns goalstate
-	if info.pnpID == "" {
-		logger.Error("pnp id is not received from cns")
-		return errors.Wrap(err, "pnp id is not received from cns")
+	pnpID, err := network.ParsePnPID(info.pnpID)
+	if err != nil {
+		return errors.Wrap(err, "invalid pnp id from cns")
 	}
 
 	addResult.interfaceInfo[key] = network.InterfaceInfo{
 		NICType:           info.nicType,
 		MacAddress:        macAddress,
 		SkipDefaultRoutes: info.skipDefaultRoutes,
-		PnPID:             info.pnpID,
+		PnPID:             pnpID,
 	}
 
 	return nil

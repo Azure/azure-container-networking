@@ -4,6 +4,7 @@
 package network
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -35,10 +36,6 @@ const (
 	ipv4DefaultHop = "0.0.0.0"
 	// ipv6 default hop
 	ipv6DefaultHop = "::"
-	// ipv6 route cmd
-	routeCmd = "netsh interface ipv6 %s route \"%s\" \"%s\" \"%s\" store=persistent"
-	// add/delete ipv4 and ipv6 route rules to/from windows node
-	netRouteCmd = "netsh interface %s %s route \"%s\" \"%s\" \"%s\""
 	// Default IPv6 Route
 	defaultIPv6Route = "::/0"
 	// Default IPv6 nextHop
@@ -202,15 +199,14 @@ func (nm *networkManager) appIPV6RouteEntry(nwInfo *EndpointInfo) error {
 			ifName = fmt.Sprintf("%s (%s)", ifNamePrefix, nwInfo.MasterIfName)
 		}
 
-		cmd := fmt.Sprintf(routeCmd, "delete", nwInfo.Subnets[1].Prefix.String(),
-			ifName, ipv6DefaultHop)
-		if out, err = nm.plClient.ExecuteRawCommand(cmd); err != nil {
+		prefix := nwInfo.Subnets[1].Prefix.String()
+		if out, err = nm.plClient.ExecuteCommand(context.TODO(), "netsh", "interface", "ipv6", "delete", "route",
+			prefix, ifName, ipv6DefaultHop, "store=persistent"); err != nil {
 			logger.Error("Deleting ipv6 route failed", zap.Any("out", out), zap.Error(err))
 		}
 
-		cmd = fmt.Sprintf(routeCmd, "add", nwInfo.Subnets[1].Prefix.String(),
-			ifName, ipv6DefaultHop)
-		if out, err = nm.plClient.ExecuteRawCommand(cmd); err != nil {
+		if out, err = nm.plClient.ExecuteCommand(context.TODO(), "netsh", "interface", "ipv6", "add", "route",
+			prefix, ifName, ipv6DefaultHop, "store=persistent"); err != nil {
 			logger.Error("Adding ipv6 route failed", zap.Any("out", out), zap.Error(err))
 		}
 	}

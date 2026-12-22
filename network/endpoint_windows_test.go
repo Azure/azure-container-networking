@@ -21,16 +21,17 @@ import (
 	"github.com/Azure/azure-container-networking/network/hnswrapper"
 	"github.com/Azure/azure-container-networking/platform"
 	"github.com/Microsoft/hcsshim/hcn"
+	"github.com/stretchr/testify/require"
 )
 
 var (
-	instanceID      = "12345-abcde-789"
-	locationPath    = "12345-abcde-789-fea14"
-	pnpID           = "PCI\\VEN_15B3&DEV_101C&SUBSYS_000715B3&REV_00\\5&8c5acce&0&0"
-	macAddress      = "60-45-bd-12-45-65"
-	networkID       = "azure-23:34:56:78:90:ab"
-	networkName     = "l1vh"
-	l1vhNetworkType = hcn.Transparent
+	instanceID      PnPID = "12345-abcde-789"
+	locationPath          = "PCIROOT(0)#PCI(0300)#PCI(0000)"
+	pnpID           PnPID = "PCI\\VEN_15B3&DEV_101C&SUBSYS_000715B3&REV_00\\5&8c5acce&0&0"
+	macAddress            = "60-45-bd-12-45-65"
+	networkID             = "azure-23:34:56:78:90:ab"
+	networkName           = "l1vh"
+	l1vhNetworkType       = hcn.Transparent
 )
 
 func TestNewAndDeleteEndpointImplHnsV2(t *testing.T) {
@@ -331,24 +332,65 @@ func TestDisableVFDeviceUnHappyPath(t *testing.T) {
 	}
 }
 
-func TestGetLocationPathHappyPath(t *testing.T) {
-	mockExecClient := platform.NewMockExecClient(false)
-
-	nm := &networkManager{
-		plClient: mockExecClient,
+func TestIPv6NeighborInterfaceAlias(t *testing.T) {
+	t.Parallel()
+	nw := &network{Subnets: []SubnetInfo{{}, {Gateway: net.ParseIP("fe80::1")}}}
+	for _, tt := range []struct{ name, id, want string }{
+		{"ordinary", "abcd1234-eth0", "'vEthernet (abcd1234-eth0)'"},
+		{"apostrophe", "team's NIC", "'vEthernet (team''s NIC)'"},
+		{"literal expression", "nic$(1)", "'vEthernet (nic$(1))'"},
+		{"backtick", "nic`1", "'vEthernet (nic`1)'"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			pl := platform.NewMockExecClient(false)
+			var commands []string
+			pl.SetPowershellCommandResponder(func(cmd string) (string, error) {
+				commands = append(commands, cmd)
+				return "", nil
+			})
+			ep := &EndpointInfo{IPV6Mode: IPV6Nat, EndpointID: tt.id}
+			require.NoError(t, nw.addIPv6NeighborEntryForGateway(ep, pl))
+			require.Equal(t, []string{
+				"New-NetNeighbor -IPAddress fe80::1 -InterfaceAlias " + tt.want + " -LinkLayerAddress '12-34-56-78-9a-bc'",
+			}, commands)
+		})
 	}
+}
 
-	// happy path
-	mockExecClient.SetPowershellCommandResponder(func(cmd string) (string, error) {
-		if strings.Contains(cmd, "Get-PnpDeviceProperty") {
-			return succededCaseReturn, nil
-		}
-		return "", nil
+func TestGetLocationPathHappyPath(t *testing.T) {
+	t.Parallel()
+	pl := platform.NewMockExecClient(false)
+	pl.SetPowershellCommandResponder(func(cmd string) (string, error) {
+		require.Contains(t, cmd, "Get-PnpDeviceProperty")
+		return locationPath, nil
 	})
+	path, err := getLocationPath(pnpID, pl)
+	require.NoError(t, err)
+	require.Equal(t, devLocationPath(locationPath), path)
+}
 
-	_, err := getLocationPath(instanceID, nm.plClient)
-	if err != nil {
-		t.Fatalf("Failed to test get locationPath happy path due to %v", err)
+func TestInvalidLocationStopsDeviceOperations(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ name, output string }{
+		{"empty", ""},
+		{"quote", `PCIROOT(0)#PCI("0300")`},
+		{"expression", "PCIROOT($(1))"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			pl := platform.NewMockExecClient(false)
+			calls := 0
+			pl.SetPowershellCommandResponder(func(cmd string) (string, error) {
+				calls++
+				require.Contains(t, cmd, "Get-PnpDeviceProperty")
+				return tt.output, nil
+			})
+			require.ErrorContains(t, dismountVFDevice(pnpID, pl), "invalid device location path")
+			require.Equal(t, 1, calls)
+			id, err := getPnPDeviceID(pnpID, pl)
+			require.ErrorContains(t, err, "invalid device location path")
+			require.Empty(t, id)
+			require.Equal(t, 2, calls)
+		})
 	}
 }
 
@@ -374,13 +416,17 @@ func TestDismountVFDeviceHappyPath(t *testing.T) {
 
 	// happy path
 	mockExecClient.SetPowershellCommandResponder(func(cmd string) (string, error) {
+		if strings.Contains(cmd, "Get-PnpDeviceProperty") {
+			return locationPath, nil
+		}
 		if strings.Contains(cmd, "Dismount-VMHostAssignableDevice") {
+			require.Contains(t, cmd, `-LocationPath "`+locationPath+`"`)
 			return succededCaseReturn, nil
 		}
 		return "", nil
 	})
 
-	err := dismountVFDevice(locationPath, nm.plClient)
+	err := dismountVFDevice(instanceID, nm.plClient)
 	if err != nil {
 		t.Fatalf("Failed to test dismount vf device happy path due to %v", err)
 	}
@@ -408,17 +454,20 @@ func TestGetPnPDeviceIDHappyPath(t *testing.T) {
 
 	// happy path
 	mockExecClient.SetPowershellCommandResponder(func(cmd string) (string, error) {
-		if strings.Contains(cmd, "Get-PnpDeviceProperty") || strings.Contains(cmd, "Get-VMHostAssignableDevice") {
-			return succededCaseReturn, nil
+		if strings.Contains(cmd, "Get-PnpDeviceProperty") {
+			return locationPath, nil
+		}
+		if strings.Contains(cmd, "Get-VMHostAssignableDevice") {
+			require.Contains(t, cmd, `LocationPath -eq "`+locationPath+`"`)
+			return string(pnpID), nil
 		}
 
 		return "", nil
 	})
 
-	_, err := getPnPDeviceID(instanceID, nm.plClient)
-	if err != nil {
-		t.Fatalf("Failed to test get pnp device id happy path due to %v", err)
-	}
+	id, err := getPnPDeviceID(instanceID, nm.plClient)
+	require.NoError(t, err)
+	require.Equal(t, pnpID, id)
 }
 
 func TestGetPnPDeviceIDUnHappyPath(t *testing.T) {

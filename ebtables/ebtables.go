@@ -4,6 +4,7 @@
 package ebtables
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"strings"
@@ -130,10 +131,7 @@ func GetEbtableRules(tableName, chainName string) ([]string, error) {
 		rules   []string
 	)
 	p := platform.NewExecClient(nil)
-	command := fmt.Sprintf(
-		"ebtables -t %s -L %s --Lmac2",
-		tableName, chainName)
-	out, err := p.ExecuteRawCommand(command)
+	out, err := p.ExecuteCommand(context.TODO(), "ebtables", "-t", tableName, "-L", chainName, "--Lmac2")
 	if err != nil {
 		return nil, err
 	}
@@ -224,11 +222,11 @@ func EbTableRuleExists(tableName, chainName, matchSet string) (bool, error) {
 	return false, nil
 }
 
-// runEbCmd runs an EB rule command.
+// runEbCmd runs a whitespace-delimited EB rule without shell expansion.
 func runEbCmd(table, action, chain, rule string) error {
 	p := platform.NewExecClient(nil)
-	command := fmt.Sprintf("ebtables -t %s %s %s %s", table, action, chain, rule)
-	_, err := p.ExecuteRawCommand(command)
+	args := append([]string{"-t", table, action, chain}, strings.Fields(rule)...)
+	_, err := p.ExecuteCommand(context.TODO(), "ebtables", args...)
 
 	return err
 }

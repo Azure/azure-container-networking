@@ -1,6 +1,7 @@
 // Copyright 2017 Microsoft. All rights reserved.
 // MIT License
 
+//go:build windows
 // +build windows
 
 package routes
@@ -53,7 +54,7 @@ func getInterfaceByAddress(address string) (int, error) {
 func getRoutes() ([]Route, error) {
 	logger.Printf("[Azure CNS] getRoutes")
 
-	c := exec.Command("cmd", "/C", "route", "print")
+	c := exec.Command("route", "print")
 	var routePrintOutput string
 	var routeCount int
 	bytes, err := c.Output()
@@ -153,7 +154,7 @@ func putRoutes(routes []Route) error {
 		exists, err := containsRoute(currentRoutes, route)
 		if err == nil && !exists {
 			args := []string{
-				"/C", "route", "ADD",
+				"ADD",
 				route.destination,
 				"MASK",
 				route.mask,
@@ -165,7 +166,7 @@ func putRoutes(routes []Route) error {
 			}
 			logger.Printf("[Azure CNS] Adding missing route: %v", args)
 
-			c := exec.Command("cmd", args...)
+			c := exec.Command("route", args...)
 			bytes, err := c.Output()
 			if err == nil {
 				logger.Printf("[Azure CNS] Successfully executed add route: %v\n%v", args, string(bytes))

@@ -176,8 +176,10 @@ func rootExecute() error {
 		}
 	}
 
-	handled, _ := network.HandleIfCniUpdate(netPlugin.Update)
-	if handled {
+	handled, err := network.HandleIfCniUpdate(netPlugin.Update)
+	if handled && err != nil {
+		network.PrintCNIError(err.Error())
+	} else if handled {
 		logger.Info("CNI UPDATE finished.")
 	} else if err = netPlugin.Execute(cni.PluginApi(netPlugin)); err != nil {
 		logger.Error("Failed to execute network plugin", zap.Error(err))
