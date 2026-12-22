@@ -35,6 +35,7 @@ import (
 	cniSkel "github.com/containernetworking/cni/pkg/skel"
 	cniTypes "github.com/containernetworking/cni/pkg/types"
 	cniTypesCurr "github.com/containernetworking/cni/pkg/types/100"
+	cniUtils "github.com/containernetworking/cni/pkg/utils"
 	"github.com/pkg/errors"
 	"go.uber.org/zap"
 )
@@ -416,7 +417,7 @@ func (plugin *NetPlugin) Add(args *cniSkel.CmdArgs) error {
 		return err
 	}
 
-	if argErr := plugin.validateArgs(args, nwCfg); argErr != nil {
+	if argErr := plugin.validateArgs(cni.CmdAdd, args, nwCfg); argErr != nil {
 		err = argErr
 		return err
 	}
@@ -458,7 +459,7 @@ func (plugin *NetPlugin) Add(args *cniSkel.CmdArgs) error {
 				cniResult.Interfaces = append(cniResult.Interfaces, &cniTypesCurr.Interface{
 					Name:  epInfo.MasterIfName,
 					Mac:   epInfo.MacAddress.String(),
-					PciID: epInfo.PnPID,
+					PciID: string(epInfo.PnPID),
 				})
 			}
 		}
@@ -955,7 +956,7 @@ func (plugin *NetPlugin) Get(args *cniSkel.CmdArgs) error {
 
 	logger.Info("Read network configuration", zap.Any("config", nwCfg))
 
-	if argErr := plugin.validateArgs(args, nwCfg); argErr != nil {
+	if argErr := plugin.validateArgs(cni.CmdGet, args, nwCfg); argErr != nil {
 		err = argErr
 		return err
 	}
@@ -1042,7 +1043,7 @@ func (plugin *NetPlugin) Delete(args *cniSkel.CmdArgs) error {
 		return err
 	}
 
-	if argErr := plugin.validateArgs(args, nwCfg); argErr != nil {
+	if argErr := plugin.validateArgs(cni.CmdDel, args, nwCfg); argErr != nil {
 		err = argErr
 		return err
 	}
@@ -1233,10 +1234,9 @@ func (plugin *NetPlugin) Delete(args *cniSkel.CmdArgs) error {
 
 // Update handles CNI update commands.
 // Update is only supported for multitenancy and to update routes.
-func (plugin *NetPlugin) Update(args *cniSkel.CmdArgs) error {
+func (plugin *NetPlugin) Update(args *cniSkel.CmdArgs) (err error) {
 	var (
 		result              *cniTypesCurr.Result
-		err                 error
 		nwCfg               *cni.NetworkConfig
 		existingEpInfo      *network.EndpointInfo
 		podCfg              *cni.K8SPodEnvArgs
@@ -1258,7 +1258,7 @@ func (plugin *NetPlugin) Update(args *cniSkel.CmdArgs) error {
 		return err
 	}
 
-	if argErr := plugin.validateArgs(args, nwCfg); argErr != nil {
+	if argErr := plugin.validateArgs(cni.CmdUpdate, args, nwCfg); argErr != nil {
 		err = argErr
 		return err
 	}
@@ -1379,13 +1379,13 @@ func (plugin *NetPlugin) Update(args *cniSkel.CmdArgs) error {
 	targetEpInfo := &network.EndpointInfo{}
 
 	// get the target routes that should replace existingEpInfo.Routes inside the network namespace
-	if targetNetworkConfig.Routes != nil && len(targetNetworkConfig.Routes) > 0 {
-		for _, route := range targetNetworkConfig.Routes {
-			logger.Info("Adding route from routes from targetNetworkConfig to targetEpInfo", zap.Any("route", route))
-			_, dstIPNet, _ := net.ParseCIDR(route.IPAddress)
-			gwIP := net.ParseIP(route.GatewayIPAddress)
-			targetEpInfo.Routes = append(targetEpInfo.Routes, network.RouteInfo{Dst: *dstIPNet, Gw: gwIP, DevName: existingEpInfo.IfName})
-		}
+	routes, err := getRoutes(targetNetworkConfig.Routes, false)
+	if err != nil {
+		return errors.Wrap(err, "invalid routes in CNS update")
+	}
+	for _, route := range routes {
+		route.DevName = existingEpInfo.IfName
+		targetEpInfo.Routes = append(targetEpInfo.Routes, route)
 	}
 
 	logger.Info("Going to collect target routes based on Cnetaddressspace from targetNetworkConfig",
@@ -1395,9 +1395,16 @@ func (plugin *NetPlugin) Update(args *cniSkel.CmdArgs) error {
 	ipconfig := targetNetworkConfig.IPConfiguration
 	for _, ipRouteSubnet := range targetNetworkConfig.CnetAddressSpace {
 		logger.Info("Adding route from cnetAddressspace to targetEpInfo", zap.Any("subnet", ipRouteSubnet))
-		dstIPNet := net.IPNet{IP: net.ParseIP(ipRouteSubnet.IPAddress), Mask: net.CIDRMask(int(ipRouteSubnet.PrefixLength), 32)}
+		ip, dstIPNet, parseErr := ipRouteSubnet.GetIPNet()
+		if parseErr != nil {
+			return errors.Wrap(parseErr, "invalid CNET subnet in CNS update")
+		}
+		dstIPNet.IP = ip
 		gwIP := net.ParseIP(ipconfig.GatewayIPAddress)
-		route := network.RouteInfo{Dst: dstIPNet, Gw: gwIP, DevName: existingEpInfo.IfName}
+		if ipconfig.GatewayIPAddress != "" && gwIP == nil {
+			return errors.Wrap(errInvalidGatewayIP, ipconfig.GatewayIPAddress)
+		}
+		route := network.RouteInfo{Dst: *dstIPNet, Gw: gwIP, DevName: existingEpInfo.IfName}
 		targetEpInfo.Routes = append(targetEpInfo.Routes, route)
 	}
 
@@ -1526,9 +1533,14 @@ func convertCniResultToInterfaceInfo(result *cniTypesCurr.Result) network.Interf
 	return interfaceInfo
 }
 
-func (plugin *NetPlugin) validateArgs(args *cniSkel.CmdArgs, nwCfg *cni.NetworkConfig) error {
-	if !allowedInput.MatchString(args.ContainerID) || !allowedInput.MatchString(args.IfName) {
-		return errors.New("invalid args value")
+func (plugin *NetPlugin) validateArgs(command string, args *cniSkel.CmdArgs, nwCfg *cni.NetworkConfig) error {
+	if args.ContainerID != "" {
+		if err := cniUtils.ValidateContainerID(args.ContainerID); err != nil {
+			return errors.Wrap(err, "invalid container id")
+		}
+	}
+	if err := validateInterfaceArgs(command, args.IfName, args.Netns); err != nil {
+		return err
 	}
 	if !allowedInput.MatchString(nwCfg.Bridge) {
 		return errors.New("invalid network config value")

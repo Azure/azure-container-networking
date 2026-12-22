@@ -4,8 +4,11 @@
 package network
 
 import (
+	"encoding/json"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"testing"
 
@@ -550,5 +553,128 @@ func TestPluginLinuxAdd(t *testing.T) {
 			// ensure deleted
 			require.Empty(t, allEndpoints)
 		})
+	}
+}
+
+type routeUpdateManager struct {
+	*network.MockNetworkManager
+	routes []network.RouteInfo
+}
+
+func (m *routeUpdateManager) GetEndpointInfoBasedOnPODDetails(_, _, _ string, _ bool) (*network.EndpointInfo, error) {
+	return &network.EndpointInfo{IfName: "eth1"}, nil
+}
+
+func (m *routeUpdateManager) UpdateEndpoint(_ string, _, target *network.EndpointInfo) error {
+	m.routes = target.Routes
+	return nil
+}
+
+func TestUpdateRoutesWithNetworkContainerID(t *testing.T) {
+	const ncID = "74b34111-6e92-49ee-a82a-8881c850ce0e"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		resp := cns.GetNetworkContainerResponse{
+			Routes: []cns.Route{{IPAddress: "10.1.0.0/16", GatewayIPAddress: "10.0.0.1"}},
+		}
+		if err := json.NewEncoder(w).Encode(resp); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+
+	cfg := nwCfg
+	cfg.CNSUrl = server.URL
+	for _, tt := range []struct{ name, ifName string }{
+		{"network container", ncID},
+		{"Swift network container", cns.SwiftPrefix + ncID},
+		{"braced Swift network container", cns.SwiftPrefix + "{" + ncID + "}"},
+		{"URN network container", "urn:uuid:" + ncID},
+		{"interface", "eth0"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			plugin := GetTestResources()
+			manager := &routeUpdateManager{MockNetworkManager: network.NewMockNetworkmanager(nil)}
+			plugin.nm = manager
+			require.NoError(t, manager.CreateNetwork(&network.EndpointInfo{NetworkID: cfg.Name}))
+			update := &cniSkel.CmdArgs{
+				IfName:    tt.ifName,
+				Args:      "K8S_POD_NAME=test-pod;K8S_POD_NAMESPACE=test-ns",
+				StdinData: cfg.Serialize(),
+			}
+			require.NoError(t, plugin.Update(update))
+			require.Len(t, manager.routes, 1)
+			require.Equal(t, "eth1", manager.routes[0].DevName)
+			require.Equal(t, "10.1.0.0/16", manager.routes[0].Dst.String())
+		})
+	}
+}
+
+func TestUpdateRejectsInvalidRoutesBeforeChangingEndpoint(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		resp cns.GetNetworkContainerResponse
+	}{
+		{"destination", cns.GetNetworkContainerResponse{Routes: []cns.Route{
+			{IPAddress: "10.1.0.0/16"},
+			{IPAddress: "10.2.0.0/33"},
+		}}},
+		{"gateway", cns.GetNetworkContainerResponse{Routes: []cns.Route{
+			{IPAddress: "10.1.0.0/16", GatewayIPAddress: "invalid"},
+		}}},
+		{"CNET prefix", cns.GetNetworkContainerResponse{CnetAddressSpace: []cns.IPSubnet{
+			{IPAddress: "10.1.0.0", PrefixLength: 33},
+		}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if err := json.NewEncoder(w).Encode(tt.resp); err != nil {
+					t.Error(err)
+				}
+			}))
+			defer server.Close()
+			cfg := nwCfg
+			cfg.CNSUrl = server.URL
+			plugin := GetTestResources()
+			manager := &routeUpdateManager{MockNetworkManager: network.NewMockNetworkmanager(nil)}
+			plugin.nm = manager
+			require.NoError(t, manager.CreateNetwork(&network.EndpointInfo{NetworkID: cfg.Name}))
+			err := plugin.Update(&cniSkel.CmdArgs{
+				IfName:    "eth0",
+				Args:      "K8S_POD_NAME=test-pod;K8S_POD_NAMESPACE=test-ns",
+				StdinData: cfg.Serialize(),
+			})
+			require.Error(t, err)
+			require.Nil(t, manager.routes)
+		})
+	}
+}
+
+func TestValidateArgsLinuxNamespacePath(t *testing.T) {
+	t.Parallel()
+	args := &cniSkel.CmdArgs{ContainerID: "abc123", IfName: "eth0", Netns: "/run/netns/tenant:blue/pod"}
+	require.NoError(t, (&NetPlugin{}).validateArgs(cni.CmdAdd, args, &cni.NetworkConfig{}))
+}
+
+func TestNetworkContainerIDOnlyAllowedForUpdate(t *testing.T) {
+	t.Parallel()
+	plugin := &NetPlugin{}
+	cfg := &cni.NetworkConfig{}
+	input := &cniSkel.CmdArgs{IfName: "74b34111-6e92-49ee-a82a-8881c850ce0e"}
+	for _, cmd := range []string{cni.CmdAdd, cni.CmdGet, cni.CmdDel} {
+		t.Run(cmd, func(t *testing.T) {
+			require.Error(t, plugin.validateArgs(cmd, input, cfg))
+		})
+	}
+	input.IfName = cns.SwiftPrefix + "not-a-valid-uuid"
+	require.Error(t, plugin.validateArgs(cni.CmdUpdate, input, cfg))
+}
+
+func TestValidateIfNameLinux(t *testing.T) {
+	plugin := &NetPlugin{}
+	for _, name := range []string{"", "eth0", "eth0.1", "azv1234abcd5678"} {
+		require.NoError(t, plugin.validateArgs(cni.CmdAdd, &cniSkel.CmdArgs{IfName: name}, &cni.NetworkConfig{}), name)
+	}
+	for _, name := range []string{".", "..", "eth 0", "a/b", "a:b", "averyverylongname", "eth0;reboot"} {
+		require.Error(t, plugin.validateArgs(cni.CmdAdd, &cniSkel.CmdArgs{IfName: name}, &cni.NetworkConfig{}), name)
 	}
 }

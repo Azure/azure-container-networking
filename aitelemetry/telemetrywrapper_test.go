@@ -11,7 +11,6 @@ import (
 
 	"github.com/Azure/azure-container-networking/common"
 	"github.com/Azure/azure-container-networking/log"
-	"github.com/Azure/azure-container-networking/platform"
 )
 
 var (
@@ -29,15 +28,13 @@ func TestMain(m *testing.M) {
 		fmt.Printf("TestST LogDir configuration succeeded\n")
 	}
 
-	p := platform.NewExecClient(nil)
-	if runtime.GOOS == "linux" {
+	metadataFile := "/tmp/azuremetadata.json"
+	if runtime.GOOS != "linux" {
+		metadataFile = filepath.FromSlash(os.Getenv("TEMP")) + "\\azuremetadata.json"
+	}
+	if metadata, readErr := os.ReadFile("metadata_test.json"); readErr == nil {
 		//nolint:errcheck // initial test setup
-		p.ExecuteRawCommand("cp metadata_test.json /tmp/azuremetadata.json")
-	} else {
-		metadataFile := filepath.FromSlash(os.Getenv("TEMP")) + "\\azuremetadata.json"
-		cmd := fmt.Sprintf("copy metadata_test.json %s", metadataFile)
-		//nolint:errcheck // initial test setup
-		p.ExecuteRawCommand(cmd)
+		os.WriteFile(metadataFile, metadata, 0o600)
 	}
 
 	hostu, _ := url.Parse("tcp://" + hostAgentUrl)
@@ -56,15 +53,8 @@ func TestMain(m *testing.M) {
 
 	exitCode := m.Run()
 
-	if runtime.GOOS == "linux" {
-		//nolint:errcheck // test cleanup
-		p.ExecuteRawCommand("rm /tmp/azuremetadata.json")
-	} else {
-		metadataFile := filepath.FromSlash(os.Getenv("TEMP")) + "\\azuremetadata.json"
-		cmd := fmt.Sprintf("del %s", metadataFile)
-		//nolint:errcheck // initial test cleanup
-		p.ExecuteRawCommand(cmd)
-	}
+	//nolint:errcheck // test cleanup
+	os.Remove(metadataFile)
 
 	log.Close()
 	hostAgent.Stop()

@@ -1,6 +1,7 @@
 // Copyright 2017 Microsoft. All rights reserved.
 // MIT License
 
+//go:build windows
 // +build windows
 
 package routes
@@ -29,12 +30,12 @@ func TestMain(m *testing.M) {
 
 func addTestRoute() error {
 	arg := []string{
-		"/C", "route", "ADD", testDest,
+		"ADD", testDest,
 		"MASK", testMask, testGateway, "METRIC", testMetric,
 	}
 	log.Printf("[Azure CNS] Adding missing route: %v", arg)
 
-	c := exec.Command("cmd", arg...)
+	c := exec.Command("route", arg...)
 	bytes, err := c.Output()
 	if err == nil {
 		log.Printf("[Azure CNS] Successfully executed add route: %v\n%v",
@@ -50,12 +51,12 @@ func addTestRoute() error {
 
 func deleteTestRoute() error {
 	args := []string{
-		"/C", "route", "DELETE", testDest, "MASK", testMask,
+		"DELETE", testDest, "MASK", testMask,
 		testGateway, "METRIC", testMetric,
 	}
 	log.Printf("[Azure CNS] Deleting route: %v", args)
 
-	c := exec.Command("cmd", args...)
+	c := exec.Command("route", args...)
 	bytes, err := c.Output()
 	if err == nil {
 		log.Printf("[Azure CNS] Successfully executed delete route: %v\n%v",

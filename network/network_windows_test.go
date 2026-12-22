@@ -18,6 +18,7 @@ import (
 	"github.com/Azure/azure-container-networking/network/hnswrapper"
 	"github.com/Azure/azure-container-networking/platform"
 	"github.com/Microsoft/hcsshim/hcn"
+	"github.com/stretchr/testify/require"
 )
 
 var (
@@ -244,6 +245,28 @@ func TestDeleteNetworkImplHnsV1WithTimeout(t *testing.T) {
 	}
 }
 
+func TestPersistentIPv6RouteArguments(t *testing.T) {
+	_, subnet, err := net.ParseCIDR("fc00::/64")
+	require.NoError(t, err)
+	exec := platform.NewMockExecClient(false)
+	var calls [][]string
+	exec.SetExecCommand(func(cmd string, args ...string) (string, error) {
+		require.Equal(t, "netsh", cmd)
+		calls = append(calls, args)
+		return "", nil
+	})
+	nm := networkManager{plClient: exec}
+	require.NoError(t, nm.appIPV6RouteEntry(&EndpointInfo{
+		IPV6Mode:     IPV6Nat,
+		MasterIfName: "Ethernet 2",
+		Subnets:      []SubnetInfo{{}, {Prefix: *subnet}},
+	}))
+	require.Equal(t, [][]string{
+		{"interface", "ipv6", "delete", "route", "fc00::/64", "vEthernet (Ethernet 2)", "::", "store=persistent"},
+		{"interface", "ipv6", "add", "route", "fc00::/64", "vEthernet (Ethernet 2)", "::", "store=persistent"},
+	}, calls)
+}
+
 func TestAddIPv6DefaultRoute(t *testing.T) {
 	_, ipnetv4, _ := net.ParseCIDR("10.240.0.0/12")
 	_, ipnetv6, _ := net.ParseCIDR("fc00::/64")
@@ -408,7 +431,7 @@ func TestAddIPv6DefaultRouteUnhappyPathAddRoute(t *testing.T) {
 }
 
 func TestNewNetworkImplHnsV2ForBackendNIC(t *testing.T) {
-	pnpID := "PCI\\VEN_15B3&DEV_101C&SUBSYS_000715B3&REV_00\\5&8c5acce&0&0"
+	pnpID := PnPID("PCI\\VEN_15B3&DEV_101C&SUBSYS_000715B3&REV_00\\5&8c5acce&0&0")
 
 	nm := &networkManager{
 		ExternalInterfaces: map[string]*externalInterface{},

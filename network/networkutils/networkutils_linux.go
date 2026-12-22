@@ -4,6 +4,7 @@
 package networkutils
 
 import (
+	"context"
 	"fmt"
 	"net"
 
@@ -31,11 +32,7 @@ RFC for Link Local Addresses: https://tools.ietf.org/html/rfc3927
 */
 
 const (
-	toggleIPV6Cmd        = "sysctl -w net.ipv6.conf.all.disable_ipv6=%d"
-	enableIPV6ForwardCmd = "sysctl -w net.ipv6.conf.all.forwarding=1"
-	enableIPV4ForwardCmd = "sysctl -w net.ipv4.conf.all.forwarding=1"
-	disableRACmd         = "sysctl -w net.ipv6.conf.%s.accept_ra=0"
-	acceptRAV6File       = "/proc/sys/net/ipv6/conf/%s/accept_ra"
+	acceptRAV6File = "/proc/sys/net/ipv6/conf/%s/accept_ra"
 )
 
 var logger = log.CNILogger.With(zap.String("component", "net-utils"))
@@ -209,7 +206,7 @@ func (nu NetworkUtils) BlockIPAddresses(iptablesClient ipTablesClient, bridgeNam
 }
 
 func (nu NetworkUtils) EnableIPV4Forwarding() error {
-	_, err := nu.plClient.ExecuteRawCommand(enableIPV4ForwardCmd)
+	_, err := nu.plClient.ExecuteCommand(context.TODO(), "sysctl", "-w", "net.ipv4.conf.all.forwarding=1")
 	if err != nil {
 		logger.Error("Enable ipv4 forwarding failed with", zap.Error(err))
 		return errors.Wrap(err, "enable ipv4 forwarding failed")
@@ -219,8 +216,7 @@ func (nu NetworkUtils) EnableIPV4Forwarding() error {
 }
 
 func (nu NetworkUtils) EnableIPV6Forwarding() error {
-	cmd := fmt.Sprint(enableIPV6ForwardCmd)
-	_, err := nu.plClient.ExecuteRawCommand(cmd)
+	_, err := nu.plClient.ExecuteCommand(context.TODO(), "sysctl", "-w", "net.ipv6.conf.all.forwarding=1")
 	if err != nil {
 		logger.Error("Enable ipv6 forwarding failed with", zap.Error(err))
 		return err
@@ -232,8 +228,7 @@ func (nu NetworkUtils) EnableIPV6Forwarding() error {
 // This functions enables/disables ipv6 setting based on enable parameter passed.
 func (nu NetworkUtils) UpdateIPV6Setting(disable int) error {
 	// sysctl -w net.ipv6.conf.all.disable_ipv6=0/1
-	cmd := fmt.Sprintf(toggleIPV6Cmd, disable)
-	_, err := nu.plClient.ExecuteRawCommand(cmd)
+	_, err := nu.plClient.ExecuteCommand(context.TODO(), "sysctl", "-w", fmt.Sprintf("net.ipv6.conf.all.disable_ipv6=%d", disable))
 	if err != nil {
 		logger.Error("Update IPV6 Setting failed with", zap.Error(err))
 	}
@@ -260,8 +255,7 @@ func (nu NetworkUtils) DisableRAForInterface(ifName string) error {
 		return nil
 	}
 
-	cmd := fmt.Sprintf(disableRACmd, ifName)
-	out, err := nu.plClient.ExecuteRawCommand(cmd)
+	out, err := nu.SetInterfaceSysctl("ipv6", ifName, "accept_ra", "0")
 	if err != nil {
 		logger.Error("Diabling ra failed with", zap.Error(err), zap.Any("out", out))
 	}
@@ -270,9 +264,15 @@ func (nu NetworkUtils) DisableRAForInterface(ifName string) error {
 }
 
 func (nu NetworkUtils) SetProxyArp(ifName string) error {
-	cmd := fmt.Sprintf("echo 1 > /proc/sys/net/ipv4/conf/%v/proxy_arp", ifName)
-	_, err := nu.plClient.ExecuteRawCommand(cmd)
+	_, err := nu.SetInterfaceSysctl("ipv4", ifName, "proxy_arp", "1")
 	return errors.Wrapf(err, "failed to set proxy arp for interface %v", ifName)
+}
+
+// SetInterfaceSysctl sets net.<family>.conf.<ifName>.<key> without a shell.
+// The key uses "/" separators so that dots in interface names (eth0.1) stay literal.
+// ifName must be an existing kernel interface name. CNI validates CNI_IFNAME at ingestion.
+func (nu NetworkUtils) SetInterfaceSysctl(family, ifName, key, value string) (string, error) {
+	return nu.plClient.ExecuteCommand(context.TODO(), "sysctl", "-w", "net/"+family+"/conf/"+ifName+"/"+key+"="+value)
 }
 
 func getPrivateIPSpace() []string {

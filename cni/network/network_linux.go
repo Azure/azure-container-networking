@@ -9,6 +9,8 @@ import (
 	"github.com/Azure/azure-container-networking/network"
 	"github.com/Azure/azure-container-networking/network/policy"
 	cniTypesCurr "github.com/containernetworking/cni/pkg/types/100"
+	cniUtils "github.com/containernetworking/cni/pkg/utils"
+	"github.com/pkg/errors"
 	"go.uber.org/zap"
 )
 
@@ -18,6 +20,27 @@ const (
 )
 
 const snatConfigFileName = "/tmp/snatConfig"
+
+// Linux namespace paths can contain colons. They do not encode container IDs.
+func validateInterfaceArgs(command, name, _ string) error {
+	if name == "" {
+		return nil
+	}
+	// CNS sends the network container ID in CNI_IFNAME for UPDATE.
+	// The stored endpoint supplies the actual interface name.
+	if command == cni.CmdUpdate {
+		if _, err := cns.ParseNetworkContainerID(name); err == nil {
+			return nil
+		}
+	}
+	if !allowedInput.MatchString(name) {
+		return errors.New("invalid args value")
+	}
+	if err := cniUtils.ValidateInterfaceName(name); err != nil {
+		return errors.Wrap(err, "invalid interface name")
+	}
+	return nil
+}
 
 func addDefaultRoute(gwIPString string, epInfo *network.EndpointInfo, result *network.InterfaceInfo) {
 	_, defaultIPNet, _ := net.ParseCIDR("0.0.0.0/0")

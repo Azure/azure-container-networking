@@ -106,6 +106,24 @@ func TestNewPodInfoFromIPConfigsRequest(t *testing.T) {
 	}
 }
 
+func TestParseNetworkContainerID(t *testing.T) {
+	t.Parallel()
+	const id = "f47ac10b-58cc-0372-8567-0e02b2c3d479"
+	for _, tt := range []struct{ name, input string }{
+		{"plain", id},
+		{"Swift", SwiftPrefix + id},
+		{"braces", "{" + id + "}"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ParseNetworkContainerID(tt.input)
+			assert.NoError(t, err)
+			assert.Equal(t, id, got.String())
+		})
+	}
+	_, err := ParseNetworkContainerID("x" + id + "y")
+	assert.ErrorIs(t, err, ErrInvalidNCID)
+}
+
 func TestCreateNetworkContainerRequestValidate(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -122,6 +140,26 @@ func TestCreateNetworkContainerRequestValidate(t *testing.T) {
 		{
 			name: "valid",
 			req: CreateNetworkContainerRequest{
+				NetworkContainerid: "f47ac10b-58cc-0372-8567-0e02b2c3d479",
+				IPConfiguration: IPConfiguration{
+					IPSubnet: IPSubnet{IPAddress: "10.0.0.4"},
+				},
+			},
+			wantErr: false,
+		},
+		{
+			name: "valid",
+			req: CreateNetworkContainerRequest{
+				NetworkContainerid: "f47ac10b-58cc-0372-8567-0e02b2c3d479",
+				IPConfiguration: IPConfiguration{
+					IPSubnet: IPSubnet{IPAddress: "2001:db8::4"},
+				},
+			},
+			wantErr: false,
+		},
+		{
+			name: "valid",
+			req: CreateNetworkContainerRequest{
 				NetworkContainerid: SwiftPrefix + "f47ac10b-58cc-0372-8567-0e02b2c3d479",
 			},
 			wantErr: false,
@@ -130,6 +168,26 @@ func TestCreateNetworkContainerRequestValidate(t *testing.T) {
 			name: "invalid",
 			req: CreateNetworkContainerRequest{
 				NetworkContainerid: "-f47ac10b-58cc-0372-8567-0e02b2c3d479",
+			},
+			wantErr: true,
+		},
+		{
+			name: "invalid",
+			req: CreateNetworkContainerRequest{
+				NetworkContainerid: "f47ac10b-58cc-0372-8567-0e02b2c3d479",
+				IPConfiguration: IPConfiguration{
+					IPSubnet: IPSubnet{IPAddress: "10.0.0"},
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "invalid",
+			req: CreateNetworkContainerRequest{
+				NetworkContainerid: "f47ac10b-58cc-0372-8567-0e02b2c3d479",
+				IPConfiguration: IPConfiguration{
+					IPSubnet: IPSubnet{IPAddress: "2001:db8:"},
+				},
 			},
 			wantErr: true,
 		},

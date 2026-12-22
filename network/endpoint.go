@@ -111,7 +111,7 @@ type EndpointInfo struct {
 	DisableHairpinOnHostInterface bool
 	IsIPv6Enabled                 bool
 	HostSubnetPrefix              string // can be used later to add an external interface
-	PnPID                         string
+	PnPID                         PnPID
 }
 
 // RouteInfo contains information about an IP route.
@@ -137,7 +137,7 @@ type InterfaceInfo struct {
 	SkipDefaultRoutes bool
 	HostSubnetPrefix  net.IPNet // Move this field from ipamAddResult
 	NCResponse        *cns.GetNetworkContainerResponse
-	PnPID             string
+	PnPID             PnPID
 	EndpointPolicies  []policy.Policy
 }
 
