@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Opens PRs as acn-automation[bot] for auto/* branches pushed by GitHub Actions.
-# Branch naming: auto/backport/<pr>/<base-branch> targets <base-branch>; any other auto/* targets master.
+# Branch naming: auto/backport/<id>/release/<x> targets release/<x> (<id> is a PR number or a single segment such as go-bump-1.26.12-<digest>); any other auto/* targets master.
 # SOURCE_BRANCH=refs/heads/auto/... handles only that branch (push-triggered run); otherwise all
 # auto/* branches are swept. MODE=canary only mints, reads the repo and revokes. DRY_RUN=true lists
 # what would be opened.
@@ -63,7 +63,7 @@ for ref in $refs; do
   fi
 
   base=master
-  if [[ $branch =~ ^auto/backport/[0-9]+/(.+)$ ]]; then base=${BASH_REMATCH[1]}; fi
+  if [[ $branch =~ ^auto/backport/[^/]+/(release/.+)$ ]]; then base=${BASH_REMATCH[1]}; fi
   title=$(jq -r '.commit.message | split("\n")[0]' <<<"$commit")
   body=$(jq -r '.commit.message | split("\n")[1:] | join("\n")' <<<"$commit")
   body+=$'\n\n---\n'"Opened automatically by acn-automation from branch \`$branch\`."

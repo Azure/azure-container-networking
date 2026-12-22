@@ -6,7 +6,7 @@ license: MIT
 compatibility: Designed for GitHub Copilot Coding Agent and Claude Code.
 metadata:
   author: behzad-mir
-  version: "4.6.0"
+  version: "4.7.0"
 allowed-tools: Read Edit Write Glob Grep Bash(go:*) Bash(make:*) Bash(skopeo:*) Bash(git:*) Bash(gh:*) Agent
 ---
 
@@ -504,6 +504,16 @@ done
 4. Do NOT run `go mod tidy` — existing go.sum remains valid for version bumps
 5. Update the `FROM ...@sha` pins directly in the component and `.pipelines/build/dockerfiles/` Dockerfiles (resolve digests with `skopeo`; never guess)
 6. Title: `chore(release/v1.8): upgrade Go <OLD> → <NEW>`
+
+### Tier 1/2 Automation (no agent)
+
+Digest refreshes and patch bumps are not done by an agent. Each week `go-version-check.yaml` runs
+`.github/scripts/go-bump-push.sh`, which applies `.github/scripts/go-bump.sh` within the branch's
+current Go minor. It runs on master and on each release branch in the `backport-release` matrix,
+then pushes `auto/go-bump-<patch>-<digest>` (master) or
+`auto/backport/go-bump-<patch>-<digest>/<release-branch>`. The `acn-automation` ADO pipeline
+(`.pipelines/acn-automation/pr-opener.yaml`) opens the PR as `acn-automation[bot]`. Only minor
+upgrades (tier 3) and FIPS prerequisites become issues.
 
 ---
 

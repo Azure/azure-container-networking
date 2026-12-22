@@ -262,154 +262,73 @@ jobs:
           echo "| **Update type** | **\`$CHECK_UPDATE_TYPE\`** |" >> "$GITHUB_STEP_SUMMARY"
 
   # ═══════════════════════════════════════════════════════════════════
-  # Tier 1 & 2: Create issue and assign to Copilot coding agent
+  # Tier 1 & 2: deterministic digest/patch bump on master
+  # Pushes auto/go-bump-* with GITHUB_TOKEN; the acn-automation ADO
+  # pipeline (.pipelines/acn-automation/pr-opener.yaml) opens the PR.
+  # Runs even when a minor upgrade is pending so the current minor stays patched.
   # ═══════════════════════════════════════════════════════════════════
   auto-bump:
     needs: check-go-update
     permissions:
-      contents: read
-      issues: write
-    if: |
-      needs.check-go-update.outputs.update_type != 'none'
-      && needs.check-go-update.outputs.update_type != 'minor'
-      && github.event.inputs.dry_run != 'true'
+      contents: write
+      pull-requests: read
     runs-on: ubuntu-latest
     steps:
-      - name: Create issue for Copilot
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+
+      - name: Bump Go pins and push auto branch
         env:
           GH_TOKEN: ${{ github.token }}
-          UPDATE_TYPE: ${{ needs.check-go-update.outputs.update_type }}
-          PR_GO_MINOR: ${{ needs.check-go-update.outputs.go_minor }}
-          PR_LATEST_PATCH: ${{ needs.check-go-update.outputs.latest_patch }}
-          PR_GOMOD_VERSION: ${{ needs.check-go-update.outputs.gomod_version }}
-          PR_LATEST_PATCH_DIGEST: ${{ needs.check-go-update.outputs.latest_patch_digest }}
-          PR_GO_TAG: ${{ needs.check-go-update.outputs.go_tag }}
-          PR_CURRENT_DIGEST: ${{ needs.check-go-update.outputs.current_digest }}
-          PR_LATEST_DIGEST: ${{ needs.check-go-update.outputs.latest_digest }}
-          PR_LATEST_GO_VERSION: ${{ needs.check-go-update.outputs.latest_go_version }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-
-          if [ "$UPDATE_TYPE" = "patch" ]; then
-            TITLE="chore: bump Go ${PR_GO_MINOR} → ${PR_LATEST_PATCH}"
-            MARKER="go-patch-update:${PR_LATEST_PATCH}"
-            BODY="## Go Patch Bump
-
-          **From:** \`${PR_GO_MINOR}\` (preferred toolchain: \`${PR_GOMOD_VERSION}\`)
-          **To:** \`${PR_LATEST_PATCH}\`
-          **Digest:** \`${PR_LATEST_PATCH_DIGEST}\`
-
-          ---
-          <!-- ${MARKER} -->
-          "
-          else
-            TITLE="chore: refresh Go image digest for ${PR_GO_TAG}"
-            MARKER="go-digest-update:${PR_GO_TAG}"
-            BODY="## Go Image Digest Refresh
-
-          **Tag:** \`${PR_GO_TAG}\`
-          **Old digest:** \`${PR_CURRENT_DIGEST}\`
-          **New digest:** \`${PR_LATEST_DIGEST}\`
-          **Go version in image:** \`${PR_LATEST_GO_VERSION}\`
-
-          This is a same-tag image rebuild (security patches, base OS updates).
-
-          ---
-          <!-- ${MARKER} -->
-          "
-          fi
-
-          # Dedup: skip if an open issue already exists for this update.
-          # Match the marker as an exact substring of the body. Do NOT use
-          # `gh issue list --search`: GitHub's full-text index tokenizes markers
-          # like `go-patch-update:1.26.8` on `-`, `:` and `.`, so it returns
-          # false positives (unrelated issues) and silently suppresses creation.
-          EXISTING_ISSUE=$(gh issue list --repo "$REPO" --state open --limit 200 --json number,body \
-            | jq -r --arg m "$MARKER" 'map(select((.body // "") | contains($m))) | .[0].number // empty')
-          if [ -n "$EXISTING_ISSUE" ]; then
-            echo "::notice::Issue #$EXISTING_ISSUE already exists for this update — skipping"
-            exit 0
-          fi
-
-          # Build Copilot instructions
-          ISSUE_BODY="${BODY}
-
-          ### Instructions for Copilot Agent
-
-          Use the \`acn-go-version-bump\` skill (\`.github/skills/acn-go-version-bump/SKILL.md\`) to perform this upgrade.
-
-          > **IMPORTANT:** Keep each module's \`go\` compatibility floor unchanged.
-          > Patch bumps update the preferred \`toolchain\` directive instead.
-
-          **Steps:**
-          1. For a patch bump, run \`hack/scripts/update-go-toolchain.sh ${PR_LATEST_PATCH}\`; for a digest refresh, update the toolchain only if the image's Go version changed
-          2. Update the \`FROM ...golang:...@sha\` pin in each Dockerfile (component dirs + \`.pipelines/build/dockerfiles/\`) to the new Go image — use the digest shown above, or re-resolve it with \`skopeo inspect docker://<image> --format '{{.Digest}}'\`; never hand-write or guess a digest
-          3. Update \`.pipelines/build/scripts/install-go.sh\` DEFAULT_IMAGE digest
-          4. Update \`bpf-prog/ipv6-hp-bpf/linux.Dockerfile\` Go image tag and SHA — **WARNING:** this Dockerfile uses a plain Debian-based Go image (NOT \`-azurelinux3.0\`). Resolve its digest separately: \`skopeo inspect docker://mcr.microsoft.com/oss/go/microsoft/golang:${PR_LATEST_PATCH}\`
-          5. Update \`npm/linux.Dockerfile\` and \`npm/windows.Dockerfile\` Go tag (e.g., \`golang:1.26.5\` → \`golang:${PR_LATEST_PATCH}\`)
-          6. Verify the updated Dockerfiles are committed — both \`.pipelines/build/dockerfiles/\` and component directories
-          7. Do NOT change GOEXPERIMENT settings — patch bumps don't change crypto requirements
-          8. Do NOT modify any \`go.sum\` files or raise any \`go\` directive
-          "
-
-          gh label create "Agent-Generated" --repo "$REPO" --description "Created by automation" --color "ededed" 2>/dev/null || true
-
-          ISSUE_URL=$(gh issue create \
-            --repo "$REPO" \
-            --title "$TITLE" \
-            --body "$ISSUE_BODY" \
-            --label "Agent-Generated")
-
-          # Assign Copilot coding agent via GraphQL (REST assignee API does not work for bots)
-          ISSUE_NUMBER=$(echo "$ISSUE_URL" | grep -oE '[0-9]+$')
-          ISSUE_NODE_ID=$(gh api graphql \
-            -f query='{ repository(owner:"'"${REPO%%/*}"'", name:"'"${REPO##*/}"'") { issue(number:'"$ISSUE_NUMBER"') { id } } }' \
-            --jq '.data.repository.issue.id')
-          gh api graphql -f query='mutation {
-            addAssigneesToAssignable(input: {
-              assignableId: "'"$ISSUE_NODE_ID"'",
-              assigneeIds: ["BOT_kgDOC9w8XQ"]
-            }) { assignable { ... on Issue { assignees(first:3) { nodes { login } } } } }
-          }'
-          echo "::notice::Created issue $ISSUE_URL and assigned to Copilot"
+          GH_REPO: ${{ github.repository }}
+          DRY_RUN: ${{ github.event.inputs.dry_run == 'true' }}
+        run: .github/scripts/go-bump-push.sh master
 
   # ═══════════════════════════════════════════════════════════════════
-  # Backport: Create issue for Copilot to apply Tier 1/2 to release/v1.8
+  # Backport: same bump on release branches, within each branch's own Go minor
+  # Pushes auto/backport/go-bump-*/<branch>; the branch must carry
+  # .pipelines/acn-automation/pr-opener.yaml for the PR to be opened.
   # ═══════════════════════════════════════════════════════════════════
   backport-release:
-    needs: [check-go-update, auto-bump]
     permissions:
-      contents: read
+      contents: write
       issues: write
-    if: |
-      needs.check-go-update.outputs.update_type != 'none'
-      && needs.check-go-update.outputs.update_type != 'minor'
-      && github.event.inputs.dry_run != 'true'
+      pull-requests: read
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         branch: [release/v1.8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ matrix.branch }}
+          path: src
+
+      # Release branches may predate the bump scripts; always run master's copy.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+          path: automation
+          sparse-checkout: .github/scripts
           persist-credentials: false
 
       - name: Check prerequisites on release branch
         id: prereqs
+        working-directory: src
         env:
-          TARGET_MINOR: ${{ needs.check-go-update.outputs.go_minor }}
           MATRIX_BRANCH: ${{ matrix.branch }}
         run: |
           set -euo pipefail
-          TARGET_MIN_NUM=$(echo "$TARGET_MINOR" | cut -d. -f2)
+          BRANCH_GO_MINOR=$(grep -oP '^FROM.*golang:\K\d+\.\d+' cni/Dockerfile | head -1)
+          MIN_NUM=$(echo "$BRANCH_GO_MINOR" | cut -d. -f2)
 
-          # Determine GOEXPERIMENT requirements
-          if [ "$TARGET_MIN_NUM" -ge 27 ]; then
+          # Determine GOEXPERIMENT requirements for the branch's own Go minor
+          if [ "$MIN_NUM" -ge 27 ]; then
             GOEXP_CGO1=""
             GOEXP_CGO0=""
-          elif [ "$TARGET_MIN_NUM" -ge 26 ]; then
+          elif [ "$MIN_NUM" -ge 26 ]; then
             GOEXP_CGO1="systemcrypto"
             GOEXP_CGO0="ms_nocgo_opensslcrypto"
           else
@@ -420,28 +339,20 @@ jobs:
           echo "goexp_cgo0=$GOEXP_CGO0" >> "$GITHUB_OUTPUT"
 
           # Check if release branch has correct FIPS setup
-          FIPS_CORRECT="true"
+          FIPS_NEEDED="false"
           if [ -n "$GOEXP_CGO1" ]; then
             while IFS= read -r script; do
               if grep -q "CGO_ENABLED=1" "$script" && ! grep -q "GOEXPERIMENT=$GOEXP_CGO1" "$script"; then
-                FIPS_CORRECT="false"
+                FIPS_NEEDED="true"
               fi
             done < <(find .pipelines/build/scripts -name '*.sh' -type f 2>/dev/null || true)
           fi
 
-          FIPS_NEEDED="false"
-          if [ "$TARGET_MIN_NUM" -ge 26 ] && [ "$FIPS_CORRECT" = "false" ]; then
-            FIPS_NEEDED="true"
-          fi
-
-          # Get current Go minor on this branch
-          BRANCH_GO_MINOR=$(grep -oP '^FROM.*golang:\K\d+\.\d+' cni/Dockerfile | head -1)
-          echo "branch_go_minor=$BRANCH_GO_MINOR" >> "$GITHUB_OUTPUT"
           echo "fips_needed=$FIPS_NEEDED" >> "$GITHUB_OUTPUT"
           echo "::notice::Release branch ${MATRIX_BRANCH}: Go=$BRANCH_GO_MINOR, FIPS needed=$FIPS_NEEDED"
 
       - name: Create prerequisite issue if FIPS not ready
-        if: steps.prereqs.outputs.fips_needed == 'true'
+        if: steps.prereqs.outputs.fips_needed == 'true' && github.event.inputs.dry_run != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -450,7 +361,10 @@ jobs:
           GOEXP_CGO0: ${{ steps.prereqs.outputs.goexp_cgo0 }}
         run: |
           MARKER="fips-prereq:${MATRIX_BRANCH}"
-          # Exact substring match — see note on dedup in the auto-bump job.
+          # Match the marker as an exact substring of the body. Do NOT use
+          # `gh issue list --search`: GitHub's full-text index tokenizes markers
+          # on `-`, `:` and `.`, so it returns false positives and silently
+          # suppresses creation.
           EXISTING_ISSUE=$(gh issue list --repo "$REPO" --state open --limit 200 --json number,body \
             | jq -r --arg m "$MARKER" 'map(select((.body // "") | contains($m))) | .[0].number // empty')
           if [ -n "$EXISTING_ISSUE" ]; then
@@ -463,8 +377,8 @@ jobs:
             --title "chore: FIPS prerequisites needed on ${MATRIX_BRANCH} before Go backport" \
             --body "## Prerequisites Needed on \`${MATRIX_BRANCH}\`
 
-          The Go version automation detected an update on master, but \`${MATRIX_BRANCH}\` has
-          incorrect FIPS configuration for the current Go version.
+          The Go version automation wants to bump \`${MATRIX_BRANCH}\`, but the branch has
+          incorrect FIPS configuration for its Go version.
 
           **FIPS rules:**
           - CGO_ENABLED=1: GOEXPERIMENT=\`${GOEXP_CGO1}\`
@@ -476,85 +390,15 @@ jobs:
           <!-- ${MARKER} -->
           "
 
-      - name: Create backport issue for Copilot
+      - name: Bump Go pins and push auto branch
         if: steps.prereqs.outputs.fips_needed == 'false'
+        working-directory: src
         env:
           GH_TOKEN: ${{ github.token }}
-          UPDATE_TYPE: ${{ needs.check-go-update.outputs.update_type }}
+          GH_REPO: ${{ github.repository }}
           MATRIX_BRANCH: ${{ matrix.branch }}
-          PR_GO_MINOR: ${{ needs.check-go-update.outputs.go_minor }}
-          PR_LATEST_PATCH: ${{ needs.check-go-update.outputs.latest_patch }}
-          BRANCH_GO_MINOR: ${{ steps.prereqs.outputs.branch_go_minor }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-
-          # Skip if release branch is on a different minor
-          if [ "$BRANCH_GO_MINOR" != "$PR_GO_MINOR" ]; then
-            echo "::warning::Release branch is on Go $BRANCH_GO_MINOR, master is on $PR_GO_MINOR — skipping"
-            exit 0
-          fi
-
-          if [ "$UPDATE_TYPE" = "patch" ]; then
-            TITLE="chore(${MATRIX_BRANCH}): bump Go ${PR_GO_MINOR} → ${PR_LATEST_PATCH}"
-          else
-            TITLE="chore(${MATRIX_BRANCH}): refresh Go image digest"
-          fi
-
-          # Dedup
-          MARKER="go-backport:${MATRIX_BRANCH}:${UPDATE_TYPE}"
-          # Exact substring match — see note on dedup in the auto-bump job.
-          EXISTING_ISSUE=$(gh issue list --repo "$REPO" --state open --limit 200 --json number,body \
-            | jq -r --arg m "$MARKER" 'map(select((.body // "") | contains($m))) | .[0].number // empty')
-          if [ -n "$EXISTING_ISSUE" ]; then
-            echo "::notice::Backport issue #$EXISTING_ISSUE already exists — skipping"
-            exit 0
-          fi
-
-          BACKPORT_BODY="## Backport: Go version update for \`${MATRIX_BRANCH}\`
-
-          **Update type:** \`${UPDATE_TYPE}\`
-          **Target branch:** \`${MATRIX_BRANCH}\`
-
-          ### Instructions for Copilot Agent
-
-          Use the \`acn-go-version-bump\` skill (\`.github/skills/acn-go-version-bump/SKILL.md\`).
-
-          **Base your PR on:** \`${MATRIX_BRANCH}\` (NOT master)
-
-          1. Check out \`${MATRIX_BRANCH}\` as your base
-          2. Update the \`FROM ...golang:...@sha\` pin in every component and \`.pipelines/build/dockerfiles/\` Dockerfile (the Dockerfiles are the source of truth)
-          3. Update \`.pipelines/build/scripts/install-go.sh\` DEFAULT_IMAGE digest
-          4. Update \`bpf-prog/ipv6-hp-bpf/linux.Dockerfile\` — **WARNING:** uses plain Debian-based image, resolve digest separately
-          5. Update \`npm/linux.Dockerfile\` and \`npm/windows.Dockerfile\` Go tag
-          6. For a patch update, update every module's preferred \`toolchain\` without raising its \`go\` compatibility floor; for a digest refresh, update it only if the image's Go version changed
-          7. Do NOT run \`go mod tidy\` — it times out in the agent environment
-          8. Do NOT change GOEXPERIMENT settings
-
-          ---
-          <!-- ${MARKER} -->
-          "
-
-          gh label create "Agent-Generated" --repo "$REPO" --description "Created by automation" --color "ededed" 2>/dev/null || true
-
-          ISSUE_URL=$(gh issue create \
-            --repo "$REPO" \
-            --title "$TITLE" \
-            --body "$BACKPORT_BODY" \
-            --label "Agent-Generated")
-
-          # Assign Copilot coding agent via GraphQL
-          ISSUE_NUMBER=$(echo "$ISSUE_URL" | grep -oE '[0-9]+$')
-          ISSUE_NODE_ID=$(gh api graphql \
-            -f query='{ repository(owner:"'"${REPO%%/*}"'", name:"'"${REPO##*/}"'") { issue(number:'"$ISSUE_NUMBER"') { id } } }' \
-            --jq '.data.repository.issue.id')
-          gh api graphql -f query='mutation {
-            addAssigneesToAssignable(input: {
-              assignableId: "'"$ISSUE_NODE_ID"'",
-              assigneeIds: ["BOT_kgDOC9w8XQ"]
-            }) { assignable { ... on Issue { assignees(first:3) { nodes { login } } } } }
-          }'
-          echo "::notice::Created backport issue $ISSUE_URL and assigned to Copilot"
+          DRY_RUN: ${{ github.event.inputs.dry_run == 'true' }}
+        run: ../automation/.github/scripts/go-bump-push.sh "$MATRIX_BRANCH"
 
   # ═══════════════════════════════════════════════════════════════════
   # Tier 3: Minor/Major — Copilot Agent handles the upgrade
