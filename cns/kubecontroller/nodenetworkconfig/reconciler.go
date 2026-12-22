@@ -29,50 +29,45 @@ type cnsClient interface {
 
 type nodenetworkconfigSink func(*v1alpha.NodeNetworkConfig) error
 
-// Deprecated: use nodenetworkconfigSink instead
-type nodeNetworkConfigListener interface {
-	// Deprecated: use nodenetworkconfigSink instead
-	Update(*v1alpha.NodeNetworkConfig) error // phasing this out in favor of the sink
-}
-
 type nncGetter interface {
 	Get(context.Context, types.NamespacedName) (*v1alpha.NodeNetworkConfig, error)
 }
 
 // Reconciler watches for CRD status changes
 type Reconciler struct {
-	cnscli             cnsClient
-	ipampoolmonitorcli nodenetworkconfigSink
-	nnccli             nncGetter
-	once               sync.Once
-	started            chan any
-	nodeIP             string
-	isSwiftV2          bool
-	initializer        nodenetworkconfigSink
-	ipv6PrefixClamp    int
-	prefixSinks        []func([]string) error
+	cnscli          cnsClient
+	nncSink         chan<- v1alpha.NodeNetworkConfig
+	nnccli          nncGetter
+	once            sync.Once
+	started         chan any
+	nodeIP          string
+	isSwiftV2       bool
+	initializer     nodenetworkconfigSink
+	ipv6PrefixClamp int
+	prefixSinks     []func([]string) error
 }
 
-// NewReconciler creates a NodeNetworkConfig Reconciler which will get updates from the Kubernetes
-// apiserver for NNC events.
-// Provided nncListeners are passed the NNC after the Reconcile preprocesses it. Note: order matters! The
-// passed Listeners are notified in the order provided.
-func NewReconciler(cnscli cnsClient, initializer nodenetworkconfigSink, monitor nodeNetworkConfigListener, nodeIP string, isSwiftV2 bool, ipv6PrefixClamp int, enableBlackholeRoutes bool) *Reconciler {
+// NewReconciler creates a NodeNetworkConfig Reconciler that processes NNC events from the Kubernetes API server.
+// The reconciler sends dynamic NNC updates to nncSink after CNS updates network containers.
+func NewReconciler(
+	cnscli cnsClient, initializer nodenetworkconfigSink, nncSink chan<- v1alpha.NodeNetworkConfig,
+	nodeIP string, isSwiftV2 bool, ipv6PrefixClamp int, enableBlackholeRoutes bool,
+) *Reconciler {
 	r := &Reconciler{
-		cnscli:             cnscli,
-		ipampoolmonitorcli: monitor.Update,
-		started:            make(chan any),
-		nodeIP:             nodeIP,
-		isSwiftV2:          isSwiftV2,
-		initializer:        initializer,
-		ipv6PrefixClamp:    ipv6PrefixClamp,
+		cnscli:          cnscli,
+		nncSink:         nncSink,
+		started:         make(chan any),
+		nodeIP:          nodeIP,
+		isSwiftV2:       isSwiftV2,
+		initializer:     initializer,
+		ipv6PrefixClamp: ipv6PrefixClamp,
 	}
 	r.configurePlatformSink(enableBlackholeRoutes)
 	return r
 }
 
 // WithPrefixSink registers fn to receive the overlay NCs' primary prefixes on
-// every reconcile, after the NCs are applied. Sinks run as NNC listeners: an
+// every reconcile, after CNS applies the NCs. A sink
 // error fails the reconcile and delays the Reconciler from being Started.
 func (r *Reconciler) WithPrefixSink(fn func([]string) error) {
 	r.prefixSinks = append(r.prefixSinks, fn)
@@ -80,7 +75,6 @@ func (r *Reconciler) WithPrefixSink(fn func([]string) error) {
 
 // Reconcile is called on CRD status changes
 func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
-	listenersToNotify := []nodenetworkconfigSink{}
 	nnc, err := r.nnccli.Get(ctx, req.NamespacedName)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
@@ -120,6 +114,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 	goals := make([]restserver.NetworkContainerGoal, 0, ncCount)
 	// Dual-stack overlay uses separate IPv4 and IPv6 network containers.
 	var prefixes []string
+	hasDynamicNC := false
 	for i := range nnc.Status.NetworkContainers {
 		// check if this NC matches the Node IP if we have one to check against
 		if r.nodeIP != "" {
@@ -145,8 +140,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 		default: // For backward compatibility, default will be treated as Dynamic too.
 			req, err = CreateNCRequestFromDynamicNC(nnc.Status.NetworkContainers[i])
 			validateVersion = true
-			// in dynamic, we will also push this NNC to the IPAM Pool Monitor when we're done.
-			listenersToNotify = append(listenersToNotify, r.ipampoolmonitorcli)
+			hasDynamicNC = true
 		}
 
 		if err != nil {
@@ -160,12 +154,6 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 		ipAssignments += len(req.SecondaryIPConfigs)
 	}
 
-	for _, sink := range r.prefixSinks {
-		listenersToNotify = append(listenersToNotify, func(*v1alpha.NodeNetworkConfig) error {
-			return sink(prefixes)
-		})
-	}
-
 	// apply all NCs of the NNC together, so that a failure leaves CNS state unchanged
 	responseCode := r.cnscli.CreateOrUpdateNetworkContainersInternal(goals)
 	if err := restserver.ResponseCodeToError(responseCode); err != nil {
@@ -176,10 +164,17 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 	// record assigned IPs metric
 	allocatedIPs.Set(float64(ipAssignments))
 
-	// push the NNC to the registered NNC listeners.
-	for _, l := range listenersToNotify {
-		if err := l(nnc); err != nil {
-			return reconcile.Result{}, errors.Wrap(err, "nnc listener return error during update")
+	for _, sink := range r.prefixSinks {
+		if err := sink(prefixes); err != nil {
+			return reconcile.Result{}, errors.Wrap(err, "prefix sink returned error during update")
+		}
+	}
+
+	if hasDynamicNC && r.nncSink != nil {
+		select {
+		case <-ctx.Done():
+			return reconcile.Result{}, errors.Wrap(ctx.Err(), "context closed while sending NNC update")
+		case r.nncSink <- *nnc:
 		}
 	}
 
@@ -205,10 +200,8 @@ func (r *Reconciler) Started(ctx context.Context) (bool, error) {
 	}
 }
 
-// SetupWithManager Sets up the reconciler with a new manager, filtering using NodeNetworkConfigFilter on nodeName.
-// filterGenerationChange will check the old and new object's generation and only reconcile updates where the
-// generation is the same. This is typically used in IPAMv1 but should be set to false in IPAMv2.
-func (r *Reconciler) SetupWithManager(mgr ctrl.Manager, node *v1.Node, filterGenerationChange bool) error {
+// SetupWithManager registers the reconciler with mgr and filters events to NNCs controlled by node.
+func (r *Reconciler) SetupWithManager(mgr ctrl.Manager, node *v1.Node) error {
 	r.nnccli = nodenetworkconfig.NewClient(mgr.GetClient())
 	err := ctrl.NewControllerManagedBy(mgr).
 		For(&v1alpha.NodeNetworkConfig{}).
@@ -218,13 +211,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager, node *v1.Node, filterGen
 				return false
 			},
 			UpdateFunc: func(ue event.UpdateEvent) bool {
-				if ue.ObjectOld == nil || ue.ObjectNew == nil {
-					return false
-				}
-				if filterGenerationChange {
-					return ue.ObjectOld.GetGeneration() == ue.ObjectNew.GetGeneration()
-				}
-				return true
+				return ue.ObjectOld != nil && ue.ObjectNew != nil
 			},
 		}).
 		WithEventFilter(predicate.NewPredicateFuncs(func(object client.Object) bool {
