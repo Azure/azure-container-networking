@@ -28,7 +28,6 @@ data:
       "EnableAsyncPodDelete": true,
       "EnableCNIConflistGeneration": false,
       "EnableStateMigration": false,
-      "EnableSubnetScarcity": false,
       "InitializeFromCNI": false,
       "ManageEndpointState": true,
       "MetricsBindAddress": ":10092",

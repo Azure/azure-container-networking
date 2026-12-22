@@ -14,7 +14,6 @@ import (
 	"github.com/Azure/azure-container-networking/cns/ipampool"
 	"github.com/Azure/azure-container-networking/cns/ipampool/metrics"
 	"github.com/Azure/azure-container-networking/cns/kubecontroller/ciliumnode"
-	cssctrl "github.com/Azure/azure-container-networking/cns/kubecontroller/clustersubnetstate"
 	mtpncctrl "github.com/Azure/azure-container-networking/cns/kubecontroller/multitenantpodnetworkconfig"
 	nicncctrl "github.com/Azure/azure-container-networking/cns/kubecontroller/nicnetworkconfig"
 	nncctrl "github.com/Azure/azure-container-networking/cns/kubecontroller/nodenetworkconfig"
@@ -24,8 +23,6 @@ import (
 	"github.com/Azure/azure-container-networking/cns/restserver"
 	cnipodprovider "github.com/Azure/azure-container-networking/cns/stateprovider/cni"
 	cnstypes "github.com/Azure/azure-container-networking/cns/types"
-	"github.com/Azure/azure-container-networking/crd/clustersubnetstate"
-	cssv1alpha1 "github.com/Azure/azure-container-networking/crd/clustersubnetstate/api/v1alpha1"
 	"github.com/Azure/azure-container-networking/crd/multitenancy"
 	mtv1alpha1 "github.com/Azure/azure-container-networking/crd/multitenancy/api/v1alpha1"
 	"github.com/Azure/azure-container-networking/crd/nodenetworkconfig"
@@ -217,9 +214,6 @@ func InitializeCRDState(ctx context.Context, z *zap.Logger, httpRestService *res
 	if err = v1alpha.AddToScheme(scheme); err != nil {
 		return errors.Wrap(err, "failed to add nodenetworkconfig/v1alpha to scheme")
 	}
-	if err = cssv1alpha1.AddToScheme(scheme); err != nil {
-		return errors.Wrap(err, "failed to add clustersubnetstate/v1alpha1 to scheme")
-	}
 	if err = mtv1alpha1.AddToScheme(scheme); err != nil {
 		return errors.Wrap(err, "failed to add multitenantpodnetworkconfig/v1alpha1 to scheme")
 	}
@@ -248,14 +242,6 @@ func InitializeCRDState(ctx context.Context, z *zap.Logger, httpRestService *res
 		},
 	}
 
-	if cnsconfig.EnableSubnetScarcity {
-		cacheOpts.ByObject[&cssv1alpha1.ClusterSubnetState{}] = cache.ByObject{
-			Namespaces: map[string]cache.Config{
-				kubeSystemNamespace: {},
-			},
-		}
-	}
-
 	managerOpts := ctrlmgr.Options{
 		Scheme:  scheme,
 		Metrics: ctrlmetrics.Options{BindAddress: "0"},
@@ -273,15 +259,10 @@ func InitializeCRDState(ctx context.Context, z *zap.Logger, httpRestService *res
 	cachedscopedcli := nncctrl.NewScopedClient(nodenetworkconfig.NewClient(manager.GetClient()), types.NamespacedName{Namespace: kubeSystemNamespace, Name: nodeName})
 
 	// Build the IPAM Pool monitor
-	cssCh := make(chan cssv1alpha1.ClusterSubnetState)
 	ipDemandCh := make(chan int)
 	nncCh := make(chan v1alpha.NodeNetworkConfig)
-	cssSrc := func(context.Context) ([]cssv1alpha1.ClusterSubnetState, error) { return nil, nil }
-	if cnsconfig.EnableSubnetScarcity {
-		cssSrc = clustersubnetstate.NewClient(manager.GetClient()).List
-	}
-	poolMonitor := ipampool.NewMonitor(z, httpRestService, cachedscopedcli, ipDemandCh, nncCh, cssCh)
-	obs := metrics.NewLegacyMetricsObserver(httpRestService.GetPodIPConfigState, cachedscopedcli.Get, cssSrc)
+	poolMonitor := ipampool.NewMonitor(z, httpRestService, cachedscopedcli, ipDemandCh, nncCh)
+	obs := metrics.NewLegacyMetricsObserver(httpRestService.GetPodIPConfigState, cachedscopedcli.Get)
 	poolMonitor.WithLegacyMetricsObserver(obs)
 
 	// Start building the NNC Reconciler
@@ -308,14 +289,6 @@ func InitializeCRDState(ctx context.Context, z *zap.Logger, httpRestService *res
 	// pass Node to the Reconciler for Controller xref
 	if err := nncReconciler.SetupWithManager(manager, node); err != nil { //nolint:govet // intentional shadow
 		return errors.Wrapf(err, "failed to setup nnc reconciler with manager")
-	}
-
-	if cnsconfig.EnableSubnetScarcity {
-		// ClusterSubnetState reconciler
-		cssReconciler := cssctrl.New(cssCh)
-		if err := cssReconciler.SetupWithManager(manager); err != nil {
-			return errors.Wrapf(err, "failed to setup css reconciler with manager")
-		}
 	}
 
 	pw := podctrl.New(z)

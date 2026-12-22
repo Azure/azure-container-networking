@@ -25,7 +25,6 @@ data:
       "ChannelMode": "CRD",
       "EnableAsyncPodDelete": true,
       "EnableStateMigration": false,
-      "EnableSubnetScarcity": false,
       "InitializeFromCNI": true,
       "ManageEndpointState": false,
       "ProgramSNATIPTables": false

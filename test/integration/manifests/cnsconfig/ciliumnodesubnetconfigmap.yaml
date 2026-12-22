@@ -28,7 +28,6 @@ data:
       "EnableAsyncPodDelete": true,
       "EnableCNIConflistGeneration": true,
       "EnableStateMigration": false,
-      "EnableSubnetScarcity": false,
       "InitializeFromCNI": false,
       "ManageEndpointState": true,
       "ProgramSNATIPTables": false

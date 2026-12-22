@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/Azure/azure-container-networking/cns"
-	"github.com/Azure/azure-container-networking/crd/clustersubnetstate/api/v1alpha1"
 	"github.com/Azure/azure-container-networking/crd/nodenetworkconfig/api/v1alpha"
 	"github.com/pkg/errors"
 	"go.uber.org/zap"
@@ -30,10 +29,9 @@ type ipStateStore interface {
 }
 
 type scaler struct {
-	batch     int64
-	buffer    float64
-	exhausted bool
-	max       int64
+	batch  int64
+	buffer float64
+	max    int64
 }
 
 type Monitor struct {
@@ -44,20 +42,18 @@ type Monitor struct {
 	demand                int64
 	request               int64
 	demandSource          <-chan int
-	cssSource             <-chan v1alpha1.ClusterSubnetState
 	nncSource             <-chan v1alpha.NodeNetworkConfig
 	started               chan interface{}
 	once                  sync.Once
 	legacyMetricsObserver func(context.Context) error
 }
 
-func NewMonitor(z *zap.Logger, store ipStateStore, nnccli nodeNetworkConfigSpecUpdater, demandSource <-chan int, nncSource <-chan v1alpha.NodeNetworkConfig, cssSource <-chan v1alpha1.ClusterSubnetState) *Monitor { //nolint:lll // it's fine
+func NewMonitor(z *zap.Logger, store ipStateStore, nnccli nodeNetworkConfigSpecUpdater, demandSource <-chan int, nncSource <-chan v1alpha.NodeNetworkConfig) *Monitor {
 	return &Monitor{
 		z:                     z.With(zap.String("component", "ipam-pool-monitor")),
 		store:                 store,
 		nnccli:                nnccli,
 		demandSource:          demandSource,
-		cssSource:             cssSource,
 		nncSource:             nncSource,
 		started:               make(chan interface{}),
 		legacyMetricsObserver: func(context.Context) error { return nil },
@@ -78,9 +74,6 @@ func (pm *Monitor) Start(ctx context.Context) error {
 		case demand := <-pm.demandSource: // updated demand for IPs, recalculate request
 			pm.demand = int64(demand)
 			pm.z.Info("demand update", zap.Int64("demand", pm.demand))
-		case css := <-pm.cssSource: // received an updated ClusterSubnetState, recalculate request
-			pm.scaler.exhausted = css.Status.Exhausted
-			pm.z.Info("exhaustion update", zap.Bool("exhausted", pm.scaler.exhausted))
 		case nnc := <-pm.nncSource: // received a new NodeNetworkConfig, extract the data from it and recalculate request
 			pm.scaler.max = int64(math.Min(float64(nnc.Status.Scaler.MaxIPCount), DefaultMaxIPs))
 			pm.scaler.batch = int64(math.Min(math.Max(float64(nnc.Status.Scaler.BatchSize), 1), float64(pm.scaler.max)))
@@ -110,16 +103,8 @@ func (pm *Monitor) Start(ctx context.Context) error {
 }
 
 func (pm *Monitor) reconcile(ctx context.Context) error {
-	// if the subnet is exhausted, locally overwrite the batch/minfree/maxfree in the meta copy for this iteration
-	// (until the controlplane owns this and modifies the scaler values for us directly instead of writing "exhausted")
-	// TODO(rbtr)
-	s := pm.scaler
-	if s.exhausted {
-		s.batch = 1
-		s.buffer = 1
-	}
-
 	// calculate the target state from the current pool state and scaler
+	s := pm.scaler
 	target := calculateTargetIPCountOrMax(pm.demand, s.batch, s.max, s.buffer)
 	pm.z.Info("calculated new request", zap.Int64("demand", pm.demand), zap.Int64("batch", s.batch), zap.Int64("max", s.max), zap.Float64("buffer", s.buffer), zap.Int64("target", target))
 	delta := target - pm.request

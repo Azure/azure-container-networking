@@ -40,7 +40,6 @@ type CNSConfig struct {
 	EnableOverlayBlackholeRoutes    bool
 	EnablePprof                     bool
 	EnableStateMigration            bool
-	EnableSubnetScarcity            bool
 	EnableStaleHNSCleanupOnNCCreate bool
 	VFPPendingRetryTimeoutMs        int
 	EnableSwiftV1DualStack          bool

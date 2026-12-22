@@ -11,8 +11,6 @@ const (
 	PodnetARMIDLabel         = "podnet_arm_id"
 	customerMetricLabel      = "customer_metric"
 	customerMetricLabelValue = "customer metric"
-	SubnetIPExhausted        = 1
-	SubnetIPNotExhausted     = 0
 )
 
 var (
@@ -112,14 +110,6 @@ var (
 		},
 		[]string{SubnetLabel, SubnetCIDRLabel, PodnetARMIDLabel},
 	)
-	IpamSubnetExhaustionState = prometheus.NewGaugeVec(
-		prometheus.GaugeOpts{
-			Name:        "cx_ipam_subnet_exhaustion_state",
-			Help:        "IPAM view of subnet exhaustion state",
-			ConstLabels: prometheus.Labels{customerMetricLabel: customerMetricLabelValue},
-		},
-		[]string{SubnetLabel, SubnetCIDRLabel, PodnetARMIDLabel},
-	)
 )
 
 func init() {
@@ -136,6 +126,5 @@ func init() {
 		IpamSecondaryIPCount,
 		IpamRequestedIPConfigCount,
 		IpamTotalIPCount,
-		IpamSubnetExhaustionState,
 	)
 }

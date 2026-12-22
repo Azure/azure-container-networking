@@ -24,12 +24,11 @@ data:
       "AsyncPodDeletePath": "/var/run/azure-vnet/deleteIDs",
       "ChannelMode": "CRD",
       "CNIConflistFilepath": "/etc/cni/net.d/15-azure-swift-overlay.conflist",
-      "CNIConflistScenario": "v4overlay",
+      "CNIConflistScenario": "overlay",
       "EnableAsyncPodDelete": true,
       "EnableCNIConflistGeneration": true,
       "EnableOverlayBlackholeRoutes": true,
       "EnableStateMigration": false,
-      "EnableSubnetScarcity": false,
       "InitializeFromCNI": true,
       "ManageEndpointState": false,
       "ProgramSNATIPTables": false
