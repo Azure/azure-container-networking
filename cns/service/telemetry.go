@@ -63,8 +63,8 @@ func telemetryConfig(cfg *cores.AppInsightsConfig, ts configuration.TelemetrySet
 	return &ai
 }
 
-func startTelemetry(z *zap.Logger, cfg *cores.AppInsightsConfig, ts configuration.TelemetrySettings) *logger.Telemetry {
-	t := &logger.Telemetry{
+func startTelemetry(z *zap.Logger, cfg *cores.AppInsightsConfig, ts configuration.TelemetrySettings) *logger.TelemetryConfig {
+	t := &logger.TelemetryConfig{
 		DisableTrace:  ts.DisableAll || ts.DisableTrace,
 		DisableEvent:  ts.DisableAll || ts.DisableEvent,
 		DisableMetric: ts.DisableAll || ts.DisableMetric,

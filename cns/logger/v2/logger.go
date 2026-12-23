@@ -30,8 +30,13 @@ type Output struct {
 	Fields    []zap.Field
 }
 
-// New builds the CNS logger. The caller owns the returned closer, even on error.
-func New(cfg Config, out Output, t *Telemetry, metadata []zap.Field) (*zap.Logger, func(), error) {
+// New builds the CNS logger and its optional telemetry. The caller owns the returned closer, even on error.
+func New(
+	cfg Config,
+	out Output,
+	telemetry *TelemetryConfig,
+	metadata []zap.Field,
+) (*zap.Logger, *Telemetry, func(), error) {
 	closer := compoundCloser{}
 	if cfg.Level == "" {
 		cfg.level = out.Level
@@ -45,14 +50,14 @@ func New(cfg Config, out Output, t *Telemetry, metadata []zap.Field) (*zap.Logge
 	case log.TargetSyslog:
 		core, closeSyslog, err := syslogCore(cfg.level)
 		if err != nil {
-			return nil, closer.Close, err
+			return nil, nil, closer.Close, err
 		}
 		sinks = append(sinks, core)
 		closer = append(closer, closeSyslog)
 	case log.TargetLogfile:
 		// The file core below handles both file targets.
 	default:
-		return nil, closer.Close, fmt.Errorf("invalid log target %d", out.Target)
+		return nil, nil, closer.Close, fmt.Errorf("invalid log target %d", out.Target)
 	}
 	if cfg.File == nil && (out.Target == log.TargetLogfile || out.Target == log.TargetStdOutAndLogFile) {
 		dir := out.Directory
@@ -73,27 +78,29 @@ func New(cfg Config, out Output, t *Telemetry, metadata []zap.Field) (*zap.Logge
 	if cfg.File != nil {
 		fileCore, fileCloser, err := cores.FileCore(cfg.File)
 		if err != nil {
-			return nil, closer.Close, err //nolint:wrapcheck // it's an internal pkg
+			return nil, nil, closer.Close, err //nolint:wrapcheck // it's an internal pkg
 		}
 		closer = append(closer, fileCloser)
 		sinks = append(sinks, fileCore)
 	}
 	platform, platformCloser, err := platformCore(&cfg)
 	if err != nil {
-		return nil, closer.Close, err
+		return nil, nil, closer.Close, err
 	}
 	closer = append(closer, platformCloser)
 	platform = platform.With(metadata)
 	sinks = append(sinks, platform)
-	if t != nil {
-		t.events = zap.New(platform).With(zap.Int("pid", os.Getpid())).With(out.Fields...)
-		if cfg.AppInsights != nil && t.Client != nil && !t.DisableTrace {
-			ai := cores.ApplicationInsightsCore(cfg.AppInsights, t.trackTrace, t.Client.Flush)
+	var t *Telemetry
+	if telemetry != nil {
+		events := zap.New(platform).With(zap.Int("pid", os.Getpid())).With(out.Fields...)
+		t = newTelemetry(*telemetry, events)
+		if client := telemetry.Client; cfg.AppInsights != nil && client != nil && !telemetry.DisableTrace {
+			ai := cores.ApplicationInsightsCore(cfg.AppInsights, t.traceHandler(client.TrackLog), client.Flush)
 			sinks = append(sinks, ai.With(metadata))
 		}
 	}
 	z := zap.New(zapcore.NewTee(sinks...), zap.AddCaller()).With(zap.Int("pid", os.Getpid())).With(out.Fields...)
-	return z, sync.OnceFunc(func() {
+	return z, t, sync.OnceFunc(func() {
 		_ = z.Sync()
 		closer.Close()
 	}), nil

@@ -11,6 +11,7 @@ import (
 	"github.com/Azure/azure-container-networking/log"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 type recorder struct {
@@ -31,10 +32,17 @@ func TestTelemetryContext(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(`{"appInsights":{"level":"warn"},"file":{"level":"debug"}}`), &cfg))
 	dir := t.TempDir()
 	r := &recorder{}
-	telemetry := &Telemetry{Client: r}
-	z, closeLogger, err := New(cfg, Output{Target: log.TargetLogfile, Directory: dir}, telemetry, []zap.Field{zap.String("account", "subscription")})
+	options := &TelemetryConfig{Client: r}
+	z, telemetry, closeLogger, err := New(
+		cfg,
+		Output{Target: log.TargetLogfile, Directory: dir},
+		options,
+		[]zap.Field{zap.String("account", "subscription")},
+	)
 	t.Cleanup(closeLogger)
 	require.NoError(t, err)
+	// Changing the construction inputs must not redirect an existing logger.
+	*options = TelemetryConfig{DisableEvent: true, DisableMetric: true, DisableTrace: true}
 	child := z.With(zap.String("module", "ipam"))
 	telemetry.SetAPIServer("server")
 	child.Debug("local only")
@@ -86,9 +94,15 @@ func TestTelemetryFilters(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := &recorder{}
-			telemetry := &Telemetry{Client: r, DisableTrace: tc.disableTrace, DisableMetric: tc.disableMetric, DisableEvent: tc.disableEvent}
 			dir := t.TempDir()
-			z, closeLogger, err := New(Config{AppInsights: &cores.AppInsightsConfig{}}, Output{Target: log.TargetLogfile, Directory: dir, Level: zap.DebugLevel}, telemetry, nil)
+			z, telemetry, closeLogger, err := New(
+				Config{AppInsights: &cores.AppInsightsConfig{}},
+				Output{Target: log.TargetLogfile, Directory: dir, Level: zap.DebugLevel},
+				&TelemetryConfig{
+					Client: r, DisableTrace: tc.disableTrace, DisableMetric: tc.disableMetric, DisableEvent: tc.disableEvent,
+				},
+				nil,
+			)
 			t.Cleanup(closeLogger)
 			require.NoError(t, err)
 			z.Debug("local log")
@@ -102,6 +116,33 @@ func TestTelemetryFilters(t *testing.T) {
 			require.Contains(t, string(data), "local log")
 		})
 	}
+}
+
+func TestPlatformEventsWithoutClient(t *testing.T) {
+	t.Parallel()
+	core, logs := observer.New(zap.InfoLevel)
+	platform := zap.New(core)
+	event := ai.Event{EventName: "snapshot", ResourceID: "nc", Properties: map[string]string{"network": "test"}}
+	telemetry := newTelemetry(TelemetryConfig{}, platform)
+	telemetry.SetNode("ServiceFabric", "node", "")
+	telemetry.TrackEvent(event)
+	telemetry.TrackMetric(ai.Metric{Name: "heartbeat"})
+	disabled := newTelemetry(TelemetryConfig{DisableEvent: true}, platform)
+	disabled.TrackEvent(event)
+
+	require.Equal(t, 1, logs.Len())
+	entry := logs.All()[0]
+	require.Equal(t, "snapshot", entry.Message)
+	require.Equal(t, "nc", entry.ContextMap()["resource_id"])
+	require.Equal(t, map[string]string{"network": "test"}, entry.ContextMap()["properties"])
+}
+
+func TestNilTelemetry(t *testing.T) {
+	t.Parallel()
+	var telemetry *Telemetry
+	telemetry.SetNode("ServiceFabric", "node", "")
+	telemetry.TrackEvent(ai.Event{})
+	telemetry.TrackMetric(ai.Metric{})
 }
 
 func TestBuildKeyFallback(t *testing.T) {

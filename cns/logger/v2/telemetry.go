@@ -9,15 +9,43 @@ import (
 	"go.uber.org/zap"
 )
 
-// Telemetry shares node metadata across zap child loggers, metrics and events.
-type Telemetry struct {
+// TelemetryConfig selects the outputs that share the Application Insights client.
+type TelemetryConfig struct {
 	Client        ai.TelemetryHandle
 	DisableTrace  bool
 	DisableMetric bool
 	DisableEvent  bool
-	events        *zap.Logger
-	mu            sync.RWMutex
-	dimensions    map[string]string
+}
+
+// Telemetry shares node metadata across zap child loggers, metrics and events.
+type Telemetry struct {
+	events     []func(ai.Event)
+	metric     func(ai.Metric)
+	mu         sync.RWMutex
+	dimensions map[string]string
+}
+
+func newTelemetry(cfg TelemetryConfig, platform *zap.Logger) *Telemetry {
+	t := &Telemetry{}
+	client := cfg.Client
+	if !cfg.DisableEvent {
+		t.events = append(t.events, func(event ai.Event) {
+			platform.Info(event.EventName, zap.String("resource_id", event.ResourceID), zap.Reflect("properties", event.Properties))
+		})
+		if client != nil {
+			t.events = append(t.events, func(event ai.Event) {
+				event.Properties = t.properties(event.Properties)
+				client.TrackEvent(event)
+			})
+		}
+	}
+	if !cfg.DisableMetric && client != nil {
+		t.metric = func(metric ai.Metric) {
+			metric.CustomDimensions = t.properties(metric.CustomDimensions)
+			client.TrackMetric(metric)
+		}
+	}
+	return t
 }
 
 func (t *Telemetry) SetNode(orchestrator, nodeID, partition string) {
@@ -60,35 +88,31 @@ func (t *Telemetry) addDimensions(props map[string]string) {
 	t.mu.RUnlock()
 }
 
-func (t *Telemetry) trackTrace(trace *appinsights.TraceTelemetry) {
-	trace.Properties["Level"] = trace.SeverityLevel.String()
-	t.addDimensions(trace.Properties)
-	t.Client.TrackLog(ai.Report{
-		Message:          trace.Message,
-		Level:            trace.SeverityLevel,
-		Tags:             trace.Tags,
-		CustomDimensions: trace.Properties,
-		Context:          trace.Properties["NodeID"],
-	})
+func (t *Telemetry) traceHandler(track func(ai.Report)) func(*appinsights.TraceTelemetry) {
+	return func(trace *appinsights.TraceTelemetry) {
+		trace.Properties["Level"] = trace.SeverityLevel.String()
+		t.addDimensions(trace.Properties)
+		track(ai.Report{
+			Message:          trace.Message,
+			Level:            trace.SeverityLevel,
+			Tags:             trace.Tags,
+			CustomDimensions: trace.Properties,
+			Context:          trace.Properties["NodeID"],
+		})
+	}
 }
 
 func (t *Telemetry) TrackEvent(event ai.Event) {
-	if t == nil || t.DisableEvent {
+	if t == nil {
 		return
 	}
-	if t.events != nil {
-		t.events.Info(event.EventName, zap.String("resource_id", event.ResourceID), zap.Reflect("properties", event.Properties))
-	}
-	if t.Client != nil {
-		event.Properties = t.properties(event.Properties)
-		t.Client.TrackEvent(event)
+	for _, send := range t.events {
+		send(event)
 	}
 }
 
 func (t *Telemetry) TrackMetric(metric ai.Metric) {
-	if t == nil || t.DisableMetric || t.Client == nil {
-		return
+	if t != nil && t.metric != nil {
+		t.metric(metric)
 	}
-	metric.CustomDimensions = t.properties(metric.CustomDimensions)
-	t.Client.TrackMetric(metric)
 }

@@ -185,7 +185,7 @@ func run() (exitCode int) {
 	if logLevel == log.LevelDebug {
 		output.Level = zap.DebugLevel
 	}
-	bootstrap, closeBootstrap, err := loggerv2.New(loggerv2.Config{}, output, nil, nil)
+	bootstrap, _, closeBootstrap, err := loggerv2.New(loggerv2.Config{}, output, nil, nil)
 	defer closeBootstrap()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -228,9 +228,9 @@ func run() (exitCode int) {
 	logConfig := cnsconfig.Logger
 	logConfig.AppInsights = telemetryConfig(logConfig.AppInsights, ts)
 	logConfig.NormalizeAppInsights()
-	t := startTelemetry(bootstrap, logConfig.AppInsights, ts)
-	if t.Client != nil {
-		defer t.Client.Close(int(logConfig.AppInsights.GracePeriod.Duration / time.Second))
+	telemetryCfg := startTelemetry(bootstrap, logConfig.AppInsights, ts)
+	if telemetryCfg.Client != nil {
+		defer telemetryCfg.Client.Close(int(logConfig.AppInsights.GracePeriod.Duration / time.Second))
 	}
 	metadata, _ := acn.GetHostMetadata(aitelemetry.MetadataFile)
 	host, _ := os.Hostname()
@@ -240,7 +240,7 @@ func run() (exitCode int) {
 		zap.String("kubernetes_apiserver", os.Getenv("KUBERNETES_SERVICE_HOST")),
 	}
 	closeBootstrap()
-	z, closeLogger, err := loggerv2.New(logConfig, output, t, loggerv2.MetadataToFields(metadata))
+	z, t, closeLogger, err := loggerv2.New(logConfig, output, telemetryCfg, loggerv2.MetadataToFields(metadata))
 	defer closeLogger()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -249,7 +249,7 @@ func run() (exitCode int) {
 	zap.ReplaceGlobals(z)
 	config.Logger = z.With(zap.String("module", "cns service"))
 	config.Telemetry = t
-	if !ts.DisableAll && !ts.DisableEvent && ts.ConfigSnapshotIntervalInMins > 0 {
+	if !telemetryCfg.DisableEvent && ts.ConfigSnapshotIntervalInMins > 0 {
 		go metric.SendCNSConfigSnapshot(rootCtx, cnsconfig, t)
 	}
 	z.Info("CNS configuration loaded", zap.String("channelMode", cnsconfig.ChannelMode))
@@ -485,10 +485,10 @@ func run() (exitCode int) {
 		startPodDeleteWatcher(rootCtx, z, cnsconfig)
 	}
 
-	if !ts.DisableAll && !ts.DisableMetric {
+	if !telemetryCfg.DisableMetric {
 		go metric.SendHeartBeat(rootCtx, time.Minute*time.Duration(ts.HeartBeatIntervalInMins), nmagentMonitor, cnsconfig.ChannelMode, t)
 	}
-	if !ts.DisableAll && !ts.DisableEvent {
+	if !telemetryCfg.DisableEvent {
 		go httpRemoteRestService.SendNCSnapShotPeriodically(rootCtx, cnsconfig.TelemetrySettings.SnapshotIntervalInMins)
 	}
 

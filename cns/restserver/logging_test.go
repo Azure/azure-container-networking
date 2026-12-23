@@ -29,7 +29,7 @@ func TestIPAMTraces(t *testing.T) {
 	client := &ipamTraceRecorder{}
 	cfg := logger.Config{AppInsights: &cores.AppInsightsConfig{}}
 	out := logger.Output{Target: log.TargetLogfile, Directory: dir}
-	z, closeLogger, err := logger.New(cfg, out, &logger.Telemetry{Client: client}, nil)
+	z, _, closeLogger, err := logger.New(cfg, out, &logger.TelemetryConfig{Client: client}, nil)
 	t.Cleanup(closeLogger)
 	require.NoError(t, err)
 	service := &HTTPRestService{Service: &cns.Service{Service: &common.Service{Logger: z}}}
