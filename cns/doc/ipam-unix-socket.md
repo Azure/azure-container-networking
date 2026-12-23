@@ -31,11 +31,16 @@ CNS reads these two environment variables at startup. Both default to `false`. C
 | `false` | `true` | CNS requires valid credentials from this boot or the external files below. |
 | `true` | `true` | CNS prepares credentials and requires mTLS. |
 
-Before enforcement, install compatible CNI binaries and enable the Unix socket and CNS conflist generation.
+If Cilium delegates IPAM to `azure-ipam`, keep enforcement off.
+The current plugin does not read `cnsIPAMMTLS`. Delegated enforcement requires a later `azure-ipam` update that uses the shared client from a CNS release.
+The generated Cilium conflist alone does not enable mTLS in the plugin.
+
+Before enforcement, install a CNI binary that reads both `cnsSocketPath` and `cnsIPAMMTLS`.
+Enable the Unix socket and CNS conflist generation.
 Mount `/var/run/azure-cns` at the same path on the host and in CNS.
 If a prerequisite or credential is missing, enforcement stops CNS startup.
 CNS uses `/var/run/azure-cns/cns-mtls.sock` instead of `/var/run/azure-cns/cns.sock`.
-The CNI and the CNS watcher for deferred deletes use HTTPS over that socket without a proxy.
+`azure-vnet` and the CNS watcher for deferred deletes use HTTPS over that socket without a proxy.
 They do not retry IPAM over HTTP or TCP.
 
 CNS generates a local certificate authority (CA) and separate keys for the server and client.
@@ -97,8 +102,7 @@ The CNI binary must read `cnsSocketPath` before CNS enables UDS.
 `azure-ipam` versions `v0.5.0` and `v0.5.1` do not support it.
 `azure-ipam` `v0.4` and `v0.5` releases are cut from master.
 `azure-ipam` `v0.3` releases come from `release/v1.6`.
-This branch uses the shared CNS client for mTLS. Plain Unix socket support depends on [the separate backport](https://github.com/Azure/azure-container-networking/pull/5472).
-Before enforcement, make sure that the installed plugin reads both `cnsSocketPath` and `cnsIPAMMTLS`.
+Plain Unix socket support for `v0.3` depends on [the separate backport](https://github.com/Azure/azure-container-networking/pull/5472).
 The `azure-ipam` source on `release/v1.8` and `release/v1.7` does not support it.
 CNS must also generate the CNI conflist, because the conflist carries `cnsSocketPath` to the CNI.
 CNS releases older than this variable ignore it and keep IPAM on TCP.
