@@ -17,7 +17,6 @@ import (
 
 	"github.com/Azure/azure-container-networking/aitelemetry"
 	"github.com/Azure/azure-container-networking/cns"
-	cnsclient "github.com/Azure/azure-container-networking/cns/client"
 	cnscli "github.com/Azure/azure-container-networking/cns/cmd/cli"
 	"github.com/Azure/azure-container-networking/cns/common"
 	"github.com/Azure/azure-container-networking/cns/configuration"
@@ -26,6 +25,7 @@ import (
 	"github.com/Azure/azure-container-networking/cns/healthserver"
 	"github.com/Azure/azure-container-networking/cns/hnsclient"
 	"github.com/Azure/azure-container-networking/cns/imds"
+	"github.com/Azure/azure-container-networking/cns/ipamtls"
 	"github.com/Azure/azure-container-networking/cns/logger"
 	loggerv2 "github.com/Azure/azure-container-networking/cns/logger/v2"
 	"github.com/Azure/azure-container-networking/cns/metric"
@@ -209,7 +209,6 @@ func main() {
 		logger.Errorf("fatal: failed to read IPAM Unix socket setting: %v", err)
 		os.Exit(1)
 	}
-	config.IPAMSocket = cnsconfig.EnableIPAMUnixSocket
 
 	disableTelemetry := cnsconfig.TelemetrySettings.DisableAll
 	if !disableTelemetry {
@@ -277,13 +276,27 @@ func main() {
 		logger.Log = loggerv2.AsV1(z, c)
 	}
 
-	credentials, err := configureIPAM(z, config.IPAMSocket, conflistEnabled(cnsconfig.EnableCNIConflistGeneration), cnsconfig.IPAMTLS)
+	credentials, err := configureIPAM(z, cnsconfig.EnableIPAMUnixSocket, conflistEnabled(cnsconfig.EnableCNIConflistGeneration), cnsconfig.IPAMTLS, ipamtls.Prepare)
 	if err != nil {
 		z.Error("invalid IPAM configuration", zap.Error(err))
 		os.Exit(1)
 	}
+	endpoint := clientEndpoint(cnsconfig.EnableIPAMUnixSocket, credentials.Client)
+	config.IPAMSocketPath = endpoint.path
 	config.IPAMTLS = credentials.Server
-	endpoint := clientEndpoint(config.IPAMSocket, credentials.Client)
+	var releaseClient fsnotify.ReleaseIPsClient
+	if cnsconfig.EnableAsyncPodDelete {
+		client, err := newPodDeleteClient(endpoint.path, credentials.ClientTLS)
+		if err != nil {
+			z.Error("failed to create pod delete client", zap.Error(err))
+			os.Exit(1)
+		}
+		releaseClient = client
+		// Stateless CNI also removes the HNS endpoint when it releases IPs.
+		if cnsconfig.IsStalessCNIWindows() {
+			releaseClient = endpointmanager.WithPlatformReleaseIPsManager(client)
+		}
+	}
 	conflistGenerator, err := newConflistGenerator(cnsconfig, cniConflistFilepathArg, cniConflistScenarioArg, endpoint)
 	if err != nil {
 		z.Error("CNI conflist initialization failed", zap.Error(err))
@@ -504,8 +517,8 @@ func main() {
 		return
 	}
 
-	if cnsconfig.EnableAsyncPodDelete {
-		startPodDeleteWatcher(rootCtx, z, cnsconfig, endpoint)
+	if releaseClient != nil {
+		startPodDeleteWatcher(rootCtx, z, releaseClient, cnsconfig.AsyncPodDeletePath)
 	}
 
 	if !disableTelemetry {
@@ -551,24 +564,14 @@ func main() {
 	logger.Close()
 }
 
-func startPodDeleteWatcher(ctx context.Context, z *zap.Logger, cnsconfig *configuration.CNSConfig, endpoint ipamEndpoint) {
+func startPodDeleteWatcher(ctx context.Context, z *zap.Logger, client fsnotify.ReleaseIPsClient, path string) {
 	z.Info("AsyncPodDelete is enabled")
 	logger.Log.Printf("AsyncPodDelete is enabled")
-	client, err := cnsclient.NewWithIPAM("", endpoint.path, endpoint.client, cnsReqTimeout)
-	if err != nil {
-		z.Error("failed to create cnsclient", zap.Error(err))
-		return
-	}
 	go func() {
 		_ = retry.Do(func() error {
 			z.Info("starting fsnotify watcher to process missed Pod deletes")
 			logger.Log.Printf("starting fsnotify watcher to process missed Pod deletes")
-			var endpointCleanup fsnotify.ReleaseIPsClient = client
-			// Stateless CNI also removes the HNS endpoint when it releases IPs.
-			if cnsconfig.IsStalessCNIWindows() {
-				endpointCleanup = endpointmanager.WithPlatformReleaseIPsManager(client)
-			}
-			w, err := fsnotify.New(endpointCleanup, cnsconfig.AsyncPodDeletePath, z)
+			w, err := fsnotify.New(client, path, z)
 			if err != nil {
 				z.Error("failed to create fsnotify watcher", zap.Error(err))
 				return errors.Wrap(err, "failed to create fsnotify watcher, will retry")

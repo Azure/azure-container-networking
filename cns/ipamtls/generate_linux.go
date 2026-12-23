@@ -13,6 +13,10 @@ import (
 
 // generate returns only the public CA and the two endpoint key pairs.
 func generate(name string) (map[string][]byte, error) {
+	return generateUntil(name, time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC))
+}
+
+func generateUntil(name string, expiry time.Time) (map[string][]byte, error) {
 	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, fmt.Errorf("generating IPAM CA key: %w", err)
@@ -20,7 +24,7 @@ func generate(name string) (map[string][]byte, error) {
 	ca := &x509.Certificate{
 		Subject:   pkix.Name{CommonName: "CNS IPAM"},
 		NotBefore: time.Now().Add(-time.Minute),
-		NotAfter:  time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC),
+		NotAfter:  expiry,
 		KeyUsage:  x509.KeyUsageCertSign,
 		IsCA:      true, BasicConstraintsValid: true, MaxPathLenZero: true,
 	}

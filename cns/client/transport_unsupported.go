@@ -5,12 +5,10 @@ package client
 import (
 	"errors"
 	"net/http"
-
-	"github.com/Azure/azure-container-networking/cns/ipamtls"
 )
 
 var errUnsupportedUnixSocket = errors.New("CNS Unix sockets are not supported on this platform")
 
-func newUnixIPAMTransport(string, *ipamtls.ClientConfig) (http.RoundTripper, error) {
+func newUnixIPAMTransport(string, tlsLoader) (*http.Transport, error) {
 	return nil, errUnsupportedUnixSocket
 }

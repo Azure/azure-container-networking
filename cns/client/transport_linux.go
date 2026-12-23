@@ -10,13 +10,11 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
-
-	"github.com/Azure/azure-container-networking/cns/ipamtls"
 )
 
 var errRelativeUnixSocket = stderrors.New("cns Unix socket path must be absolute")
 
-func newUnixIPAMTransport(socketPath string, mtls *ipamtls.ClientConfig) (http.RoundTripper, error) {
+func newUnixIPAMTransport(socketPath string, loadTLS tlsLoader) (*http.Transport, error) {
 	if !filepath.IsAbs(socketPath) {
 		return nil, fmt.Errorf("%w: %q", errRelativeUnixSocket, socketPath)
 	}
@@ -25,14 +23,11 @@ func newUnixIPAMTransport(socketPath string, mtls *ipamtls.ClientConfig) (http.R
 		return unixDialer.DialContext(ctx, "unix", socketPath)
 	}
 	// Do not inherit proxies or custom TLS dialers from the TCP transport.
-	if mtls == nil {
+	if loadTLS == nil {
 		return &http.Transport{DialContext: dial}, nil
 	}
-	cfg := *mtls
-	if err := cfg.Validate(); err != nil {
-		return nil, err
-	}
 	return &http.Transport{
+		DisableKeepAlives: true,
 		DialContext: func(context.Context, string, string) (net.Conn, error) {
 			return nil, stderrors.New("IPAM mTLS requires HTTPS")
 		},
@@ -40,12 +35,12 @@ func newUnixIPAMTransport(socketPath string, mtls *ipamtls.ClientConfig) (http.R
 			// The HTTP transport can keep a dial alive after the request ends.
 			ctx, cancel := context.WithTimeout(ctx, DefaultTimeout)
 			defer cancel()
-			// After a reboot, DEL can arrive before CNS creates the credentials.
+			// DEL can arrive while both the socket and credentials are absent.
 			conn, err := dial(ctx, network, addr)
 			if err != nil {
 				return nil, NewConnectionFailureErr(err)
 			}
-			config, err := cfg.TLSConfig()
+			config, err := loadTLS()
 			if err != nil {
 				_ = conn.Close()
 				return nil, err

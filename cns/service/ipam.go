@@ -1,9 +1,11 @@
 package main
 
 import (
+	"crypto/tls"
 	"errors"
 	"fmt"
 
+	cnsclient "github.com/Azure/azure-container-networking/cns/client"
 	"github.com/Azure/azure-container-networking/cns/configuration"
 	"github.com/Azure/azure-container-networking/cns/ipamtls"
 	"github.com/Azure/azure-container-networking/cns/restserver"
@@ -15,7 +17,7 @@ type ipamEndpoint struct {
 	client *ipamtls.ClientConfig
 }
 
-func configureIPAM(z *zap.Logger, socket, conflist bool, files ipamtls.Files) (ipamtls.Credentials, error) {
+func configureIPAM(z *zap.Logger, socket, conflist bool, files ipamtls.Files, prepare func(ipamtls.Files, bool) (ipamtls.Credentials, error)) (ipamtls.Credentials, error) {
 	generate, enforce, err := configuration.IPAMMTLSFlags()
 	if err != nil {
 		return ipamtls.Credentials{}, err
@@ -26,15 +28,15 @@ func configureIPAM(z *zap.Logger, socket, conflist bool, files ipamtls.Files) (i
 	if enforce && (!socket || !conflist) {
 		return ipamtls.Credentials{}, errors.New("IPAM mTLS requires the Unix socket and CNS conflist generation")
 	}
-	credentials, err := ipamtls.Prepare(files, generate)
+	credentials, err := prepare(files, generate)
+	if err != nil && (enforce || errors.Is(err, ipamtls.ErrInvalidConfig)) {
+		return ipamtls.Credentials{}, fmt.Errorf("preparing IPAM mTLS: %w", err)
+	}
 	if !enforce {
 		if err != nil {
 			z.Warn("IPAM certificate generation failed", zap.Error(err))
 		}
 		return ipamtls.Credentials{}, nil
-	}
-	if err != nil {
-		return ipamtls.Credentials{}, fmt.Errorf("preparing IPAM mTLS: %w", err)
 	}
 	return credentials, nil
 }
@@ -47,4 +49,11 @@ func clientEndpoint(socket bool, client *ipamtls.ClientConfig) ipamEndpoint {
 		return ipamEndpoint{path: restserver.IPAMUnixSocketPath}
 	}
 	return ipamEndpoint{}
+}
+
+func newPodDeleteClient(path string, clientTLS *tls.Config) (*cnsclient.Client, error) {
+	if clientTLS != nil {
+		return cnsclient.NewWithIPAMTLS("", path, clientTLS, cnsReqTimeout)
+	}
+	return cnsclient.NewWithUnixSocket("", path, cnsReqTimeout)
 }

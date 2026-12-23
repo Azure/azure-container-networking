@@ -110,7 +110,7 @@ func TestServerOmitsTCPIPAMRoutesWhenUnixSocketEnabled(t *testing.T) {
 		require.NoError(t, err)
 		logger.Log = log
 	}
-	config := common.ServiceConfig{IPAMSocket: true}
+	config := common.ServiceConfig{IPAMSocketPath: restserver.IPAMUnixSocketPath}
 	service, err := restserver.NewHTTPRestService(&config, &fakes.WireserverClientFake{}, nil, nil, nil, nil, nil, nil, nil)
 	require.NoError(t, err)
 	service.SetOption(acncommon.OptCnsURL, "tcp://127.0.0.1:0")

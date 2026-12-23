@@ -535,9 +535,12 @@ func (plugin *NetPlugin) Add(args *cniSkel.CmdArgs) error {
 		}
 	}
 
-	cnsClient, err := cnscli.NewWithIPAM(nwCfg.CNSUrl, nwCfg.CNSSocketPath, nwCfg.CNSIPAMMTLS, defaultRequestTimeout)
-	if err != nil {
-		return fmt.Errorf("failed to create cns client with error: %w", err)
+	var cnsClient *cnscli.Client
+	if nwCfg.MultiTenancy || (plugin.ipamInvoker == nil && nwCfg.IPAM.Type == network.AzureCNS) {
+		cnsClient, err = cnscli.NewWithIPAM(nwCfg.CNSUrl, nwCfg.CNSSocketPath, nwCfg.CNSIPAMMTLS, defaultRequestTimeout)
+		if err != nil {
+			return fmt.Errorf("failed to create cns client with error: %w", err)
+		}
 	}
 
 	options := make(map[string]any)
@@ -651,9 +654,12 @@ func (plugin *NetPlugin) Add(args *cniSkel.CmdArgs) error {
 		//	ipamAddResult.interfaceInfo[ifIndex].IPConfigs, epInfo.Data[network.VlanIDKey], k8sPodName, k8sNamespace, plugin.nm.GetNumberOfEndpoints("", nwCfg.Name)))
 		endpointIndex++
 	}
-	cnsclient, err := cnscli.New(nwCfg.CNSUrl, defaultRequestTimeout)
-	if err != nil {
-		return errors.Wrap(err, "failed to create cns client")
+	if cnsClient == nil {
+		// Endpoint creation uses the non-IPAM CNS routes.
+		cnsClient, err = cnscli.New(nwCfg.CNSUrl, defaultRequestTimeout)
+		if err != nil {
+			return errors.Wrap(err, "failed to create cns client")
+		}
 	}
 	defer func() {
 		if err != nil {
@@ -685,7 +691,7 @@ func (plugin *NetPlugin) Add(args *cniSkel.CmdArgs) error {
 	// TransparentEndpointClient.AddEndpoints to fail with "no such network interface".
 	sortInfraNICFirst(epInfos)
 
-	err = plugin.nm.EndpointCreate(cnsclient, epInfos)
+	err = plugin.nm.EndpointCreate(cnsClient, epInfos)
 	if err != nil {
 		return errors.Wrap(err, "failed to create endpoint") // behavior can change if you don't assign to err prior to returning
 	}
