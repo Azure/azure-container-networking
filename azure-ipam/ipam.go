@@ -12,6 +12,7 @@ import (
 	"github.com/Azure/azure-container-networking/cns"
 	cnscli "github.com/Azure/azure-container-networking/cns/client"
 	"github.com/Azure/azure-container-networking/cns/fsnotify"
+	"github.com/Azure/azure-container-networking/cns/ipamtls"
 	cniSkel "github.com/containernetworking/cni/pkg/skel"
 	cniTypes "github.com/containernetworking/cni/pkg/types"
 	types100 "github.com/containernetworking/cni/pkg/types/100"
@@ -53,11 +54,11 @@ func NewPlugin(logger *zap.Logger, c cnsClient, out io.Writer) (*IPAMPlugin, err
 	return plugin, nil
 }
 
-func (p *IPAMPlugin) getCNSClient(socketPath string) (cnsClient, error) {
-	if socketPath == "" {
+func (p *IPAMPlugin) getCNSClient(socketPath string, mtls *ipamtls.ClientConfig) (cnsClient, error) {
+	if socketPath == "" && mtls == nil {
 		return p.cnsClient, nil
 	}
-	client, err := cnscli.NewWithUnixSocket(cnsBaseURL, socketPath, cnsReqTimeout)
+	client, err := cnscli.NewWithIPAM(cnsBaseURL, socketPath, mtls, cnsReqTimeout)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to initialize CNS client")
 	}
@@ -81,7 +82,7 @@ func (p *IPAMPlugin) CmdAdd(args *cniSkel.CmdArgs) error {
 	}
 	p.logger.Debug("Parsed network config", zap.Any("netconf", nwCfg))
 
-	cnsClient, err := p.getCNSClient(nwCfg.CNSSocketPath)
+	cnsClient, err := p.getCNSClient(nwCfg.CNSSocketPath, nwCfg.CNSIPAMMTLS)
 	if err != nil {
 		p.logger.Error("Failed to initialize CNS client", zap.Error(err))
 		return cniTypes.NewError(cniTypes.ErrInvalidNetworkConfig, err.Error(), "failed to initialize CNS client")
@@ -211,7 +212,7 @@ func (p *IPAMPlugin) CmdDel(args *cniSkel.CmdArgs) error {
 	}
 	p.logger.Debug("Parsed network config", zap.Any("netconf", nwCfg))
 
-	cnsClient, err := p.getCNSClient(nwCfg.CNSSocketPath)
+	cnsClient, err := p.getCNSClient(nwCfg.CNSSocketPath, nwCfg.CNSIPAMMTLS)
 	if err != nil {
 		p.logger.Error("Failed to initialize CNS client", zap.Error(err))
 		return cniTypes.NewError(cniTypes.ErrInvalidNetworkConfig, err.Error(), "failed to initialize CNS client")
@@ -284,7 +285,8 @@ func (p *IPAMPlugin) CmdCheck(args *cniSkel.CmdArgs) error {
 
 type netConf struct {
 	cniTypes.NetConf
-	CNSSocketPath string `json:"cnsSocketPath,omitempty"`
+	CNSSocketPath string                `json:"cnsSocketPath,omitempty"`
+	CNSIPAMMTLS   *ipamtls.ClientConfig `json:"cnsIPAMMTLS,omitempty"`
 }
 
 // Parse network config from given byte array
