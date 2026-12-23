@@ -61,7 +61,11 @@ Reference: [Preemptive Interface Anti-Pattern in Go](https://medium.com/@cep21/p
 ## Composability
 
 First ask whether the [consumer needs the dependency](https://github.com/Azure/azure-container-networking/pull/2621#issuecomment-1977152685).
-If it does, pass the smallest usable operation. A component can own [local settings](https://github.com/Azure/azure-container-networking/pull/2745#discussion_r1619353359) without importing the application's configuration.
+Build from the smallest pieces up. Configure each dependency before passing it to the next component.
+Pass only the values and operations the consumer needs. A component can own [local settings](https://github.com/Azure/azure-container-networking/pull/2745#discussion_r1619353359) without importing the application's configuration.
+
+If the caller supplies a dependency, use it on every path, including retries.
+Never construct a default just to replace it. Test with a supplied dependency that records calls so an unexpected default cannot go unnoticed.
 
 - For one operation, pass a function or method value. For related operations, use a concrete type or a small consumer interface.
 - For an optional step, wrap the existing operation or omit the step. If the API requires a 404, [omit the route](https://github.com/Azure/azure-container-networking/pull/2102#discussion_r1286502080).

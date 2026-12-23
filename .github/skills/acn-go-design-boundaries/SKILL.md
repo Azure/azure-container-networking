@@ -23,15 +23,18 @@ allowed-tools: Read Edit Write Glob Grep Bash(go:*) Bash(golangci-lint:*) Bash(g
 
 ## Composability
 
+### Compose behavior at the boundary
+
 Let configuration choose the dependencies. Let business logic use them.
+A component needs to know what its dependencies do, not why the caller chose them.
+
 Make each decision once, at the earliest point where all its inputs are known.
-Pass the resulting behavior to the consumer, not the settings that selected it.
+For process settings, that is usually startup. For a CNI command, it can be when the plugin decodes stdin.
+If several consumers share a decision, give them the same result.
 
-Decide once for the lifetime of the inputs, not necessarily once per process.
-
-- **Select** after resolving defaults, overrides, and any required capabilities. If a choice depends on node labels, wait for those labels.
-- **Compose** the chosen clients, functions, and handlers. Omit unused components. Do not rename a scenario flag and pass it deeper.
-- **Execute** when the operation needs the dependency. Keep live data, retries, cancellation, and cleanup with the operation that owns them.
+Branch on request data, observed state, and operation results.
+Do not make business logic select implementations by deployment mode, feature flag, or transport name.
+Moving the same check into a helper does not remove the dependency.
 
 For example, CNI can select a [transport](https://github.com/Azure/azure-container-networking/pull/4905) after it reads stdin.
 The transport can wait until the socket connects to read certificates.
@@ -44,8 +47,14 @@ It must wait for the first `NodeNetworkConfig` before using that client.
 | The [states requested by a caller](https://github.com/Azure/azure-container-networking/pull/978) | Select predicates when decoding the request. | Apply them to current IP records. |
 | A [container's assignment mode](https://github.com/Azure/azure-container-networking/pull/1325) | Read it from each observed container. | Reconcile the current state, not a startup snapshot. |
 
-During review, ask whether adding an implementation would require the consumer to check another flag.
-Test selection separately from execution. Check that disabled paths acquire no resources and that retries read fresh state.
+### Review and test the boundary
+
+Consider a new deployment with the same business rules. Expect changes to dependency construction or implementation.
+If an operation must change, identify which business rule changed.
+If none changed, move the decision to the caller.
+
+Test configuration choices where the code makes them. Test business rules with supplied dependencies.
+Check that disabled paths acquire no resources and that retries read fresh state.
 
 ## Side Effects Are Bad
 

@@ -38,7 +38,9 @@ Context is the process control plane. Root cancellation flows from `main()` down
 ## Select dependencies before starting work
 
 Separate [dependency selection](../acn-go-design-boundaries/SKILL.md#composability) from execution.
-Bind the operation once. Give each invocation its current context and inputs.
+If an input arrives later, bind the known inputs now.
+Pass a function that accepts only the missing input and, for work that can block, the current context.
+For example, choosing a credential loader does not require reading the file during startup.
 If an operation retries, reuse the selected behavior, not a previous observation or an expired deadline.
 
 For example, [CNS startup](https://github.com/Azure/azure-container-networking/pull/4199) supplies the initializer to the reconciler.
