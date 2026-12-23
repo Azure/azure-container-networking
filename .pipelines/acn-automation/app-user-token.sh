@@ -3,8 +3,8 @@
 #
 # Copilot assignment rejects App installation tokens but accepts App user tokens. Those expire
 # after 8 hours and come with a refresh token valid for 6 months that rotates on every use, so
-# each run exchanges the stored refresh token and writes the new one back to Key Vault. Hourly
-# runs keep it alive indefinitely; no PAT is involved. Bootstrap once with
+# each run exchanges the stored refresh token and writes the new one back to Key Vault. The
+# twice-daily runs keep it alive indefinitely; no PAT is involved. Bootstrap once with
 # authorize-app-user.sh. Device-flow tokens refresh without a client secret.
 #
 # Concurrent runs are safe: a run that loses the race gets an invalid-grant error, re-reads the

@@ -19,8 +19,8 @@ trigger:
     include:
       - auto/*
 schedules:
-  - cron: "17 * * * *"
-    displayName: Hourly Copilot assignment sweep
+  - cron: "0 10,22 * * *"
+    displayName: Twice-daily Copilot assignment sweep (10:00, 22:00 UTC)
     branches:
       include:
         - master

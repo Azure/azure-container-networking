@@ -662,7 +662,7 @@ jobs:
 
           # Copilot can only be assigned with a user token, which GITHUB_TOKEN is not. The
           # copilot-assign label queues the issue for the acn-automation ADO pipeline
-          # (.pipelines/acn-automation/assign-copilot.sh), which assigns it within the hour.
+          # (.pipelines/acn-automation/assign-copilot.sh), which assigns it at the next run (10:00 or 22:00 UTC).
           gh label create "Agent-Generated" --repo "$REPO" --description "Created by automation" --color "ededed" 2>/dev/null || true
           gh label create "copilot-assign" --repo "$REPO" --description "Queued for automatic Copilot assignment" --color "8250df" 2>/dev/null || true
           ISSUE_URL=$(gh issue create \
