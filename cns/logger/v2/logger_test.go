@@ -11,6 +11,7 @@ import (
 	"github.com/Azure/azure-container-networking/log"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 	"go.uber.org/zap/zaptest/observer"
 )
 
@@ -121,20 +122,32 @@ func TestTelemetryFilters(t *testing.T) {
 func TestPlatformEventsWithoutClient(t *testing.T) {
 	t.Parallel()
 	core, logs := observer.New(zap.InfoLevel)
-	platform := zap.New(core)
 	event := ai.Event{EventName: "snapshot", ResourceID: "nc", Properties: map[string]string{"network": "test"}}
-	telemetry := newTelemetry(TelemetryConfig{}, platform)
+	telemetry := newTelemetry(TelemetryConfig{}, core, []zap.Field{zap.String("node", "host")})
 	telemetry.SetNode("ServiceFabric", "node", "")
 	telemetry.TrackEvent(event)
 	telemetry.TrackMetric(ai.Metric{Name: "heartbeat"})
-	disabled := newTelemetry(TelemetryConfig{DisableEvent: true}, platform)
+	unused := &countingEventCore{Core: core}
+	disabled := newTelemetry(TelemetryConfig{DisableEvent: true}, unused, nil)
 	disabled.TrackEvent(event)
 
+	require.Zero(t, unused.binds)
 	require.Equal(t, 1, logs.Len())
 	entry := logs.All()[0]
+	require.Equal(t, "host", entry.ContextMap()["node"])
 	require.Equal(t, "snapshot", entry.Message)
 	require.Equal(t, "nc", entry.ContextMap()["resource_id"])
 	require.Equal(t, map[string]string{"network": "test"}, entry.ContextMap()["properties"])
+}
+
+type countingEventCore struct {
+	zapcore.Core
+	binds int
+}
+
+func (c *countingEventCore) With(fields []zapcore.Field) zapcore.Core {
+	c.binds++
+	return c.Core.With(fields)
 }
 
 func TestNilTelemetry(t *testing.T) {

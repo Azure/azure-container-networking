@@ -2,11 +2,13 @@ package logger
 
 import (
 	"maps"
+	"os"
 	"sync"
 
 	ai "github.com/Azure/azure-container-networking/aitelemetry"
 	"github.com/microsoft/ApplicationInsights-Go/appinsights"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 )
 
 // TelemetryConfig selects the outputs that share the Application Insights client.
@@ -25,12 +27,13 @@ type Telemetry struct {
 	dimensions map[string]string
 }
 
-func newTelemetry(cfg TelemetryConfig, platform *zap.Logger) *Telemetry {
+func newTelemetry(cfg TelemetryConfig, platform zapcore.Core, fields []zap.Field) *Telemetry {
 	t := &Telemetry{}
 	client := cfg.Client
 	if !cfg.DisableEvent {
+		events := zap.New(platform).With(zap.Int("pid", os.Getpid())).With(fields...)
 		t.events = append(t.events, func(event ai.Event) {
-			platform.Info(event.EventName, zap.String("resource_id", event.ResourceID), zap.Reflect("properties", event.Properties))
+			events.Info(event.EventName, zap.String("resource_id", event.ResourceID), zap.Reflect("properties", event.Properties))
 		})
 		if client != nil {
 			t.events = append(t.events, func(event ai.Event) {

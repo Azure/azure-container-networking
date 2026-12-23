@@ -92,8 +92,7 @@ func New(
 	sinks = append(sinks, platform)
 	var t *Telemetry
 	if telemetry != nil {
-		events := zap.New(platform).With(zap.Int("pid", os.Getpid())).With(out.Fields...)
-		t = newTelemetry(*telemetry, events)
+		t = newTelemetry(*telemetry, platform, out.Fields)
 		if client := telemetry.Client; cfg.AppInsights != nil && client != nil && !telemetry.DisableTrace {
 			ai := cores.ApplicationInsightsCore(cfg.AppInsights, t.traceHandler(client.TrackLog), client.Flush)
 			sinks = append(sinks, ai.With(metadata))
