@@ -45,12 +45,11 @@ type Monitor struct {
 
 func NewMonitor(z *zap.Logger, store ipStateStore, nnccli nodeNetworkConfigSpecUpdater, demandSource <-chan int, nncSource <-chan v1alpha.NodeNetworkConfig) *Monitor {
 	return &Monitor{
-		z:                     z.With(zap.String("component", "ipam-pool-monitor")),
-		store:                 store,
-		nnccli:                nnccli,
-		demandSource:          demandSource,
-		nncSource:             nncSource,
-		legacyMetricsObserver: func(context.Context) error { return nil },
+		z:            z.With(zap.String("component", "ipam-pool-monitor")),
+		store:        store,
+		nnccli:       nnccli,
+		demandSource: demandSource,
+		nncSource:    nncSource,
 	}
 }
 
@@ -59,6 +58,10 @@ func NewMonitor(z *zap.Logger, store ipStateStore, nnccli nodeNetworkConfigSpecU
 // After initialization, Start reconciles on each source update or every 60 seconds.
 func (pm *Monitor) Start(ctx context.Context) error {
 	pm.z.Debug("starting")
+	observe := pm.legacyMetricsObserver
+	if observe == nil {
+		observe = func(context.Context) error { return nil }
+	}
 	maxReconcileDelay := time.NewTicker(60 * time.Second)
 	defer maxReconcileDelay.Stop()
 	var observed *v1alpha.NodeNetworkConfig
@@ -87,7 +90,7 @@ func (pm *Monitor) Start(ctx context.Context) error {
 		if err := pm.reconcile(ctx, observed); err != nil {
 			pm.z.Error("reconcile failed", zap.Error(err))
 		}
-		if err := pm.legacyMetricsObserver(ctx); err != nil {
+		if err := observe(ctx); err != nil {
 			pm.z.Error("legacy metrics observer failed", zap.Error(err))
 		}
 	}
@@ -126,6 +129,7 @@ func (pm *Monitor) reconcile(ctx context.Context, nnc *v1alpha.NodeNetworkConfig
 	return nil
 }
 
+// WithLegacyMetricsObserver sets the observer before Start runs.
 func (pm *Monitor) WithLegacyMetricsObserver(observer func(context.Context) error) {
 	pm.legacyMetricsObserver = observer
 }
