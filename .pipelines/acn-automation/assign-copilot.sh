@@ -35,13 +35,20 @@ gh_api() { curl -fsS -H "Authorization: Bearer $token" -H "Accept: application/v
 user=$(gh_api https://api.github.com/user | jq -r .login)
 echo "assigning as $user"
 
+# Prints every item of a paged list endpoint ($1 already has a query string), or fails if a page
+# can't be read or there are more than 50 pages, so callers never act on a partial list.
+gh_api_all() {
+  local pages='' batch page
+  for page in $(seq 1 50); do
+    batch=$(gh_api "$1&per_page=100&page=$page") || return 1
+    pages+="$batch"$'\n'
+    if [ "$(jq length <<<"$batch")" -lt 100 ]; then jq -cs 'add // []' <<<"$pages"; return 0; fi
+  done
+  return 1
+}
+
 # Read every page before filtering, so skipped entries can never hide eligible issues.
-issues='[]'
-for page in $(seq 1 50); do
-  batch=$(gh_api "https://api.github.com/repos/$REPO/issues?state=open&labels=$QUEUE_LABEL&per_page=100&page=$page")
-  issues=$(jq -c --argjson b "$batch" '. + $b' <<<"$issues")
-  [ "$(jq length <<<"$batch")" -eq 100 ] || break
-done
+issues=$(gh_api_all "https://api.github.com/repos/$REPO/issues?state=open&labels=$QUEUE_LABEL")
 count=$(jq 'map(select(.pull_request == null)) | length' <<<"$issues")
 echo "$count issue(s) labeled $QUEUE_LABEL"
 
@@ -54,7 +61,10 @@ while IFS= read -r issue; do
     echo "skip #$n: author '$author' is not an automation account"
     continue
   fi
-  events=$(gh_api "https://api.github.com/repos/$REPO/issues/$n/events?per_page=100")
+  if ! events=$(gh_api_all "https://api.github.com/repos/$REPO/issues/$n/events?"); then
+    echo "##vso[task.logissue type=warning]skip #$n: could not read its full event history"
+    continue
+  fi
   if jq -e --arg l "$QUEUE_LABEL" --arg a "$author" \
       'any(.[]; (.event == "renamed") or (.event == "labeled" and .label.name == $l and .actor.login != $a))' \
       <<<"$events" >/dev/null; then
