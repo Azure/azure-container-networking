@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"time"
 
 	"github.com/Azure/azure-container-networking/cns"
+	"github.com/Azure/azure-container-networking/cns/ipamtls"
 	"github.com/Azure/azure-container-networking/cns/restserver"
 	"github.com/Azure/azure-container-networking/cns/types"
 	"github.com/pkg/errors"
@@ -74,8 +76,9 @@ func (t *routeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 // Client specifies a client to connect to Ipam Plugin.
 type Client struct {
-	client do
-	routes map[string]url.URL
+	client     do
+	routes     map[string]url.URL
+	secureIPAM bool
 }
 
 type ConnectionFailureErr struct {
@@ -111,6 +114,17 @@ func New(baseURL string, requestTimeout time.Duration) (*Client, error) {
 
 // NewWithUnixSocket sends IPAM requests through an absolute Unix socket path. Other requests use TCP.
 func NewWithUnixSocket(baseURL, unixSocketPath string, requestTimeout time.Duration) (*Client, error) {
+	return NewWithIPAM(baseURL, unixSocketPath, nil, requestTimeout)
+}
+
+// NewWithIPAM selects the IPAM transport without changing the other CNS routes.
+func NewWithIPAM(baseURL, unixSocketPath string, mtls *ipamtls.ClientConfig, requestTimeout time.Duration) (*Client, error) {
+	if mtls != nil && unixSocketPath == "" {
+		return nil, errors.New("IPAM mTLS requires a Unix socket")
+	}
+	if mtls == nil && unixSocketPath == ipamtls.SocketPath {
+		return nil, errors.New("missing IPAM mTLS configuration")
+	}
 	client, err := New(baseURL, requestTimeout)
 	if err != nil || unixSocketPath == "" {
 		return client, err
@@ -120,13 +134,39 @@ func NewWithUnixSocket(baseURL, unixSocketPath string, requestTimeout time.Durat
 	if !ok || tcpTransport == nil {
 		return nil, errors.New("cns Unix transport requires http.DefaultTransport to be *http.Transport")
 	}
-	ipamTransport, err := newUnixIPAMTransport(unixSocketPath, tcpTransport)
+	ipamTransport, err := newUnixIPAMTransport(unixSocketPath, mtls)
 	if err != nil {
 		return nil, err
 	}
 
-	client.client = &http.Client{Transport: &routeTransport{tcp: tcpTransport, ipam: ipamTransport}, Timeout: requestTimeout}
+	httpClient := &http.Client{Transport: &routeTransport{tcp: tcpTransport, ipam: ipamTransport}, Timeout: requestTimeout}
+	if mtls != nil {
+		client.secureIPAM = true
+		for path := range ipamPaths {
+			client.routes[path] = url.URL{Scheme: "https", Host: mtls.ServerName, Path: path}
+		}
+		httpClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			// Never redirect an IPAM request to TCP or replay a POST.
+			if _, ok := ipamPaths[via[0].URL.Path]; ok {
+				return http.ErrUseLastResponse
+			}
+			if _, ok := ipamPaths[req.URL.Path]; ok || len(via) >= 10 {
+				return http.ErrUseLastResponse
+			}
+			return nil
+		}
+	}
+	client.client = httpClient
 	return client, nil
+}
+
+func (c *Client) releaseError(err error) error {
+	// A failed handshake is not a missed DEL. Only defer a failed socket dial.
+	var op *net.OpError
+	if c.secureIPAM && (!errors.As(err, &op) || op.Op != "dial") {
+		return errors.Wrap(err, "IPAM mTLS release failed")
+	}
+	return NewConnectionFailureErr(err)
 }
 
 func buildRoutes(baseURL string, paths []string) (map[string]url.URL, error) {
@@ -407,9 +447,7 @@ func (c *Client) ReleaseIPAddress(ctx context.Context, ipconfig cns.IPConfigRequ
 	req.Header.Set(headerContentType, contentTypeJSON)
 	res, err := c.client.Do(req)
 	if err != nil {
-		return &ConnectionFailureErr{
-			cause: err,
-		}
+		return c.releaseError(err)
 	}
 	defer res.Body.Close()
 
@@ -460,7 +498,7 @@ func (c *Client) RequestIPs(ctx context.Context, ipconfig cns.IPConfigsRequest) 
 	}
 	defer res.Body.Close()
 
-	if res.StatusCode == http.StatusNotFound {
+	if !c.secureIPAM && res.StatusCode == http.StatusNotFound {
 		return nil, &CNSClientError{
 			Code: types.UnsupportedAPI,
 			Err:  errors.Errorf("Unsupported API"),
@@ -500,14 +538,12 @@ func (c *Client) ReleaseIPs(ctx context.Context, ipconfig cns.IPConfigsRequest) 
 	req.Header.Set(headerContentType, contentTypeJSON)
 	res, err := c.client.Do(req)
 	if err != nil {
-		return &ConnectionFailureErr{
-			cause: err,
-		}
+		return c.releaseError(err)
 	}
 	defer res.Body.Close()
 
 	// if we get a 404 error
-	if res.StatusCode == http.StatusNotFound {
+	if !c.secureIPAM && res.StatusCode == http.StatusNotFound {
 		return &CNSClientError{
 			Code: types.UnsupportedAPI,
 			Err:  errors.Errorf("Unsupported API"),

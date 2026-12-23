@@ -11,7 +11,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 
 	"github.com/Azure/azure-container-networking/cns/common"
@@ -246,7 +245,7 @@ func getTLSConfigFromFile(tlsSettings localtls.TlsSettings) (*tls.Config, error)
 	if tlsSettings.UseMTLS {
 		var rootCAs *x509.CertPool
 		if tlsSettings.TLSCAFilePath != "" {
-			rootCAs, err = mtlsRootCAsFromFile(tlsSettings.TLSCAFilePath)
+			rootCAs, err = localtls.LoadRootCAs(tlsSettings.TLSCAFilePath)
 		} else {
 			rootCAs, err = mtlsRootCAsFromCertificate(&tlsCert)
 		}
@@ -318,18 +317,6 @@ func getTLSConfigFromKeyVault(tlsSettings localtls.TlsSettings, errChan chan<- e
 	logger.Debugf("TLS configured successfully from KV: %+v", tlsSettings)
 
 	return &tlsConfig, nil
-}
-
-func mtlsRootCAsFromFile(path string) (*x509.CertPool, error) {
-	caPEM, err := os.ReadFile(path)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to read mTLS CA file")
-	}
-	rootCAs := x509.NewCertPool()
-	if !rootCAs.AppendCertsFromPEM(caPEM) {
-		return nil, errors.New("mTLS CA file contains no valid PEM certificates")
-	}
-	return rootCAs, nil
 }
 
 // Given a TLS cert, return the root CAs

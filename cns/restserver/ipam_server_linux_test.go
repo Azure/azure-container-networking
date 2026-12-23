@@ -18,6 +18,7 @@ import (
 	"github.com/Azure/azure-container-networking/cns"
 	"github.com/Azure/azure-container-networking/cns/common"
 	"github.com/Azure/azure-container-networking/cns/fakes"
+	"github.com/Azure/azure-container-networking/cns/ipamtls"
 	"github.com/Azure/azure-container-networking/cns/logger"
 	acn "github.com/Azure/azure-container-networking/common"
 	"github.com/prometheus/client_golang/prometheus/testutil"
@@ -151,13 +152,19 @@ func socketTestDirectory(t *testing.T) string {
 func TestIPAMServerExposesOnlyIPAMRoutes(t *testing.T) {
 	requireRootSocketTests(t)
 	initSocketTestLogger(t)
-	socketPath := filepath.Join(socketTestDirectory(t), "cns.sock")
-	server, err := startIPAMServer(socketPath, &HTTPRestService{}, make(chan error, 1))
+	dir := socketTestDirectory(t)
+	creds, err := (ipamtls.Config{}).Prepare(dir, true)
+	require.NoError(t, err)
+	socketPath := filepath.Join(dir, "cns-mtls.sock")
+	server, err := startIPAMServer(socketPath, creds.Server, &HTTPRestService{}, make(chan error, 1))
 	require.NoError(t, err)
 	t.Cleanup(server.stop)
 
+	config, err := creds.Client.TLSConfig()
+	require.NoError(t, err)
 	client := &http.Client{
 		Transport: &http.Transport{
+			TLSClientConfig: config,
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				var dialer net.Dialer
 				return dialer.DialContext(ctx, "unix", socketPath)
@@ -169,7 +176,7 @@ func TestIPAMServerExposesOnlyIPAMRoutes(t *testing.T) {
 	for _, route := range []string{cns.RequestIPConfig, cns.RequestIPConfigs, cns.ReleaseIPConfig, cns.ReleaseIPConfigs} {
 		counter := ipamRequests.WithLabelValues(route, "unix")
 		before := testutil.ToFloat64(counter)
-		req, requestErr := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://localhost"+route, bytes.NewBufferString("{"))
+		req, requestErr := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://localhost"+route, bytes.NewBufferString("{"))
 		require.NoError(t, requestErr)
 		response, responseErr := client.Do(req)
 		require.NoError(t, responseErr)
@@ -179,7 +186,7 @@ func TestIPAMServerExposesOnlyIPAMRoutes(t *testing.T) {
 		require.InDelta(t, before+1, testutil.ToFloat64(counter), 0)
 	}
 
-	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://localhost/debug/pprof/", http.NoBody)
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://localhost/debug/pprof/", http.NoBody)
 	require.NoError(t, err)
 	response, err := client.Do(request)
 	require.NoError(t, err)
@@ -187,11 +194,19 @@ func TestIPAMServerExposesOnlyIPAMRoutes(t *testing.T) {
 	require.NoError(t, response.Body.Close())
 	require.Equal(t, http.StatusNotFound, response.StatusCode)
 
+	anonymous := config.Clone()
+	anonymous.Certificates = nil
+	transport := client.Transport.(*http.Transport).Clone()
+	transport.TLSClientConfig = anonymous
+	client.Transport = transport
+	_, err = client.Do(request)
+	require.Error(t, err)
+
 	server.stop()
 	_, err = os.Lstat(socketPath)
 	require.ErrorIs(t, err, os.ErrNotExist)
 
-	restarted, err := startIPAMServer(socketPath, &HTTPRestService{}, make(chan error, 1))
+	restarted, err := startIPAMServer(socketPath, nil, &HTTPRestService{}, make(chan error, 1))
 	require.NoError(t, err)
 	restarted.stop()
 	_, err = os.Lstat(socketPath)

@@ -4,6 +4,7 @@ package client
 
 import (
 	"bufio"
+	"crypto/tls"
 	"io"
 	"net"
 	"net/http"
@@ -15,8 +16,114 @@ import (
 	"time"
 
 	"github.com/Azure/azure-container-networking/cns"
+	"github.com/Azure/azure-container-networking/cns/ipamtls"
 	"github.com/stretchr/testify/require"
 )
+
+func TestIPAMMTLS(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("credential ownership requires root")
+	}
+	dir := t.TempDir()
+	creds, err := (ipamtls.Config{}).Prepare(dir, true)
+	require.NoError(t, err)
+	other, err := (ipamtls.Config{}).Prepare(t.TempDir(), true)
+	require.NoError(t, err)
+	// Trust both issuers on the server. Only one verified key belongs to CNI.
+	ca, err := os.ReadFile(other.Client.CAFilePath)
+	require.NoError(t, err)
+	require.True(t, creds.Server.ClientCAs.AppendCertsFromPEM(ca))
+	roots, err := os.ReadFile(creds.Client.CAFilePath)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(other.Client.CAFilePath, append(ca, roots...), 0o600))
+
+	var tcp, unix atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		tcp.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(server.Close)
+	path := filepath.Join(dir, "ipam.sock")
+	var lc net.ListenConfig
+	listener, err := lc.Listen(t.Context(), "unix", path)
+	require.NoError(t, err)
+	var redirect atomic.Bool
+	secure := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		unix.Add(1)
+		if redirect.Load() {
+			http.Redirect(w, r, server.URL+"/other", http.StatusTemporaryRedirect)
+			return
+		}
+		if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 {
+			http.Error(w, "no verified client", http.StatusUnauthorized)
+			return
+		}
+		if _, ok := ipamPaths[r.URL.Path]; !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, `{}`)
+	})}
+	go func() { _ = secure.Serve(tls.NewListener(listener, creds.Server)) }()
+	t.Cleanup(func() { _ = secure.Close() })
+
+	client, err := NewWithIPAM(server.URL, path, &creds.Client, time.Second)
+	require.NoError(t, err)
+	_, err = client.RequestIPs(t.Context(), cns.IPConfigsRequest{})
+	require.NoError(t, err)
+	_, err = client.RequestIPAddress(t.Context(), cns.IPConfigRequest{})
+	require.NoError(t, err)
+	require.NoError(t, client.ReleaseIPs(t.Context(), cns.IPConfigsRequest{}))
+	require.NoError(t, client.ReleaseIPAddress(t.Context(), cns.IPConfigRequest{}))
+	require.EqualValues(t, 4, unix.Load())
+	redirect.Store(true)
+	require.Error(t, client.ReleaseIPs(t.Context(), cns.IPConfigsRequest{}))
+	require.EqualValues(t, 5, unix.Load())
+	require.Zero(t, tcp.Load())
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+cns.PathDebugIPAddresses, nil)
+	require.NoError(t, err)
+	response, err := client.client.Do(req)
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
+	require.EqualValues(t, 1, tcp.Load())
+
+	wrongName := creds.Client
+	wrongName.ServerName = "other.example"
+	for _, tt := range []struct {
+		name   string
+		config *ipamtls.ClientConfig
+	}{
+		{"plaintext", nil},
+		{"wrong server name", &wrongName},
+		{"other verified client key", &other.Client},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			bad, err := NewWithIPAM(server.URL, path, tt.config, time.Second)
+			require.NoError(t, err)
+			err = bad.ReleaseIPs(t.Context(), cns.IPConfigsRequest{})
+			require.Error(t, err)
+			var deferred *ConnectionFailureErr
+			if tt.config != nil {
+				require.NotErrorAs(t, err, &deferred)
+			}
+			require.EqualValues(t, 5, unix.Load())
+			require.EqualValues(t, 1, tcp.Load())
+		})
+	}
+	require.NoError(t, secure.Close())
+	var deferred *ConnectionFailureErr
+	require.ErrorAs(t, client.ReleaseIPs(t.Context(), cns.IPConfigsRequest{}), &deferred)
+	require.EqualValues(t, 1, tcp.Load())
+}
+
+func TestIPAMMTLSRequiresSocketAndCredentials(t *testing.T) {
+	_, err := NewWithIPAM("", "", &ipamtls.ClientConfig{}, time.Second)
+	require.Error(t, err)
+	_, err = NewWithIPAM("", ipamtls.SocketPath, nil, time.Second)
+	require.Error(t, err)
+	_, err = NewWithIPAM("", ipamtls.SocketPath, &ipamtls.ClientConfig{}, time.Second)
+	require.Error(t, err)
+}
 
 func TestNewWithUnixSocketPrefersUnixSocket(t *testing.T) {
 	socketPath := filepath.Join(t.TempDir(), "cns.sock")

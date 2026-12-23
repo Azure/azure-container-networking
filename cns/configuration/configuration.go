@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Azure/azure-container-networking/cns"
+	"github.com/Azure/azure-container-networking/cns/ipamtls"
 	"github.com/Azure/azure-container-networking/cns/logger"
 	loggerv2 "github.com/Azure/azure-container-networking/cns/logger/v2"
 	"github.com/Azure/azure-container-networking/common"
@@ -74,6 +75,7 @@ type CNSConfig struct {
 	MinTLSVersion                   string
 	MtlsClientCertSubjectName       string
 	EnableIPAMUnixSocket            bool
+	IPAMTLS                         ipamtls.Config `json:"IPAMTLS,omitzero"`
 }
 
 type TelemetrySettings struct {

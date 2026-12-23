@@ -3,6 +3,7 @@ package cniconflist
 import (
 	"io"
 
+	"github.com/Azure/azure-container-networking/cns/ipamtls"
 	"github.com/pkg/errors"
 )
 
@@ -40,6 +41,8 @@ type NetConf struct {
 	LogFile       string          `json:"log-file"`
 	CNSSocketPath string          `json:"cnsSocketPath,omitempty"`
 
+	CNSIPAMMTLS *ipamtls.ClientConfig `json:"cnsIPAMMTLS,omitempty"`
+
 	RawPrevResult map[string]interface{} `json:"prevResult,omitempty"`
 }
 
@@ -51,35 +54,41 @@ type IPAM struct {
 type V4OverlayGenerator struct {
 	Writer        io.WriteCloser
 	CNSSocketPath string
+	CNSIPAMMTLS   *ipamtls.ClientConfig
 }
 
 // DualStackOverlayGenerator generates the Azure CNI conflist for the dualstack Overlay scenario
 type DualStackOverlayGenerator struct {
 	Writer        io.WriteCloser
 	CNSSocketPath string
+	CNSIPAMMTLS   *ipamtls.ClientConfig
 }
 
 // OverlayGenerator generates the Azure CNI conflist for all Overlay scenarios
 type OverlayGenerator struct {
 	Writer        io.WriteCloser
 	CNSSocketPath string
+	CNSIPAMMTLS   *ipamtls.ClientConfig
 }
 
 // CiliumGenerator generates the Azure CNI conflist for the Cilium scenario
 type CiliumGenerator struct {
 	Writer        io.WriteCloser
 	CNSSocketPath string
+	CNSIPAMMTLS   *ipamtls.ClientConfig
 }
 
 // SWIFTGenerator generates the Azure CNI conflist for the SWIFT scenario
 type SWIFTGenerator struct {
 	Writer        io.WriteCloser
 	CNSSocketPath string
+	CNSIPAMMTLS   *ipamtls.ClientConfig
 }
 
 type AzureCNIChainedCiliumGenerator struct {
 	Writer        io.WriteCloser
 	CNSSocketPath string
+	CNSIPAMMTLS   *ipamtls.ClientConfig
 }
 
 func (v *V4OverlayGenerator) Close() error {

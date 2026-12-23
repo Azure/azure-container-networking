@@ -4,11 +4,12 @@
 package common
 
 import (
+	"crypto/tls"
 	"errors"
 
 	"github.com/Azure/azure-container-networking/cns/logger"
 	acn "github.com/Azure/azure-container-networking/common"
-	"github.com/Azure/azure-container-networking/server/tls"
+	localtls "github.com/Azure/azure-container-networking/server/tls"
 	"github.com/Azure/azure-container-networking/store"
 	"go.uber.org/zap"
 )
@@ -43,7 +44,8 @@ type ServiceConfig struct {
 	Server      server
 	ChannelMode string
 	IPAMSocket  bool
-	TLSSettings tls.TlsSettings
+	IPAMTLS     *tls.Config
+	TLSSettings localtls.TlsSettings
 	Logger      *zap.Logger
 }
 
