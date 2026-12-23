@@ -31,10 +31,15 @@ CNS reads them at startup and rejects empty or invalid values.
 | `false` | `true` | CNS requires credentials from this boot or external files. |
 | `true` | `true` | CNS prepares credentials and requires mTLS. |
 
-Before enforcement, install an `azure-vnet` or `azure-ipam` binary that reads `cnsIPAMMTLS`.
+Before enforcement, install an `azure-vnet` binary that reads `cnsIPAMMTLS`.
 Enable the Linux Unix socket and CNS conflist generation.
 If either prerequisite or a required credential is missing, CNS stops.
 The IPAM flags do not change DNC HTTPS, `UseMTLS`, Key Vault, or DNC trust.
+
+If Cilium delegates IPAM to `azure-ipam`, keep enforcement disabled.
+CNS can write `cnsIPAMMTLS` to the Cilium conflist, but the current `azure-ipam` does not read it.
+Delegated enforcement requires a later `azure-ipam` update that uses the shared client from a CNS release.
+Until then, enforcement prevents delegated ADD and DEL requests from reaching CNS.
 
 CNS creates a local certificate authority (CA) for each Linux boot.
 CNS issues separate server and client certificates and discards the CA key.
@@ -82,9 +87,9 @@ This example uses the generated credentials:
 }
 ```
 
-CNI and the CNS watcher for deferred deletes use HTTPS over this socket.
+`azure-vnet` and the CNS watcher for deferred deletes use HTTPS over this socket.
 They do not retry requests on the plain socket or TCP.
-If CNI cannot connect to CNS, it can still defer DEL.
+If `azure-vnet` cannot connect to CNS, it can still defer DEL.
 
 ## Pod activation
 

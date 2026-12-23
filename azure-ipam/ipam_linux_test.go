@@ -3,19 +3,16 @@
 package main
 
 import (
-	"crypto/tls"
 	"encoding/json"
 	"io"
 	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/Azure/azure-container-networking/cns"
-	"github.com/Azure/azure-container-networking/cns/ipamtls"
 	cniTypes "github.com/containernetworking/cni/pkg/types"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
@@ -24,31 +21,12 @@ import (
 const testCNIVersion = "1.0.0"
 
 func TestPluginUnixSocketAddAndDel(t *testing.T) {
-	testSocketAddAndDel(t, nil)
-}
-
-func TestPluginMTLSAddAndDel(t *testing.T) {
-	if os.Geteuid() != 0 {
-		t.Skip("credential ownership requires root")
-	}
-	creds, err := (ipamtls.Config{}).Prepare(t.TempDir(), true)
-	require.NoError(t, err)
-	testSocketAddAndDel(t, creds)
-}
-
-func testSocketAddAndDel(t *testing.T, creds *ipamtls.Credentials) {
-	t.Helper()
 	socketPath := filepath.Join(t.TempDir(), "cns.sock")
 	var requestCount, releaseCount atomic.Int32
 
 	var listenConfig net.ListenConfig
 	listener, err := listenConfig.Listen(t.Context(), "unix", socketPath)
 	require.NoError(t, err)
-	var mtls *ipamtls.ClientConfig
-	if creds != nil {
-		listener = tls.NewListener(listener, creds.Server)
-		mtls = &creds.Client
-	}
 
 	server := &http.Server{
 		ReadHeaderTimeout: time.Second,
@@ -81,7 +59,6 @@ func testSocketAddAndDel(t *testing.T, creds *ipamtls.Credentials) {
 			Name:       "cilium",
 		},
 		CNSSocketPath: socketPath,
-		CNSIPAMMTLS:   mtls,
 	})
 	require.NoError(t, err)
 	args := buildArgs("unixContainer", happyPodArgs, stdin)
@@ -97,11 +74,4 @@ func testSocketAddAndDel(t *testing.T, creds *ipamtls.Credentials) {
 
 	require.NoError(t, plugin.CmdDel(args))
 	require.EqualValues(t, 1, releaseCount.Load())
-	if mtls != nil {
-		require.NoError(t, os.Remove(mtls.ClientCertPath))
-		require.Error(t, plugin.CmdAdd(args))
-		require.Error(t, plugin.CmdDel(args))
-		require.EqualValues(t, 1, requestCount.Load())
-		require.EqualValues(t, 1, releaseCount.Load())
-	}
 }
