@@ -29,6 +29,7 @@ func newUnixIPAMTransport(socketPath string, tcpTransport *http.Transport, mtls 
 		// Dial first so DEL can queue a release before CNS restores the boot credentials.
 		load := sync.OnceValues(mtls.TLSConfig)
 		return &http.Transport{
+			IdleConnTimeout: tcpTransport.IdleConnTimeout,
 			DialContext: func(context.Context, string, string) (net.Conn, error) {
 				return nil, stderrors.New("IPAM mTLS requires HTTPS")
 			},
@@ -42,7 +43,14 @@ func newUnixIPAMTransport(socketPath string, tcpTransport *http.Transport, mtls 
 					_ = conn.Close()
 					return nil, err
 				}
-				return tls.Client(conn, cfg), nil
+				secure := tls.Client(conn, cfg)
+				handshake, cancel := context.WithTimeout(ctx, DefaultTimeout)
+				defer cancel()
+				if err := secure.HandshakeContext(handshake); err != nil {
+					_ = conn.Close()
+					return nil, fmt.Errorf("IPAM TLS handshake: %w", err)
+				}
+				return secure, nil
 			},
 		}, nil
 	}

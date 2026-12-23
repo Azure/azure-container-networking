@@ -4,7 +4,6 @@ package ipamtls_test
 
 import (
 	"crypto/tls"
-	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -84,23 +83,13 @@ func TestIPAMMTLSOverUnix(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 1, tcpRequests.Load())
 
-	base, err := client.New(tcp.URL, time.Second)
-	require.NoError(t, err)
-	field, err := json.Marshal(credentials.Client)
-	require.NoError(t, err)
-	delegated, err := base.WithIPAMMTLS(socket, field)
-	require.NoError(t, err)
-	_, err = delegated.RequestIPs(t.Context(), cns.IPConfigsRequest{})
-	require.NoError(t, err)
-	require.NoError(t, delegated.ReleaseIPs(t.Context(), cns.IPConfigsRequest{}))
-	require.EqualValues(t, 6, requests.Load())
 	for _, code := range []int32{http.StatusTemporaryRedirect, http.StatusNotFound} {
 		status.Store(code)
 		err = c.ReleaseIPs(t.Context(), cns.IPConfigsRequest{})
 		require.Error(t, err)
 		require.False(t, client.IsUnsupportedAPI(err))
 	}
-	require.EqualValues(t, 8, requests.Load())
+	require.EqualValues(t, 6, requests.Load())
 	status.Store(http.StatusOK)
 
 	for _, tt := range []struct {
@@ -129,7 +118,7 @@ func TestIPAMMTLSOverUnix(t *testing.T) {
 	plain, err := client.NewWithUnixSocket(tcp.URL, socket, time.Second)
 	require.NoError(t, err)
 	require.Error(t, plain.ReleaseIPs(t.Context(), cns.IPConfigsRequest{}))
-	require.EqualValues(t, 8, requests.Load())
+	require.EqualValues(t, 6, requests.Load())
 	require.NoError(t, server.Close())
 	require.NoError(t, os.Remove(settings.TLSClientCertificatePath))
 	down, err := client.NewWithIPAM(tcp.URL, socket, credentials.Client, time.Second)

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -115,39 +114,17 @@ func NewWithUnixSocket(baseURL, unixSocketPath string, requestTimeout time.Durat
 
 // NewWithIPAM selects a transport for the four IPAM routes only.
 func NewWithIPAM(baseURL, unixSocketPath string, mtls *ipamtls.ClientConfig, requestTimeout time.Duration) (*Client, error) {
-	client, err := New(baseURL, requestTimeout)
-	if err != nil {
-		return nil, err
-	}
-	return client.withIPAM(unixSocketPath, mtls)
-}
-
-// WithIPAMMTLS lets a delegated plugin pass the conflist field across module versions.
-// The original client keeps its transport and routes.
-func (c Client) WithIPAMMTLS(socketPath string, config json.RawMessage) (*Client, error) {
-	var mtls ipamtls.ClientConfig
-	if err := json.Unmarshal(config, &mtls); err != nil {
-		return nil, fmt.Errorf("decoding cnsIPAMMTLS: %w", err)
-	}
-	c.routes = maps.Clone(c.routes)
-	return c.withIPAM(socketPath, &mtls)
-}
-
-func (client *Client) withIPAM(unixSocketPath string, mtls *ipamtls.ClientConfig) (*Client, error) {
 	if mtls != nil && unixSocketPath == "" {
 		return nil, errors.New("IPAM mTLS requires a Unix socket")
 	}
 	if mtls == nil && filepath.Clean(unixSocketPath) == ipamtls.SocketPath {
 		return nil, errors.New("the IPAM mTLS socket requires client credentials")
 	}
-	if unixSocketPath == "" {
-		return client, nil
+	client, err := New(baseURL, requestTimeout)
+	if err != nil || unixSocketPath == "" {
+		return client, err
 	}
 
-	base, ok := client.client.(*http.Client)
-	if !ok {
-		return nil, errors.New("invalid CNS HTTP client")
-	}
 	tcpTransport, ok := http.DefaultTransport.(*http.Transport)
 	if !ok || tcpTransport == nil {
 		return nil, errors.New("cns Unix transport requires http.DefaultTransport to be *http.Transport")
@@ -157,7 +134,7 @@ func (client *Client) withIPAM(unixSocketPath string, mtls *ipamtls.ClientConfig
 		return nil, err
 	}
 
-	httpClient := &http.Client{Transport: &routeTransport{tcp: tcpTransport, ipam: ipamTransport}, Timeout: base.Timeout}
+	httpClient := &http.Client{Transport: &routeTransport{tcp: tcpTransport, ipam: ipamTransport}, Timeout: requestTimeout}
 	if mtls != nil {
 		client.ipamMTLS = true
 		for path := range ipamPaths {
