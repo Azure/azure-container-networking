@@ -1,27 +1,28 @@
 #!/usr/bin/env bash
 # Assigns Copilot cloud agent to issues queued by automation.
 #
-# GitHub only lets user tokens assign Copilot (installation tokens such as acn-automation's are
-# rejected), so this uses a user token stored as Key Vault secret $KV_SECRET_NAME: a PAT, or later
-# a GitHub App user-to-server token. It is readable only by this pipeline's master run, which the
-# service connection's branch check enforces.
+# GitHub only lets user tokens assign Copilot; installation tokens such as acn-automation's normal
+# token are rejected. So this uses an acn-automation *user* token (the App acting as the user who
+# authorized it once with authorize-app-user.sh), refreshed and rotated by app-user-token.sh. Only
+# this pipeline's master run can read it, which the service connection's branch check enforces.
 #
 # Queue contract: an open issue labeled $QUEUE_LABEL whose author is in $ALLOWED_AUTHORS. Copilot
 # branches from the base named in an optional body marker `<!-- copilot-base: release/vX.Y -->`
 # (default master). On success the label is removed, so each issue is assigned once.
 set -euo pipefail
 
-: "${REPO:?owner/name}" "${KV_NAME:?}" "${DRY_RUN:=false}"
-: "${KV_SECRET_NAME:=copilot-assign-token}" "${QUEUE_LABEL:=copilot-assign}"
+: "${REPO:?owner/name}" "${KV_NAME:?}" "${APP_CLIENT_ID:?}" "${DRY_RUN:=false}"
+: "${KV_REFRESH_SECRET:=acn-automation-user-refresh-token}" "${QUEUE_LABEL:=copilot-assign}"
 : "${ALLOWED_AUTHORS:=github-actions[bot] acn-automation[bot]}"
+export KV_NAME APP_CLIENT_ID KV_REFRESH_SECRET
+script_dir=$(cd "$(dirname "$0")" && pwd)
 
-# The identity holds "Key Vault Secrets User" on this one secret only, so it cannot list the vault.
-kv_err=$(mktemp)
-if ! token=$(az keyvault secret show --vault-name "$KV_NAME" --name "$KV_SECRET_NAME" --query value -o tsv 2>"$kv_err"); then
-  echo "##vso[task.logissue type=warning]Cannot read Key Vault secret '$KV_SECRET_NAME' (not created or no access); skipping Copilot assignment: $(head -c 300 "$kv_err")"
+# Until the one-time authorization is done, warn instead of failing the PR-opener run.
+if ! az keyvault secret show --vault-name "$KV_NAME" --name "$KV_REFRESH_SECRET" --query id -o tsv >/dev/null 2>&1; then
+  echo "##vso[task.logissue type=warning]Key Vault secret '$KV_REFRESH_SECRET' is missing or unreadable; run authorize-app-user.sh. Skipping Copilot assignment."
   exit 0
 fi
-[ -n "$token" ] || { echo "secret $KV_SECRET_NAME is empty" >&2; exit 1; }
+token=$("$script_dir/app-user-token.sh")
 echo "##vso[task.setsecret]$token"
 
 gh_api() { curl -fsS -H "Authorization: Bearer $token" -H "Accept: application/vnd.github+json" \
