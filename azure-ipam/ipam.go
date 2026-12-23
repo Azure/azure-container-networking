@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"path/filepath"
 
 	"github.com/Azure/azure-container-networking/azure-ipam/internal/buildinfo"
 	"github.com/Azure/azure-container-networking/azure-ipam/ipconfig"
 	"github.com/Azure/azure-container-networking/cns"
 	cnscli "github.com/Azure/azure-container-networking/cns/client"
 	"github.com/Azure/azure-container-networking/cns/fsnotify"
+	"github.com/Azure/azure-container-networking/cns/ipamtls"
 	cniSkel "github.com/containernetworking/cni/pkg/skel"
 	cniTypes "github.com/containernetworking/cni/pkg/types"
 	types100 "github.com/containernetworking/cni/pkg/types/100"
@@ -271,25 +271,17 @@ func (p *IPAMPlugin) CmdCheck(args *cniSkel.CmdArgs) error {
 
 type netConf struct {
 	cniTypes.NetConf
-	CNSSocketPath string          `json:"cnsSocketPath"`
-	CNSIPAMMTLS   json.RawMessage `json:"cnsIPAMMTLS"`
+	CNSSocketPath string                `json:"cnsSocketPath"`
+	CNSIPAMMTLS   *ipamtls.ClientConfig `json:"cnsIPAMMTLS"`
 }
 
-// The standalone module can still pin a CNS client without the socket transport.
-// Never send an mTLS request through that client's TCP connection.
 func (p *IPAMPlugin) clientFor(conf *netConf) (cnsClient, error) {
-	if conf.CNSIPAMMTLS == nil && filepath.Clean(conf.CNSSocketPath) != "/var/run/azure-cns/cns-mtls.sock" {
+	if conf.CNSSocketPath == "" && conf.CNSIPAMMTLS == nil {
 		return p.cnsClient, nil
 	}
-	provider, ok := p.cnsClient.(interface {
-		WithIPAMMTLS(string, json.RawMessage) (*cnscli.Client, error)
-	})
-	if !ok {
-		return nil, cniTypes.NewError(cniTypes.ErrUnsupportedField, "CNS client lacks IPAM mTLS support", "cnsIPAMMTLS")
-	}
-	client, err := provider.WithIPAMMTLS(conf.CNSSocketPath, conf.CNSIPAMMTLS)
+	client, err := cnscli.NewWithIPAM(cnsBaseURL, conf.CNSSocketPath, conf.CNSIPAMMTLS, cnsReqTimeout)
 	if err != nil {
-		return nil, cniTypes.NewError(cniTypes.ErrInvalidNetworkConfig, err.Error(), "cnsIPAMMTLS")
+		return nil, cniTypes.NewError(cniTypes.ErrInvalidNetworkConfig, err.Error(), "invalid CNS socket configuration")
 	}
 	return client, nil
 }

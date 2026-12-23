@@ -56,9 +56,7 @@ Both environment variables default to `false`. CNS reads them at startup.
 
 Before enforcement, enable the Linux Unix socket and CNS conflist generation.
 Use CNI binaries that support `cnsIPAMMTLS`. Unix socket support alone does not suffice.
-The standalone `azure-ipam` module pins the CNS client at `v1.7.22`.
-That client lacks the shared socket transport. The plugin rejects mTLS requests with this dependency.
-For delegated IPAM, build with the updated shared CNS client or use a release that includes it.
+Both `azure-vnet` and `azure-ipam` use the shared CNS client for ADD and DEL.
 
 Mount `/var/run/azure-cns` at the same path in CNS and on the host.
 CNS creates a local certificate authority (CA) once per boot and discards its private key.

@@ -567,7 +567,7 @@ func TestCmdDel(t *testing.T) {
 	}
 }
 
-func TestMTLSRequiresSharedTransport(t *testing.T) {
+func TestIncompleteMTLSConfiguration(t *testing.T) {
 	plugin, err := NewPlugin(zap.NewNop(), &MockCNSClient{}, &cniResultsWriter{})
 	require.NoError(t, err)
 	for _, stdin := range []string{
@@ -575,8 +575,8 @@ func TestMTLSRequiresSharedTransport(t *testing.T) {
 		`{"cniVersion":"1.0.0","cnsSocketPath":"/var/run/azure-cns/cns-mtls.sock"}`,
 	} {
 		args := buildArgs("happyArgsDual", happyPodArgs, []byte(stdin))
-		require.ErrorContains(t, plugin.CmdAdd(args), "lacks IPAM mTLS support")
-		require.ErrorContains(t, plugin.CmdDel(args), "lacks IPAM mTLS support")
+		require.ErrorContains(t, plugin.CmdAdd(args), "IPAM mTLS")
+		require.ErrorContains(t, plugin.CmdDel(args), "IPAM mTLS")
 	}
 }
 
