@@ -35,6 +35,16 @@ Context is the process control plane. Root cancellation flows from `main()` down
 7. **Avoid `time.After` inside loops** — prefer `time.NewTicker` or a reusable `time.Timer`/`Reset` pattern so repeated waits do not accumulate throwaway timers.
 8. **Channel direction encodes ownership** — if a struct or API only receives from a channel, type it as `<-chan T`.
 
+## Select dependencies before starting work
+
+Separate [dependency selection](../acn-go-design-boundaries/SKILL.md#composability) from execution.
+Bind the operation once. Give each invocation its current context and inputs.
+If an operation retries, reuse the selected behavior, not a previous observation or an expired deadline.
+
+For example, [CNS startup](https://github.com/Azure/azure-container-networking/pull/4199) supplies the initializer to the reconciler.
+The reconciler waits for a valid `NodeNetworkConfig` and retires the initializer only after success.
+Do not fetch a second copy at startup just to construct the initializer.
+
 ## `main()` Owns Cancellation
 
 ```go

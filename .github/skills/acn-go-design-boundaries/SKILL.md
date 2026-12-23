@@ -1,6 +1,6 @@
 ---
 name: acn-go-design-boundaries
-description: "Go code design boundaries — behavioral configuration vs scenario coupling, side effects in functions, function parameter minimality, abstraction timing, control-loop hysteresis, validator purity, and preflight-before-mutation. Use when designing config-driven behavior, reviewing functions that accept whole structs when they need one field, refactoring code that branches on scenario names deep in the stack, stabilizing reconcile loops that request/release on every pass, separating validation from mutation, or evaluating whether a helper function or constructor adds value. Trigger on scenario names (Swift, MTPNC, overlay) appearing in low-level functions, validators that patch inputs while checking them, batch mutations that can partially apply before failing, functions mutating passed references instead of returning values, flapping threshold decisions in reconcile loops, or unnecessary abstractions."
+description: "Go design boundaries and composability. Use when deciding where configuration selects behavior, when to perform work, or how to keep scenario checks out of consumers. Also covers minimal parameters, side effects, abstraction timing, control-loop hysteresis, validator purity, and validation before batch mutations."
 user-invocable: true
 license: MIT
 compatibility: Designed for Claude Code or similar AI coding agents, and for projects using Golang.
@@ -14,8 +14,8 @@ allowed-tools: Read Edit Write Glob Grep Bash(go:*) Bash(golangci-lint:*) Bash(g
 
 **Modes:**
 
-- **Write mode** — designing new functionality. Push scenario knowledge to the caller, pass behavioral parameters, keep validators/read-model helpers pure, preflight batches before mutation, and keep reconcile policies stable.
-- **Review mode** — reviewing code for boundary violations. Flag scenario names in low-level code, validators that mutate passed references, batch mutations that can partially apply, over-broad parameters, flapping reconcile decisions, and premature abstraction.
+- **Write mode:** Compose dependencies where the inputs become available. Keep validators pure, check batches before mutation, and keep reconcile policies stable.
+- **Review mode:** Look for repeated configuration decisions, premature I/O, input mutation, partially applied batches, unstable reconcile loops, and unnecessary abstractions.
 
 > **Complements** `samber/cc-skills-golang@golang-design-patterns` (which covers constructor and options patterns) with stronger opinions on parameter minimality and scenario decoupling.
 
@@ -27,39 +27,25 @@ Let configuration choose the dependencies. Let business logic use them.
 Make each decision once, at the earliest point where all its inputs are known.
 Pass the resulting behavior to the consumer, not the settings that selected it.
 
-Resolve defaults and overrides before selecting an implementation. If the choice depends on node labels, wait for those labels.
-Compose the selected functions, clients, or handlers into the service that needs them.
-Do not replace a scenario name with a flag that makes the consumer choose again.
+Decide once for the lifetime of the inputs, not necessarily once per process.
 
-Choosing a dependency does not require doing its work early.
-For example, CNI can choose a transport after it reads stdin. The transport can wait until the socket connects to read certificates.
-Keep current pod demand, certificate contents, and observed network state as live inputs.
-Preserve the timing of errors, retries, cancellation, and cleanup.
+- **Select** after resolving defaults, overrides, and any required capabilities. If a choice depends on node labels, wait for those labels.
+- **Compose** the chosen clients, functions, and handlers. Omit unused components. Do not rename a scenario flag and pass it deeper.
+- **Execute** when the operation needs the dependency. Keep live data, retries, cancellation, and cleanup with the operation that owns them.
 
-### Examples from ACN
+For example, CNI can select a [transport](https://github.com/Azure/azure-container-networking/pull/4905) after it reads stdin.
+The transport can wait until the socket connects to read certificates.
+Similarly, the [IPAM monitor](https://github.com/Azure/azure-container-networking/pull/2043) can receive a cached client before the manager starts.
+It must wait for the first `NodeNetworkConfig` before using that client.
 
-| Decision | What the caller supplies | What stays in the operation |
+| If the choice depends on... | Decide here | Leave this work to the consumer |
 | --- | --- | --- |
-| Which IP states to match ([#978](https://github.com/Azure/azure-container-networking/pull/978)) | The request handler selects predicates. | The filter applies them to current IP states. |
-| Which node to update ([#1006](https://github.com/Azure/azure-container-networking/pull/1006)) | Startup binds a node name and namespace to a client. | The pool monitor sends updates through that client. |
-| Which metrics to collect ([#2970](https://github.com/Azure/azure-container-networking/pull/2970)) | Startup supplies an observer with its data sources. | The monitor calls the observer without managing those sources. |
-| Where to write ([#3044](https://github.com/Azure/azure-container-networking/pull/3044)) | The caller configures `AtomicWriter` with the destination. | The first `Write` creates the temporary file. |
-| How to initialize CNS ([#4199](https://github.com/Azure/azure-container-networking/pull/4199)) | Startup supplies an initializer. | The reconciler calls it with the first valid `NodeNetworkConfig` and retries on failure. |
-| How to connect ([#4905](https://github.com/Azure/azure-container-networking/pull/4905)) | `NewWithUnixSocket` composes the transports. | The request path selects a route. `DialContext` connects later. |
+| The configured [conflist scenario](https://github.com/Azure/azure-container-networking/pull/1702#discussion_r1026765275) | Select the generator at startup. | Generate the file when the network is ready. |
+| The [states requested by a caller](https://github.com/Azure/azure-container-networking/pull/978) | Select predicates when decoding the request. | Apply them to current IP records. |
+| A [container's assignment mode](https://github.com/Azure/azure-container-networking/pull/1325) | Read it from each observed container. | Reconcile the current state, not a startup snapshot. |
 
-### Where to put the choice
-
-- **Select an implementation.** Give the caller an [overlay or Swift generator](https://github.com/Azure/azure-container-networking/pull/1702#discussion_r1026765275). Neither generator needs to know why the caller chose it.
-- **Select a route.** If the contract requires a 404, [omit the route at registration](https://github.com/Azure/azure-container-networking/pull/2102#discussion_r1286502080). If another response is required, register the appropriate handler.
-- **Add a step.** [Wrap the release operation](https://github.com/Azure/azure-container-networking/pull/2967#discussion_r1765905858) when endpoint cleanup is required. The watcher still calls `ReleaseIPs`.
-- **Keep settings local.** A [component can own its settings](https://github.com/Azure/azure-container-networking/pull/2745#discussion_r1619353359). Its constructor can use them without making the component depend on the application's configuration type.
-
-### Review the decision
-
-1. Identify the last input for each choice. Select the behavior once per configuration or request.
-2. Trace the dependency to its consumer. Can a new implementation use the same consumer without another branch?
-3. Test selection separately from execution. Cover precedence, the unused path, and the first operation that can fail.
-4. If only one implementation remains, use it directly. Do not add a factory or interface just to move a call.
+During review, ask whether adding an implementation would require the consumer to check another flag.
+Test selection separately from execution. Check that disabled paths acquire no resources and that retries read fresh state.
 
 ## Side Effects Are Bad
 
@@ -243,7 +229,8 @@ Passing a nil ref is not a sustainable strategy for configuring behavior. It's h
 
 ## The Decorator/Middleware Pattern
 
-Compose the cleanup operation before starting the watcher. Only the watcher needs to restart after a watch failure.
+Compose the [cleanup operation](https://github.com/Azure/azure-container-networking/pull/2967#discussion_r1765905858) before starting the watcher.
+Retry the watch without choosing the release client again.
 
 ```go
 // ❌ BAD — scenario branching deep in the stack
@@ -430,7 +417,7 @@ Before adding a parameter, helper, or branch:
 | `NewClient()` that just does `return &Client{}` | Use `&Client{}` directly |
 | Helper function larger than the inline code | Inline it |
 | `if nnc == nil { /* different behavior */ }` | Reject missing input. Register only the required operations. |
-| `cnsConfig.ManageEndpointState && runtime.GOOS == "windows"` deep in stack | Resolve in main, pass result |
+| A watcher checks the platform and endpoint settings on each retry | Supply the configured release client when constructing the watcher |
 | `if freeIPs < targetFree { RequestIPs } else if freeIPs > targetFree { ReleaseIPs }` every reconcile | Use low/high watermarks and in-flight tracking |
 | Creating a whole wrapper package for one function | Inline or use anonymous func |
 

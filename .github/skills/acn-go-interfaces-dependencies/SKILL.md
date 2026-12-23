@@ -1,6 +1,6 @@
 ---
 name: acn-go-interfaces-dependencies
-description: "Go interface design, dependency direction, and package coupling patterns. Use when defining interfaces, choosing where to place them, designing constructors, injecting dependencies, or reviewing import graphs. Trigger on exported interfaces in provider packages, interfaces matching a single type, backwards imports (server importing client), or functions accepting entire config structs when they need one field. Supersedes generic Go interface guidance with stronger opinions on consumer-side interfaces and coupling."
+description: "Go interface design, composability, and dependency direction. Use when designing constructors, injecting behavior, defining consumer interfaces, or reviewing package coupling. Look for unnecessary dependencies, repeated configuration checks, and interfaces that mirror a provider."
 user-invocable: true
 license: MIT
 compatibility: Designed for Claude Code or similar AI coding agents, and for projects using Golang.
@@ -60,10 +60,12 @@ Reference: [Preemptive Interface Anti-Pattern in Go](https://medium.com/@cep21/p
 
 ## Composability
 
-Choose the implementation once when the inputs are known. Give the consumer the smallest dependency it can use directly.
-For one operation, a function or method value is usually enough.
-Keep related operations on a concrete type or a small interface that the consumer defines.
-Do not hide configuration in a callback that repeats the same choice on every call.
+First ask whether the [consumer needs the dependency](https://github.com/Azure/azure-container-networking/pull/2621#issuecomment-1977152685).
+If it does, pass the smallest usable operation. A component can own [local settings](https://github.com/Azure/azure-container-networking/pull/2745#discussion_r1619353359) without importing the application's configuration.
+
+- For one operation, pass a function or method value. For related operations, use a concrete type or a small consumer interface.
+- For an optional step, wrap the existing operation or omit the step. If the API requires a 404, [omit the route](https://github.com/Azure/azure-container-networking/pull/2102#discussion_r1286502080).
+- For multiple outputs, combine the selected destinations once. Without file output, [do not construct a file rotator](https://github.com/Azure/azure-container-networking/pull/1523#issuecomment-1219988560).
 
 ```go
 // Select the operation once. Do not pass useUnix to the request handler.
@@ -74,9 +76,8 @@ if useUnix {
 transport.DialContext = dial
 ```
 
-The transport calls `dial` when it needs a connection. A timeout is data for the dialer, not a reason to add another interface.
-For multiple outputs, compose the destinations once. In [#3437](https://github.com/Azure/azure-container-networking/pull/3437), `logger.New` combines the selected cores with `zapcore.NewTee`.
-Callers log once without checking which outputs are enabled. [The logger does not need to retain the configuration](https://github.com/Azure/azure-container-networking/pull/2700#discussion_r1576789142).
+The transport calls `dial` when it needs a connection. A closure that checks `useUnix` on every dial still repeats the decision.
+Pass a timeout as data. If only one implementation remains, use it directly.
 See [Go design boundaries](../acn-go-design-boundaries/SKILL.md#composability) for examples and review criteria.
 
 ## Simplify Handler Surfaces
