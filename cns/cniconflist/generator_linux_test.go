@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/Azure/azure-container-networking/cns/cniconflist"
+	"github.com/Azure/azure-container-networking/cns/ipamtls"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -95,40 +96,52 @@ func TestGenerateSWIFTConflist(t *testing.T) {
 }
 
 func TestGeneratorsEmitCNSSocketPath(t *testing.T) {
-	const socketPath = "/var/run/azure-cns/cns.sock"
+	socketPath := "/var/run/azure-cns/cns.sock"
+	var mtls *ipamtls.ClientConfig
 	tests := []struct {
 		name string
 		new  func(*bufferWriteCloser) interface{ Generate() error }
 	}{
 		{name: "v4 overlay", new: func(writer *bufferWriteCloser) interface{ Generate() error } {
-			return &cniconflist.V4OverlayGenerator{Writer: writer, CNSSocketPath: socketPath}
+			return &cniconflist.V4OverlayGenerator{Writer: writer, CNSSocketPath: socketPath, CNSIPAMMTLS: mtls}
 		}},
 		{name: "dual-stack overlay", new: func(writer *bufferWriteCloser) interface{ Generate() error } {
-			return &cniconflist.DualStackOverlayGenerator{Writer: writer, CNSSocketPath: socketPath}
+			return &cniconflist.DualStackOverlayGenerator{Writer: writer, CNSSocketPath: socketPath, CNSIPAMMTLS: mtls}
 		}},
 		{name: "overlay", new: func(writer *bufferWriteCloser) interface{ Generate() error } {
-			return &cniconflist.OverlayGenerator{Writer: writer, CNSSocketPath: socketPath}
+			return &cniconflist.OverlayGenerator{Writer: writer, CNSSocketPath: socketPath, CNSIPAMMTLS: mtls}
 		}},
 		{name: "cilium", new: func(writer *bufferWriteCloser) interface{ Generate() error } {
-			return &cniconflist.CiliumGenerator{Writer: writer, CNSSocketPath: socketPath}
+			return &cniconflist.CiliumGenerator{Writer: writer, CNSSocketPath: socketPath, CNSIPAMMTLS: mtls}
 		}},
 		{name: "swift", new: func(writer *bufferWriteCloser) interface{ Generate() error } {
-			return &cniconflist.SWIFTGenerator{Writer: writer, CNSSocketPath: socketPath}
+			return &cniconflist.SWIFTGenerator{Writer: writer, CNSSocketPath: socketPath, CNSIPAMMTLS: mtls}
 		}},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			socketPath, mtls = "/var/run/azure-cns/cns.sock", nil
 			buffer := new(bytes.Buffer)
 			require.NoError(t, tt.new(&bufferWriteCloser{buffer}).Generate())
 
 			var conflist struct {
 				Plugins []struct {
-					CNSSocketPath string `json:"cnsSocketPath"`
+					CNSSocketPath string          `json:"cnsSocketPath"`
+					CNSIPAMMTLS   json.RawMessage `json:"cnsIPAMMTLS"`
 				} `json:"plugins"`
 			}
 			require.NoError(t, json.Unmarshal(buffer.Bytes(), &conflist))
 			require.Equal(t, socketPath, conflist.Plugins[0].CNSSocketPath)
+			require.Empty(t, conflist.Plugins[0].CNSIPAMMTLS)
+
+			socketPath = ipamtls.SocketPath
+			mtls = &ipamtls.ClientConfig{ClientCertPath: "/client.pem", CAFilePath: "/ca.pem", ServerName: "test.local"}
+			buffer.Reset()
+			require.NoError(t, tt.new(&bufferWriteCloser{buffer}).Generate())
+			require.NoError(t, json.Unmarshal(buffer.Bytes(), &conflist))
+			require.Equal(t, "/var/run/azure-cns/cns-mtls.sock", conflist.Plugins[0].CNSSocketPath)
+			require.JSONEq(t, `{"clientCertPath":"/client.pem","caFilePath":"/ca.pem","serverName":"test.local"}`, string(conflist.Plugins[0].CNSIPAMMTLS))
 		})
 	}
 }

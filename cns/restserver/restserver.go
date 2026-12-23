@@ -368,7 +368,8 @@ func (service *HTTPRestService) Start(config *common.ServiceConfig) error {
 	}
 
 	if config.IPAMSocket {
-		ipamServer, err := startIPAMServer(IPAMUnixSocketPath, service, config.ErrChan)
+		path := IPAMSocketPath(config.IPAMSocket, config.IPAMTLS)
+		ipamServer, err := startIPAMServer(path, config.IPAMTLS, service, config.ErrChan)
 		if err != nil {
 			return err
 		}

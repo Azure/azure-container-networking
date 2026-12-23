@@ -4,6 +4,9 @@ package client
 
 import (
 	"bufio"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -15,8 +18,84 @@ import (
 	"time"
 
 	"github.com/Azure/azure-container-networking/cns"
+	"github.com/Azure/azure-container-networking/cns/ipamtls"
+	"github.com/Azure/azure-container-networking/internal/ipamtlstest"
 	"github.com/stretchr/testify/require"
 )
+
+func TestIPAMMTLS(t *testing.T) {
+	authority := ipamtlstest.New(t)
+	credentials, err := ipamtls.Prepare(authority.Settings, false)
+	require.NoError(t, err)
+	var tcpRequests, unixRequests atomic.Int32
+	tcp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		tcpRequests.Add(1)
+		_, _ = io.WriteString(w, "{}")
+	}))
+	t.Cleanup(tcp.Close)
+	socket := filepath.Join(t.TempDir(), "cns-mtls.sock")
+	var lc net.ListenConfig
+	l, err := lc.Listen(t.Context(), "unix", socket)
+	require.NoError(t, err)
+	var redirect atomic.Bool
+	srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		unixRequests.Add(1)
+		if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 {
+			http.Error(w, "missing client", http.StatusUnauthorized)
+			return
+		}
+		if redirect.Load() {
+			http.Redirect(w, r, tcp.URL+"/other", http.StatusTemporaryRedirect)
+			return
+		}
+		_, _ = io.WriteString(w, "{}")
+	})}
+	go func() { _ = srv.Serve(tls.NewListener(l, credentials.Server)) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	c, err := NewWithIPAMTransport(tcp.URL, socket, credentials.Client, time.Second)
+	require.NoError(t, err)
+	_, err = c.RequestIPAddress(t.Context(), cns.IPConfigRequest{})
+	require.NoError(t, err)
+	_, err = c.RequestIPs(t.Context(), cns.IPConfigsRequest{})
+	require.NoError(t, err)
+	require.NoError(t, c.ReleaseIPAddress(t.Context(), cns.IPConfigRequest{}))
+	require.NoError(t, c.ReleaseIPs(t.Context(), cns.IPConfigsRequest{}))
+	require.EqualValues(t, 4, unixRequests.Load())
+	_, err = c.NumOfCPUCores(t.Context())
+	require.NoError(t, err)
+	require.EqualValues(t, 1, tcpRequests.Load())
+
+	other := authority.Issue(t, time.Now().Add(time.Hour), x509.ExtKeyUsageClientAuth)
+	for _, tt := range []struct {
+		name   string
+		client ipamtls.ClientConfig
+	}{
+		{"unrecognized key from same CA", ipamtls.ClientConfig{ClientCertPath: other, CAFilePath: credentials.Client.CAFilePath, ServerName: credentials.Client.ServerName}},
+		{"wrong name", ipamtls.ClientConfig{ClientCertPath: credentials.Client.ClientCertPath, CAFilePath: credentials.Client.CAFilePath, ServerName: "wrong.local"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			otherClient, err := NewWithIPAMTransport(tcp.URL, socket, &tt.client, time.Second)
+			require.NoError(t, err)
+			err = otherClient.ReleaseIPs(t.Context(), cns.IPConfigsRequest{})
+			require.Error(t, err)
+			var down *ConnectionFailureErr
+			require.False(t, errors.As(err, &down))
+		})
+	}
+	require.EqualValues(t, 4, unixRequests.Load())
+	redirect.Store(true)
+	require.Error(t, c.ReleaseIPs(t.Context(), cns.IPConfigsRequest{}))
+	require.EqualValues(t, 5, unixRequests.Load())
+	require.NoError(t, srv.Close())
+	var down *ConnectionFailureErr
+	require.ErrorAs(t, c.ReleaseIPs(t.Context(), cns.IPConfigsRequest{}), &down)
+	require.EqualValues(t, 1, tcpRequests.Load())
+	_, err = NewWithIPAMTransport("", "", credentials.Client, time.Second)
+	require.Error(t, err)
+	_, err = NewWithUnixSocket("", ipamtls.SocketPath, time.Second)
+	require.Error(t, err)
+}
 
 func TestNewWithUnixSocketPrefersUnixSocket(t *testing.T) {
 	socketPath := filepath.Join(t.TempDir(), "cns.sock")

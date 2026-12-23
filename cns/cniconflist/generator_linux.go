@@ -34,6 +34,7 @@ func (v *V4OverlayGenerator) Generate() error {
 				Mode:              cninet.OpModeTransparent,
 				ExecutionMode:     string(util.V4Swift),
 				CNSSocketPath:     v.CNSSocketPath,
+				CNSIPAMMTLS:       v.CNSIPAMMTLS,
 				IPsToRouteViaHost: []string{nodeLocalDNSIP},
 				IPAM: cni.IPAM{
 					Type: network.AzureCNS,
@@ -63,6 +64,7 @@ func (v *DualStackOverlayGenerator) Generate() error {
 				Type:              overlaycniType,
 				Mode:              cninet.OpModeTransparent,
 				CNSSocketPath:     v.CNSSocketPath,
+				CNSIPAMMTLS:       v.CNSIPAMMTLS,
 				IPsToRouteViaHost: []string{nodeLocalDNSIP},
 				IPAM: cni.IPAM{
 					Type: network.AzureCNS,
@@ -92,6 +94,7 @@ func (v *OverlayGenerator) Generate() error {
 				Type:              overlaycniType,
 				Mode:              cninet.OpModeTransparent,
 				CNSSocketPath:     v.CNSSocketPath,
+				CNSIPAMMTLS:       v.CNSIPAMMTLS,
 				IPsToRouteViaHost: []string{nodeLocalDNSIP},
 				IPAM: cni.IPAM{
 					Type: network.AzureCNS,
@@ -122,6 +125,7 @@ func (v *CiliumGenerator) Generate() error {
 				LogFile:       ciliumLogFile,
 				EnableDebug:   true,
 				CNSSocketPath: v.CNSSocketPath,
+				CNSIPAMMTLS:   v.CNSIPAMMTLS,
 				IPAM: IPAM{
 					Type: ciliumIPAM,
 				},
@@ -149,6 +153,7 @@ func (v *SWIFTGenerator) Generate() error {
 				Mode:              cninet.OpModeTransparent,
 				ExecutionMode:     string(util.V4Swift),
 				CNSSocketPath:     v.CNSSocketPath,
+				CNSIPAMMTLS:       v.CNSIPAMMTLS,
 				IPsToRouteViaHost: []string{nodeLocalDNSIP},
 				IPAM: cni.IPAM{
 					Type: network.AzureCNS,
