@@ -31,7 +31,9 @@ perl -pi -e 's/golang:\Q$ENV{MINOR}\E\.\d+(?:-\d+)?(?![\d.])/golang:$ENV{PATCH}/
 # Re-resolve digests pinned on patch tags (bpf-prog uses the plain Debian image).
 mapfile -t tags < <(grep -ohP "golang:\K${patch//./\\.}[^@\s]*(?=@sha256:)" "${files[@]}" | sort -u)
 for tag in "${tags[@]}"; do
-  TAG=$tag DIGEST=$(digest "$tag") perl -pi -e 's/golang:\Q$ENV{TAG}\E\@sha256:[0-9a-f]{64}/golang:$ENV{TAG}\@$ENV{DIGEST}/g' "${files[@]}"
+  tag_digest=$(digest "$tag")
+  [[ $tag_digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "cannot resolve digest for $repo:$tag" >&2; exit 1; }
+  TAG=$tag DIGEST=$tag_digest perl -pi -e 's/golang:\Q$ENV{TAG}\E\@sha256:[0-9a-f]{64}/golang:$ENV{TAG}\@$ENV{DIGEST}/g' "${files[@]}"
 done
 
 mapfile -t mods < <(git ls-files '*go.mod' | grep -v '/vendor/')

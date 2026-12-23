@@ -5,9 +5,11 @@
 # the commit subject becomes the PR title and the rest of the message the PR body.
 #
 # Usage: go-bump-push.sh <base-branch> [--dry-run]   (DRY_RUN=true also enables dry run)
-#   master         -> auto/go-bump-<patch>-<digest12>
-#   release/vX.Y   -> auto/backport/go-bump-<patch>-<digest12>/release/vX.Y
-# Requires: git (push credentials), skopeo, jq, gh (GH_TOKEN, GH_REPO).
+#   master         -> auto/go-bump-<patch>-<hash12>
+#   release/vX.Y   -> auto/backport/go-bump-<patch>-<hash12>/release/vX.Y
+# <hash12> fingerprints the whole bump diff, so any changed pin (including the bpf-prog image)
+# yields a new branch. Requires: git, skopeo, jq, gh (GH_TOKEN, GH_REPO). Pushes with GH_TOKEN
+# so the checkout does not need persisted credentials.
 set -euo pipefail
 
 base=${1:?usage: go-bump-push.sh <base-branch> [--dry-run]}
@@ -27,13 +29,13 @@ if git diff --quiet; then
 fi
 
 minor=${patch%.*}
-digest=$(grep -oP "^FROM.*golang:${minor//./\\.}-azurelinux3\.0@sha256:\K[0-9a-f]{12}" cni/Dockerfile | head -1)
+fingerprint=$(git diff | sha256sum | cut -c1-12)
 if [ "$base" = master ]; then
-  branch="auto/go-bump-${patch}-${digest}"
+  branch="auto/go-bump-${patch}-${fingerprint}"
   scope=""
   prefix="auto/go-bump-"
 else
-  branch="auto/backport/go-bump-${patch}-${digest}/${base}"
+  branch="auto/backport/go-bump-${patch}-${fingerprint}/${base}"
   scope="(${base})"
   prefix="auto/backport/go-bump-"
 fi
@@ -82,5 +84,8 @@ fi
 git -c user.name='github-actions[bot]' \
     -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
     commit -q -a -F - <<<"$message"
-git push origin "HEAD:refs/heads/${branch}"
+auth=$(printf 'x-access-token:%s' "${GH_TOKEN:?GH_TOKEN is required to push}" | base64 -w0)
+echo "::add-mask::${auth}"
+git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" \
+  push origin "HEAD:refs/heads/${branch}"
 echo "::notice::Pushed ${branch}; the acn-automation pipeline will open the PR into ${base}"

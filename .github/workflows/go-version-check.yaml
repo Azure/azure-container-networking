@@ -277,6 +277,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: master
+          persist-credentials: false
 
       - name: Bump Go pins and push auto branch
         env:
@@ -305,6 +306,7 @@ jobs:
         with:
           ref: ${{ matrix.branch }}
           path: src
+          persist-credentials: false
 
       # Release branches may predate the bump scripts; always run master's copy.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
