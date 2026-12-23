@@ -7,12 +7,23 @@
 # queues this pipeline on master for that branch. The open_prs stage runs only on
 # master; the service connection's Branch control check (refs/heads/master) makes
 # that the only run able to use the App key, so YAML on a pushed branch cannot.
+#
+# Master runs (pushed, scheduled or manual) also assign Copilot cloud agent to
+# open issues labeled copilot-assign (assign-copilot.sh). That needs a user
+# token, read from Key Vault, because GitHub rejects App installation tokens.
 
 pr: none
 trigger:
   branches:
     include:
       - auto/*
+schedules:
+  - cron: "17 * * * *"
+    displayName: Hourly Copilot assignment sweep
+    branches:
+      include:
+        - master
+    always: true
 
 parameters:
   - name: mode
@@ -104,3 +115,17 @@ extends:
                       DRY_RUN: ${{ parameters.dryRun }}
                       SOURCE_BRANCH: ${{ parameters.branch }}
                       RUN_URL: $(System.CollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)
+                  - ${{ if eq(parameters.mode, 'open-prs') }}:
+                      - task: AzureCLI@2
+                        displayName: Assign Copilot to queued issues
+                        condition: succeededOrFailed()
+                        inputs:
+                          azureSubscription: $(ACN_AUTOMATION_SERVICE_CONNECTION)
+                          scriptType: bash
+                          scriptLocation: scriptPath
+                          scriptPath: .pipelines/acn-automation/assign-copilot.sh
+                        env:
+                          KV_NAME: GH-AzureNetworking-KV
+                          KV_SECRET_NAME: copilot-assign-token
+                          REPO: Azure/azure-container-networking
+                          DRY_RUN: ${{ parameters.dryRun }}
