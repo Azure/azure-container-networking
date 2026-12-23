@@ -1,13 +1,6 @@
 //nolint:revive // TODO(rbtr) docstrings
 package zapai
 
-import "github.com/microsoft/ApplicationInsights-Go/appinsights"
-
-// fieldTagMapper is a translation function from a zap field name to an appinsights tag name.
-// fieldTagMappers can be used to transform nice (aka conventional) names like "version" from a zap.Field name
-// in to the magic appinsights field key "ai.application.ver".
-type fieldTagMapper func(trace *appinsights.TraceTelemetry, fieldValue string)
-
 // ApplicationContextMappers are the default ApplicationContext tag mappers.
 var ApplicationContextMappers = map[string]string{
 	"version": "ai.application.ver",

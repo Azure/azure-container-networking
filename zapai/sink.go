@@ -1,10 +1,13 @@
 package zapai
 
 import (
+	"bytes"
 	"context"
 	"encoding/gob"
+	"io"
 	"net/url"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/microsoft/ApplicationInsights-Go/appinsights"
@@ -108,15 +111,13 @@ type telemetryTracker interface {
 var _ zap.Sink = (*Sink)(nil)
 
 // Sink implements zap.Sink for appinsights.
-// Sink is not inherently safe for concurrent use - the zap constructors will wrap it for concurrency.
-//
-// To conform to the zap.Sink interface, Sink implements Write([]byte), where it expects that the passed []byte is
-// an encoded gob that can be decoded in to a valid appinsights.TraceTelemetry. Passing any other []byte input is
-// an error.
+// Write and Sync cannot use the SDK channel once Close starts.
 type Sink struct {
 	*SinkConfig
-	cli telemetryTracker
-	dec traceDecoder
+	cli      telemetryTracker
+	mu       sync.Mutex
+	closed   bool
+	closeErr error
 }
 
 // newSink constructs a Sink from the passed SinkConfig
@@ -124,23 +125,31 @@ func newSink(cfg *SinkConfig) *Sink {
 	return &Sink{
 		SinkConfig: cfg,
 		cli:        appinsights.NewTelemetryClientFromConfig(&cfg.TelemetryConfiguration),
-		dec:        newTraceDecoder(),
 	}
 }
 
-// Write accepts a gob []byte that must be Decodable to an appinsights.TraceTelemetry{}, which is then sent
-// to appinsights via the telemetryTracker.
+// Write accepts a single gob-encoded trace from NewCore.
 func (s *Sink) Write(b []byte) (int, error) {
-	t, err := s.dec.decode(b)
-	if err != nil {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return 0, io.ErrClosedPipe
+	}
+	var t appinsights.TraceTelemetry
+	if err := gob.NewDecoder(bytes.NewReader(b)).Decode(&t); err != nil {
 		return 0, errors.Wrap(err, "sink failed to decode trace")
 	}
-	s.cli.Track(t)
-	return 0, nil
+	s.cli.Track(&t)
+	return len(b), nil
 }
 
 // Sync flushes the current channel queue.
 func (s *Sink) Sync() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return io.ErrClosedPipe
+	}
 	s.cli.Channel().Flush()
 	return nil
 }
@@ -148,12 +157,18 @@ func (s *Sink) Sync() error {
 // Close flushes and tears down the appinsights channel.
 // Waits up to the GracePeriod duration for sends and retries to complete.
 func (s *Sink) Close() error {
-	ctx, cancel := context.WithTimeout(context.Background(), s.GracePeriod)
-	defer cancel()
-	select {
-	case <-ctx.Done():
-		return errors.Wrap(ctx.Err(), "sink close context timeout")
-	case <-s.cli.Channel().Close(s.GracePeriod):
-		return nil
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return s.closeErr
 	}
+	s.closed = true
+	timer := time.NewTimer(s.GracePeriod)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		s.closeErr = errors.Wrap(context.DeadlineExceeded, "sink close timeout")
+	case <-s.cli.Channel().Close(s.GracePeriod):
+	}
+	return s.closeErr
 }
