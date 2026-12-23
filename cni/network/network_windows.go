@@ -19,10 +19,21 @@ import (
 	"github.com/Microsoft/hcsshim"
 	hnsv2 "github.com/Microsoft/hcsshim/hcn"
 	cniTypesCurr "github.com/containernetworking/cni/pkg/types/100"
+	cniUtils "github.com/containernetworking/cni/pkg/utils"
 	"github.com/pkg/errors"
 	"go.uber.org/zap"
 	"golang.org/x/sys/windows/registry"
 )
+
+// Windows uses the ID after the colon in the infrastructure endpoint name.
+func validateInterfaceArgs(_, _, netns string) error {
+	if _, infraID, found := strings.Cut(netns, ":"); found {
+		if err := cniUtils.ValidateContainerID(infraID); err != nil {
+			return errors.Wrap(err, "invalid netns container id")
+		}
+	}
+	return nil
+}
 
 var (
 	snatConfigFileName = filepath.FromSlash(os.Getenv("TEMP")) + "\\snatConfig"

@@ -55,11 +55,7 @@ func newConflistGenerator(cnsconfig *configuration.CNSConfig, mode, path, scenar
 	}
 
 	switch cniConflistScenario(scenario) {
-	case scenarioV4Overlay:
-		return &cniconflist.V4OverlayGenerator{Writer: writer, CNSSocketPath: cnsSocketPath}, nil
-	case scenarioDualStackOverlay:
-		return &cniconflist.DualStackOverlayGenerator{Writer: writer, CNSSocketPath: cnsSocketPath}, nil
-	case scenarioOverlay:
+	case scenarioOverlay, scenarioV4Overlay, scenarioDualStackOverlay:
 		return &cniconflist.OverlayGenerator{Writer: writer, CNSSocketPath: cnsSocketPath}, nil
 	case scenarioCilium:
 		return &cniconflist.CiliumGenerator{Writer: writer, CNSSocketPath: cnsSocketPath}, nil

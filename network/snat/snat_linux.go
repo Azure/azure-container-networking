@@ -4,6 +4,7 @@
 package snat
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"strings"
@@ -20,14 +21,11 @@ import (
 )
 
 const (
-	azureSnatIfName     = "eth1"
-	SnatBridgeName      = "azSnatbr"
-	ImdsIP              = "169.254.169.254/32"
-	vlanDropDeleteRule  = "ebtables -t nat -D PREROUTING -p 802_1Q -j DROP"
-	vlanDropAddRule     = "ebtables -t nat -A PREROUTING -p 802_1Q -j DROP"
-	vlanDropMatch       = "-p 802_1Q -j DROP"
-	l2PreroutingEntries = "ebtables -t nat -L PREROUTING"
-	enableIPForwardCmd  = "sysctl -w net.ipv4.ip_forward=1"
+	azureSnatIfName    = "eth1"
+	SnatBridgeName     = "azSnatbr"
+	ImdsIP             = "169.254.169.254/32"
+	vlanDropDeleteRule = "ebtables -t nat -D PREROUTING -p 802_1Q -j DROP"
+	vlanDropMatch      = "-p 802_1Q -j DROP"
 )
 
 var logger = log.CNILogger.With(zap.String("component", "net"))
@@ -481,7 +479,7 @@ func (client *Client) addMasqueradeRule(snatBridgeIPWithPrefix string) error {
 
 // Drop all vlan traffic on linux bridge
 func (client *Client) addVlanDropRule() error {
-	out, err := client.plClient.ExecuteRawCommand(l2PreroutingEntries)
+	out, err := client.plClient.ExecuteCommand(context.TODO(), "ebtables", "-t", "nat", "-L", "PREROUTING")
 	if err != nil {
 		logger.Error("Error while listing ebtable rules")
 		return err
@@ -493,8 +491,8 @@ func (client *Client) addVlanDropRule() error {
 		return nil
 	}
 
-	logger.Info("Adding ebtable rule to drop vlan traffic on snat bridge", zap.String("vlanDropAddRule", vlanDropAddRule))
-	_, err = client.plClient.ExecuteRawCommand(vlanDropAddRule)
+	logger.Info("Adding ebtable rule to drop vlan traffic on snat bridge")
+	_, err = client.plClient.ExecuteCommand(context.TODO(), "ebtables", "-t", "nat", "-A", "PREROUTING", "-p", "802_1Q", "-j", "DROP")
 	return err
 }
 
@@ -502,7 +500,7 @@ func (client *Client) addVlanDropRule() error {
 func (client *Client) EnableIPForwarding() error {
 	// Enable ip forwading on linux vm.
 	// sysctl -w net.ipv4.ip_forward=1
-	_, err := client.plClient.ExecuteRawCommand(enableIPForwardCmd)
+	_, err := client.plClient.ExecuteCommand(context.TODO(), "sysctl", "-w", "net.ipv4.ip_forward=1")
 	if err != nil {
 		return errors.Wrap(err, "enable ipforwarding command failed")
 	}

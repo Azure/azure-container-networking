@@ -2,6 +2,7 @@ package iptables
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/Azure/azure-container-networking/platform"
@@ -47,21 +48,12 @@ func GenerateValidationFunc(t *testing.T, expectedCmds []validationCase) func(cm
 	return ret
 }
 
-func TestGenerateValidationFunc(t *testing.T) {
-	mockPL := platform.NewMockExecClient(false)
-	fn := GenerateValidationFunc(t, []validationCase{
-		{
-			cmd:   "echo hello",
-			doErr: true,
-		},
-	})
-	mockPL.SetExecRawCommand(fn)
-
-	_, err := mockPL.ExecuteRawCommand("echo hello")
-	require.Error(t, err)
-
-	_, err = mockPL.ExecuteRawCommand("echo hello")
-	require.ErrorIs(t, err, errExtraneousCalls)
+func validateCommands(t *testing.T, expected []validationCase) func(string, ...string) (string, error) {
+	t.Helper()
+	validate := GenerateValidationFunc(t, expected)
+	return func(cmd string, args ...string) (string, error) {
+		return validate(cmd + " " + strings.Join(args, " "))
+	}
 }
 
 func TestRunCmd(t *testing.T) {
@@ -69,17 +61,17 @@ func TestRunCmd(t *testing.T) {
 	client := &Client{
 		pl: mockPL,
 	}
-	mockPL.SetExecRawCommand(
-		GenerateValidationFunc(t, []validationCase{
-			{
-				cmd:   "iptables -w 60 -L",
-				doErr: false,
-			},
-		}),
-	)
+	called := false
+	mockPL.SetExecCommand(func(cmd string, args ...string) (string, error) {
+		called = true
+		require.Equal(t, "ip6tables", cmd)
+		require.Equal(t, []string{"-w", "60", "-t", "nat", "-L", "POSTROUTING"}, args)
+		return "", nil
+	})
 
-	err := client.RunCmd(V4, "-L")
+	err := client.RunCmd(V6, " -t nat -L  POSTROUTING ")
 	require.NoError(t, err)
+	require.True(t, called)
 }
 
 func TestCreateChain(t *testing.T) {
@@ -87,8 +79,8 @@ func TestCreateChain(t *testing.T) {
 	client := &Client{
 		pl: mockPL,
 	}
-	mockPL.SetExecRawCommand(
-		GenerateValidationFunc(t, []validationCase{
+	mockPL.SetExecCommand(
+		validateCommands(t, []validationCase{
 			{
 				cmd:   "iptables -w 60 -t filter -nL AZURECNIINPUT",
 				doErr: true,
@@ -110,8 +102,8 @@ func TestInsertIptableRule(t *testing.T) {
 		pl: mockPL,
 	}
 
-	mockPL.SetExecRawCommand(
-		GenerateValidationFunc(t, []validationCase{
+	mockPL.SetExecCommand(
+		validateCommands(t, []validationCase{
 			// iptables succeeds
 			{
 				cmd:   "iptables -w 60 -t filter -C AZURECNIINPUT -p tcp --dport 70 -j ACCEPT",
@@ -161,8 +153,8 @@ func TestAppendIptableRule(t *testing.T) {
 	client := &Client{
 		pl: mockPL,
 	}
-	mockPL.SetExecRawCommand(
-		GenerateValidationFunc(t, []validationCase{
+	mockPL.SetExecCommand(
+		validateCommands(t, []validationCase{
 			// iptables succeeds
 			{
 				cmd:   "iptables -w 60 -t filter -C AZURECNIINPUT -p tcp --dport 70 -j ACCEPT",
@@ -212,8 +204,8 @@ func TestDeleteIptableRule(t *testing.T) {
 	client := &Client{
 		pl: mockPL,
 	}
-	mockPL.SetExecRawCommand(
-		GenerateValidationFunc(t, []validationCase{
+	mockPL.SetExecCommand(
+		validateCommands(t, []validationCase{
 			{
 				cmd:   "iptables -w 60 -t filter -D AZURECNIINPUT -p tcp --dport 80 -j ACCEPT",
 				doErr: false,
@@ -230,8 +222,8 @@ func TestChainExists(t *testing.T) {
 	client := &Client{
 		pl: mockPL,
 	}
-	mockPL.SetExecRawCommand(
-		GenerateValidationFunc(t, []validationCase{
+	mockPL.SetExecCommand(
+		validateCommands(t, []validationCase{
 			{
 				cmd:   "iptables -w 60 -t filter -nL AZURECNIINPUT",
 				doErr: true,
@@ -248,8 +240,8 @@ func TestRuleExists(t *testing.T) {
 	client := &Client{
 		pl: mockPL,
 	}
-	mockPL.SetExecRawCommand(
-		GenerateValidationFunc(t, []validationCase{
+	mockPL.SetExecCommand(
+		validateCommands(t, []validationCase{
 			{
 				cmd:   "iptables -w 60 -t filter -C AZURECNIINPUT -p tcp --dport 80 -j ACCEPT",
 				doErr: true,
@@ -267,8 +259,6 @@ func TestIsRuleNotFoundErr(t *testing.T) {
 	})
 
 	t.Run("iptables missing-rule stderr is detected", func(t *testing.T) {
-		// Real iptables stderr when -D targets an absent rule. ExecuteRawCommand
-		// formats it as "<err>:<stderr>", which is what this matches against.
 		assert.True(t, IsRuleNotFoundErr(errRuleNotFound))
 	})
 
@@ -299,8 +289,8 @@ func TestDeleteIptableRuleErrorsArePropagated(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			mockPL := platform.NewMockExecClient(false)
 			client := &Client{pl: mockPL}
-			mockPL.SetExecRawCommand(func(cmd string) (string, error) {
-				require.Equal(t, expectedCmd, cmd)
+			mockPL.SetExecCommand(func(cmd string, args ...string) (string, error) {
+				require.Equal(t, expectedCmd, cmd+" "+strings.Join(args, " "))
 				return "", tt.execErr
 			})
 

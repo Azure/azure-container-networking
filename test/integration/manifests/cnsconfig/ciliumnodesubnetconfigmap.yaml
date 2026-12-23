@@ -25,9 +25,7 @@ data:
       "ChannelMode": "AzureHost",
       "CNIConflistFilepath": "/etc/cni/net.d/05-cilium.conflist",
       "CNIConflistScenario": "cilium",
-      "EnableIPAMv2": true,
       "EnableStateMigration": false,
-      "EnableSubnetScarcity": false,
       "InitializeFromCNI": false,
       "ManageEndpointState": true,
       "ProgramSNATIPTables": false

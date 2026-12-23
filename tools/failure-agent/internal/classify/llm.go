@@ -287,7 +287,7 @@ func userPrompt(rc model.RunContext, ev model.Evidence, fp model.Fingerprint, ma
 	b.WriteString("\n## Evidence retention notes\n")
 	b.WriteString("- Kubernetes events have a ~1h TTL; an empty `kubectl get events` captured long after the failure is inconclusive, not proof of absence.\n")
 	b.WriteString("- Durable corroborators that survive TTL: node condition lastTransitionTime, container restart counts/ages, Started/Finished timestamps, file mtimes.\n")
-	b.WriteString("- Datapath state dumps (azure-cns.json, cnsCache.txt, hns-endpoint.json, extracted endpoint/routes/ports/vfpOutput) and live IP-plane probes (live/nnc, live/clustersubnetstate) are point-in-time snapshots: live probes show CURRENT state that may have drifted since failure, and Windows HNS/VFP state exists only in the collected bundle.\n")
+	b.WriteString("- Datapath dumps (azure-cns.json, cnsCache.txt, hns-endpoint.json, extracted endpoint/routes/ports/vfpOutput) are snapshots. Compare live/nnc with the dumps because allocation can change after a failure. Only the collected bundle contains Windows HNS/VFP state.\n")
 	b.WriteString("- If the decisive log or event has expired or was never collected, name where it lives and the exact command to capture it next run.\n")
 
 	b.WriteString("\n## Evidence excerpts\n")
@@ -334,13 +334,10 @@ var nodeEvidenceKeys = []string{
 	"node-network-configs.txt",
 }
 
-// datapathEvidenceKeys are exact live-probe excerpt names for the IP
-// control-plane. Like node evidence, they are pinned to the front of the excerpt
-// budget so the requested-vs-allocated allocation and IP-exhaustion state is
-// never starved out of the prompt.
+// datapathEvidenceKeys gives priority to requested and allocated IP counts
+// when the prompt cannot fit all the evidence.
 var datapathEvidenceKeys = []string{
 	"live/nnc",
-	"live/clustersubnetstate",
 }
 
 // datapathEvidenceRE matches bundle datapath/IP-plane excerpt paths, which are
