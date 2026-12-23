@@ -11,7 +11,7 @@ If you try to use the Microsoft build of Go and encounter problems, check the [M
 > Don't see an installation option that works for you? Let us know!
 >
 > Look for an existing issue with the [![](https://img.shields.io/github/labels/microsoft/go/Area-Acquisition)](https://github.com/microsoft/go/labels/Area-Acquisition) tag and leave a comment, or file a new issue.
-> You can also get in contact using our other [support resources](/README.md#support).
+> You can also get in contact using our other [support resources](https://github.com/microsoft/go/blob/microsoft/main/README.md#support).
 
 ## Docker Container Images
 
@@ -84,7 +84,7 @@ If you use GitHub Actions, pass the `-GitHubActionsPath` argument to automatical
 
 ## Binary archive
 
-[Signed builds of Go](Downloads.md) are available as `zip` and `tar.gz` files.
+[Signed builds of Go](https://github.com/microsoft/go/blob/microsoft/main/eng/doc/Downloads.md) are available as `zip` and `tar.gz` files.
 
 After downloading the appropriate archive for your platform, extract it to the directory of your choice.
 Use the `go` (or `go.exe`) executable in the `go/bin` directory.
@@ -107,14 +107,14 @@ Download and extract that `.src.tar.gz` file, then use the [official Go build fr
 
 ### Clone and build
 
-First, clone this repository using Git and check out the desired tag or commit.
+First, clone the [microsoft/go repository](https://github.com/microsoft/go) using Git and check out the desired tag or commit. Run the following commands from that checkout.
 
-If you want to contribute to the Microsoft build of Go project, read the [Developer Guide](DeveloperGuide.md).
+If you want to contribute to the Microsoft build of Go project, read the [Developer Guide](https://github.com/microsoft/go/blob/microsoft/main/eng/doc/DeveloperGuide.md).
 It lists the steps we recommend to set up a Microsoft build of Go development environment, execute your first build, run the standard library test suite, and contribute a PR.
 This creates a patched `go/` directory containing the `src/make.bash` script that can be used with the standard Go build from source instructions.
 
 If you want to build on your own machine with minimal extra steps, run `pwsh eng/run.ps1 build --refresh`.
 We use this script for CI builds.
-See [eng/README.md](../../eng/README.md) for more details about `eng/run.ps1` and the prerequisites necessary to run it.
+See [eng/README.md](https://github.com/microsoft/go/blob/microsoft/main/eng/README.md) for more details about `eng/run.ps1` and the prerequisites necessary to run it.
 
 Once built, the Microsoft build of Go binary is found at `go/bin/go`.

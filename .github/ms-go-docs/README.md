@@ -5,9 +5,9 @@ This directory contains documentation about FIPS, details about the FIPS impleme
 
 See also:
 
-* [The Migration Guide](../MigrationGuide.md).  Includes direct guidance on how to migrate an existing Go app to use the Microsoft build of Go and decide whether this is necessary.
-* [Cross-Platform Cryptography in the Microsoft build of Go](../CrossPlatformCryptography.md). A digestible overview of the information in the *FIPS 140 User Guide*.
-* [The Microsoft build of Go README](../../../README.md). Background information about the Microsoft build of Go and how to acquire it.
+* [The Migration Guide](MigrationGuide.md).  Includes direct guidance on how to migrate an existing Go app to use the Microsoft build of Go and decide whether this is necessary.
+* [Cross-Platform Cryptography in the Microsoft build of Go](https://github.com/microsoft/go/blob/microsoft/main/eng/doc/CrossPlatformCryptography.md). A digestible overview of the information in the *FIPS 140 User Guide*.
+* [The Microsoft build of Go README](https://github.com/microsoft/go/blob/microsoft/main/README.md). Background information about the Microsoft build of Go and how to acquire it.
 * [The Microsoft internal policy `Microsoft.Security.Cryptography.10010`.][msc10010]
 - [SDL Cryptography Guidance on the eng.ms Microsoft-internal site.](https://eng.ms/docs/microsoft-security/ciso-organization/sr-assurance/cspa/sdl-home/sdl-home/cryptoguidance/index.html)
   - [Go TLS specific guidance on eng.ms][sdl-cryptography-guidance-go-tls]
@@ -79,11 +79,11 @@ The following table summarizes common configurations and how suitable each one i
 | --- | --- | --- | --- |
 | Default | Default | Compliant | Can be used to create a compliant app. FIPS mode is determined by system-wide configuration. Make sure you are familiar with your platform's system-wide FIPS switch, described in [Usage: Runtime](#usage-runtime). |
 | Default | `GODEBUG=fips140=on` or `GOFIPS=1` | Compliant | Can be used to create a compliant app. Depending on platform, the app enables FIPS mode, ensures it is already enabled, or doesn't do any additional checks. The app panics if there is a problem. See [Usage: Runtime](#usage-runtime). |
-| Default | `GODEBUG=fips140=only`, Go 1.27+ | Compliant | Same as `fips140=on`, but also panics if a non-FIPS-approved algorithm is used. Note: if the backend does not support a particular algorithm, the call panics rather than falling back to Go standard library crypto. See [Cross-Platform Cryptography](../CrossPlatformCryptography.md) to check algorithm support per platform, and [Usage: Runtime](#usage-runtime). |
+| Default | `GODEBUG=fips140=only`, Go 1.27+ | Compliant | Same as `fips140=on`, but also panics if a non-FIPS-approved algorithm is used. Note: if the backend does not support a particular algorithm, the call panics rather than falling back to Go standard library crypto. See [Cross-Platform Cryptography](https://github.com/microsoft/go/blob/microsoft/main/eng/doc/CrossPlatformCryptography.md) to check algorithm support per platform, and [Usage: Runtime](#usage-runtime). |
 | Default | `GO_OPENSSL_VERSION_OVERRIDE=1.1.1k-fips` | Compliant | Can be used to create a compliant app. On Linux, this environment variable causes the runtime to load `libcrypto.so.1.1.1k-fips` instead of using the automatic search behavior. This environment variable has no effect on Windows or macOS. |
 | `-tags=requirefips` | Default | Compliant | Can be used to create a compliant app. The behavior is the same as `GODEBUG=fips140=on` and `GOFIPS=1`, but no runtime configuration is necessary. See [the `requirefips` section](#build-option-to-require-fips-mode) for more information on when this "locked-in" approach may be useful rather than the flexible approach. |
 | `MS_GO_NOSYSTEMCRYPTO=1` | Default | Not compliant | Crypto usage is not FIPS compliant. |
-| `GOOS=linux CGO_ENABLED=0`, Go 1.27+ | Default | Compliant | Can be used to create a compliant app. Uses the [cgo-less OpenSSL backend](../NocgoOpenSSL.md) on supported architectures. |
+| `GOOS=linux CGO_ENABLED=0`, Go 1.27+ | Default | Compliant | Can be used to create a compliant app. Uses the [cgo-less OpenSSL backend](NocgoOpenSSL.md) on supported architectures. |
 | `GOOS=linux CGO_ENABLED=0 GOEXPERIMENT=ms_nocgo_opensslcrypto`, Go 1.26 only | Default | Compliant | Can be used to create a compliant app with the [experimental cgo-less OpenSSL backend](https://github.com/microsoft/go/blob/microsoft/main/eng/doc/NocgoOpenSSL.md). |
 
 Some configurations are invalid and intentionally result in a build error or runtime panic:
@@ -100,11 +100,11 @@ The Microsoft build of Go uses `systemcrypto` by default.
 
 The platform-specific library used by `systemcrypto` is selected by build constraints.
 The target platform (`GOOS`, `GOARCH`, and cgo availability) is used to select the appropriate system-provided cryptography library.
-See [Cross-Platform Cryptography in the Microsoft build of Go](../CrossPlatformCryptography.md) for more information about how each platform is implemented and the supported cryptographic algorithms.
+See [Cross-Platform Cryptography in the Microsoft build of Go](https://github.com/microsoft/go/blob/microsoft/main/eng/doc/CrossPlatformCryptography.md) for more information about how each platform is implemented and the supported cryptographic algorithms.
 
 If `systemcrypto` is disabled (see [build option to use Go crypto](#build-option-to-use-go-crypto)), Go standard library cryptography is used.
 
-See the [Migration Guide](/eng/doc/MigrationGuide.md) for more information on incorporating the Microsoft build of Go into your build system.
+See the [Migration Guide](MigrationGuide.md) for more information on incorporating the Microsoft build of Go into your build system.
 
 > [!NOTE]
 > Prior to Go 1.27, `systemcrypto` was a `GOEXPERIMENT` and could be selected with `GOEXPERIMENT=systemcrypto` and unselected with `GOEXPERIMENT=nosystemcrypto`.
@@ -116,7 +116,7 @@ See the [Migration Guide](/eng/doc/MigrationGuide.md) for more information on in
 
 `systemcrypto` support may depend on whether cgo is enabled or disabled.
 Specifically, some architectures do not support the cgo-less Linux backend.
-See [No-cgo OpenSSL Backend](/eng/doc/NocgoOpenSSL.md) for more information about which platforms are supported.
+See [No-cgo OpenSSL Backend](NocgoOpenSSL.md) for more information about which platforms are supported.
 
 > [!TIP]
 > Go 1.27 uses the cgo-less OpenSSL backend automatically when Linux `systemcrypto` is enabled and cgo is disabled on a supported architecture. Go 1.26 provided this as the `GOEXPERIMENT=ms_nocgo_opensslcrypto` experiment.
@@ -182,7 +182,7 @@ It acts as `GODEBUG=fips140=on`, but also makes a best effort to panic if a non-
 > When `fips140=only` is set with a system crypto backend, the enforcement depends on the backend's algorithm support.
 > If the backend does not support a particular FIPS-approved algorithm (e.g. SHA-512/224 on macOS, or CTR mode on macOS), a call to that algorithm will panic rather than falling back to the Go standard library implementation.
 > This means that `fips140=only` may restrict the set of usable algorithms compared to `fips140=on`, depending on the platform.
-> See [Cross-Platform Cryptography](../CrossPlatformCryptography.md) to check which algorithms are supported on each platform.
+> See [Cross-Platform Cryptography](https://github.com/microsoft/go/blob/microsoft/main/eng/doc/CrossPlatformCryptography.md) to check which algorithms are supported on each platform.
 
 > [!NOTE]
 > The `GODEBUG`, `GOFIPS`, and `GOLANG_FIPS` options described in this section have no effect at build time, only runtime. When the Go program starts up, it examines its environment variables and other platform-specific configurations. This is normally the desired behavior. See [`requirefips`](#build-option-to-require-fips-mode) for info about an optional build tag that may affect FIPS mode.
@@ -283,7 +283,7 @@ It's possible to disable `systemcrypto` and use the Go standard library's implem
 >
 > More information about the Microsoft cryptography policy can be found at [Microsoft.Security.Cryptography.10010 on the Liquid Microsoft-internal site.][msc10010]
 >
-> If you haven't already, check the [Migration Guide](/eng/doc/MigrationGuide.md) to find common issues and fixes.
+> If you haven't already, check the [Migration Guide](MigrationGuide.md) to find common issues and fixes.
 
 > [!TIP]
 > If your project doesn't use the `crypto` package at all, `systemcrypto` is not included in your program.
@@ -343,7 +343,7 @@ This algorithm can be overridden by setting the environment variable `GO_OPENSSL
 ### Multiple GOEXPERIMENTS
 
 In Go 1.26 and earlier, when using `GOEXPERIMENT` to enable or disable `systemcrypto`, you can enable other non-crypto experiments simultaneously using a comma separator.
-For example, you can enable the [cgo-less OpenSSL backend for Linux](../NocgoOpenSSL.md) along with other experiments like `GOEXPERIMENT=ms_nocgo_opensslcrypto,goroutineleakprofile`.
+For example, you can enable the [cgo-less OpenSSL backend for Linux](NocgoOpenSSL.md) along with other experiments like `GOEXPERIMENT=ms_nocgo_opensslcrypto,goroutineleakprofile`.
 
 In Go 1.27 and later, `systemcrypto` isn't configured through `GOEXPERIMENT`.
 Do not include `systemcrypto` or `nosystemcrypto` in `GOEXPERIMENT`; the go command rejects both values.
@@ -363,7 +363,7 @@ In Go 1.27 and later, `systemcrypto` is selected by the toolchain rather than by
 Build tags are only for conditional source code; they are not the supported way to enable or disable `systemcrypto`.
 
 > [!NOTE]
-> Build tags can't disable `systemcrypto`, see [Disabling `systemcrypto`](../MigrationGuide.md#disabling-systemcrypto) for how to disable `systemcrypto`.
+> Build tags can't disable `systemcrypto`, see [Disabling `systemcrypto`](MigrationGuide.md#disabling-systemcrypto) for how to disable `systemcrypto`.
 > For example, `go build -tags=goexperiment.nosystemcrypto` has no effect.
 
 ### Conditional behavior if a crypto backend is enabled
@@ -394,13 +394,11 @@ Note that while using a FIPS-certified cryptographic module is a FIPS requiremen
 
 On Linux, the Go runtime supports multiple OpenSSL versions. It discovers and picks the OpenSSL version to use at runtime, not compile time. This helps make the feature easy to incorporate in existing builds.
 
-Not all OpenSSL versions are supported. OpenSSL does not maintain ABI compatibility between different releases, even if only the patch version is increased, it needs specific attention to implement support. The relative importance of each version also results in a different amount of automated testing that has been implemented for various supported version. These are supported versions and the amount of automated validation for each one:
+Not all OpenSSL versions are supported, and support varies with the toolchain and backend version. Consult the [go-crypto-openssl documentation](https://github.com/microsoft/go-crypto-openssl#multiple-openssl-versions-supported) and the version-specific notes below. The following are examples of automated validation, not an exhaustive support matrix:
 
 - OpenSSL 1.1.1: the Microsoft CI builds official releases and runs the Go toolset test suite with this version.
 - OpenSSL 1.1.0, 1.1.1, and 3.0.2: the [go-crypto-openssl] repository CI tests basic operation, but not the integration with the Go runtime.
   - Prior to Go 1.25, this list includes 1.0.2.
-
-Versions not listed above are not supported at all.
 
 > [!NOTE]
 > Any build of OpenSSL might have various [OpenSSL features] enabled or disabled, diverging from the default configuration. The Microsoft build of Go does not support all possible OpenSSL configurations. Some may cause the Go runtime to panic during initialization or not work as expected.

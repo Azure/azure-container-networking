@@ -8,15 +8,15 @@ It's a fork, and some runtime behavior slightly differs, but in most cases it ha
 We expect that most projects don't require any Go code changes to work with the Microsoft build of Go.
 
 Note that the Microsoft build of Go has [toolset telemetry enabled by default](https://devblogs.microsoft.com/go/microsoft-go-telemetry/) (opt-out telemetry).
-See the [Telemetry documentation](/eng/doc/Telemetry.md) for details on what is collected and how to opt out.
-See also [the Data Collection policy for the Microsoft build of Go](/README.md#data-collection).
+See the [Telemetry documentation](https://github.com/microsoft/go/blob/microsoft/main/eng/doc/Telemetry.md) for details on what is collected and how to opt out.
+See also [the Data Collection policy for the Microsoft build of Go](https://github.com/microsoft/go/blob/microsoft/main/README.md#data-collection).
 
 ## Quick start
 
 To comply with Microsoft internal policy for the use of Go, most projects need to:
 
 1. [Use the Microsoft build of Go **for CI (Continuous Integration) and build environments.**](#ci-and-build-environment-migration-steps)
-    - See [Microsoft Toolset Identification](./MicrosoftToolsetIdentification.md) if it's not clear which distribution of Go you're currently using.
+    - See [Microsoft Toolset Identification](https://github.com/microsoft/go/blob/microsoft/main/eng/doc/MicrosoftToolsetIdentification.md) if it's not clear which distribution of Go you're currently using.
     - Not sure what version to use? See [What version should I use?](#what-version-should-i-use)
 1. [**Test** your program.](#testing)
     - It's important to test on all target platforms. The changes to runtime behavior are platform-specific.
@@ -25,7 +25,7 @@ To comply with Microsoft internal policy for the use of Go, most projects need t
     - Using `systemcrypto` is not sufficient to claim FIPS compliance. A specific review is necessary.
 
 For local development, it's not required to use the Microsoft build of Go.
-Consider [installing the toolset](/README.md#download-and-install) on a developer machine if you need to use it to debug behavior that's specific to the Microsoft build.
+Consider [installing the toolset](https://github.com/microsoft/go/blob/microsoft/main/README.md#download-and-install) on a developer machine if you need to use it to debug behavior that's specific to the Microsoft build.
 
 Like the official Go distribution, the Microsoft build of Go has no Go runtime component that must be installed in the target environment.
 Your Go application is still a single executable binary.
@@ -33,7 +33,7 @@ However, in some cases, it may now have additional dependencies.
 
 ## What's different?
 
-The Microsoft build of Go includes [patches](/patches/) that:
+The Microsoft build of Go includes [patches](https://github.com/microsoft/go/tree/microsoft/main/patches/) that:
 
 - **Integrate `crypto` packages with system-provided cryptographic engines** on Linux, Windows and macOS.
 - **Enable FIPS compliance** in a way compatible with Microsoft internal crypto policy: using system-provided engines.
@@ -41,7 +41,7 @@ The Microsoft build of Go includes [patches](/patches/) that:
 - **Add [toolset telemetry](https://devblogs.microsoft.com/go/microsoft-go-telemetry/)**, enabled by default.
 - **Disable [GOTOOLCHAIN](https://go.dev/doc/toolchain) by default** to avoid mixups with the official Go distribution.
 - **Remove use of undocumented Windows APIs** for compatibility, security, and compliance.
-- **Embed Microsoft-specific version information** into built Go binaries for [easier identification](./MicrosoftToolsetIdentification.md).
+- **Embed Microsoft-specific version information** into built Go binaries for [easier identification](https://github.com/microsoft/go/blob/microsoft/main/eng/doc/MicrosoftToolsetIdentification.md).
 - **Default to [position-independent executables on Linux with applicable build configurations](./AdditionalFeatures.md#position-independent-executables-on-linux)** starting with Go 1.28.
 - **Enable [immediate binding for ELF binaries](./AdditionalFeatures.md#immediate-binding-for-elf-binaries) by default** starting with Go 1.28.
 
@@ -169,7 +169,7 @@ Starting with Go 1.27, `systemcrypto` and `nosystemcrypto` are no longer `GOEXPE
 Remove them from `GOEXPERIMENT` when moving to Go 1.27 or later.
 If you need to opt out of `systemcrypto`, see [Disabling `systemcrypto`](#disabling-systemcrypto).
 
-See [the FIPS documentation sections about build configuration](fips/README.md#usage-common-configurations) for more detailed instructions.
+See [the FIPS documentation sections about build configuration](README.md#usage-common-configurations) for more detailed instructions.
 Even if you don't need FIPS compliance, the `systemcrypto` build configuration instructions are located in that document.
 
 ## Testing
@@ -177,7 +177,7 @@ Even if you don't need FIPS compliance, the `systemcrypto` build configuration i
 Make sure pipelines that run `go test` also use the Microsoft build of Go.
 It's important that tests exercise the same runtime behavior as a build that is eventually deployed or shipped.
 
-We recommend that in addition to your normal tests, you [examine your final binary](./MicrosoftToolsetIdentification.md#examining-go-binaries) to confirm that it was built with the Microsoft build of Go.
+We recommend that in addition to your normal tests, you [examine your final binary](https://github.com/microsoft/go/blob/microsoft/main/eng/doc/MicrosoftToolsetIdentification.md#examining-go-binaries) to confirm that it was built with the Microsoft build of Go.
 
 ### Common build issues
 
@@ -280,7 +280,7 @@ go.exe: unknown GOEXPERIMENT systemcrypto
 This error usually indicates you aren't using the Microsoft build of Go.
 
 If you're trying to migrate to the Microsoft build of Go, check your build environment to ensure that the `go` command is the Microsoft build of Go.
-See [Microsoft Toolset Identification](./MicrosoftToolsetIdentification.md).
+See [Microsoft Toolset Identification](https://github.com/microsoft/go/blob/microsoft/main/eng/doc/MicrosoftToolsetIdentification.md).
 
 If you're trying to make a build command compliant with Microsoft crypto policy but still compatible with **both the Microsoft build of Go and the official Go distribution**, remove `systemcrypto` from `GOEXPERIMENT`.
 `systemcrypto` is enabled by default in the Microsoft build of Go, so it's not necessary to specify it using `GOEXPERIMENT`.
@@ -323,7 +323,7 @@ Required OpenSSL packages on Azure Linux 3 are:
 You may need to run `tdnf install -y openssl symcrypt symcrypt-openssl`.
 Otherwise, identify why these packages are not present.
 
-If your system has a `libcrypto.so[...]` file that doesn't follow [the expected naming conventions, you can set the `GO_OPENSSL_VERSION_OVERRIDE` environment variable](fips/README.md#runtime-openssl-version-override) to make your Go program look for a specific suffix.
+If your system has a `libcrypto.so[...]` file that doesn't follow [the expected naming conventions, you can set the `GO_OPENSSL_VERSION_OVERRIDE` environment variable](README.md#runtime-openssl-version-override) to make your Go program look for a specific suffix.
 
 If this isn't feasible, see [disabling systemcrypto](#disabling-systemcrypto).
 
@@ -351,7 +351,7 @@ On Azure Linux 3, this may be caused by [missing OpenSSL or SymCrypt dependencie
 We expect performance to be comparable to standard Go.
 Some patterns of using `crypto` may be more particularly impacted than others.
 
-Please [contact us](/SUPPORT.md) for help with specific performance problems.
+Please [contact us](https://github.com/microsoft/go/blob/microsoft/main/SUPPORT.md) for help with specific performance problems.
 
 #### Long path errors on Windows
 
@@ -395,17 +395,17 @@ While in FIPS mode:
 - TLS connections use FIPS-approved ciphers only.
 - Some legacy crypto operations may not be available.
 
-If you encounter an unexpected failure while using a `crypto` package, find the function in the [FIPS User Guide](fips/UserGuide.md) to see any known limitations.
-A summary of compatible algorithms for each supported platform can be found at [Cross-Platform Cryptography in the Microsoft build of Go](CrossPlatformCryptography.md).
+If you encounter an unexpected failure while using a `crypto` package, find the function in the [FIPS User Guide](UserGuide.md) to see any known limitations.
+A summary of compatible algorithms for each supported platform can be found at [Cross-Platform Cryptography in the Microsoft build of Go](https://github.com/microsoft/go/blob/microsoft/main/eng/doc/CrossPlatformCryptography.md).
 
 ## Review project for FIPS compliance
 
 If your project targets FIPS compliance, you need to do additional manual validation to ensure your project meets FIPS requirements.
 These resources may help:
 
-- Read the [FIPS Overview](fips/README.md) for background and additional build and runtime configuration
-- See [CrossPlatformCryptography.md](CrossPlatformCryptography.md) for an overview of supported algorithms on various platforms.
-- Review the [FIPS User Guide](fips/UserGuide.md) for deep API-specific guidance
+- Read the [FIPS Overview](README.md) for background and additional build and runtime configuration
+- See [CrossPlatformCryptography.md](https://github.com/microsoft/go/blob/microsoft/main/eng/doc/CrossPlatformCryptography.md) for an overview of supported algorithms on various platforms.
+- Review the [FIPS User Guide](UserGuide.md) for deep API-specific guidance
 
 For specific guidance within Microsoft:
 
@@ -421,7 +421,7 @@ If this change requires further planning, and if it's acceptable for your projec
 
 After disabling `systemcrypto`, build commands won't encounter errors related to `systemcrypto`, and the built program won't attempt to use system-provided cryptography at runtime, instead using the ordinary Go crypto implementation.
 
-To disable `systemcrypto`, see the instructions in [the "Build option to use Go crypto" section of the FIPS README](fips/README.md#build-option-to-use-go-crypto).
+To disable `systemcrypto`, see the instructions in [the "Build option to use Go crypto" section of the FIPS README](README.md#build-option-to-use-go-crypto).
 
 > [!NOTE]
 > `systemcrypto` is the most impactful change in the Microsoft build of Go compared to upstream Go, and the only change that adds additional runtime dependencies.
@@ -431,7 +431,7 @@ To disable `systemcrypto`, see the instructions in [the "Build option to use Go 
 
 ## Additional Resources
 
-The [project README](/README.md) provides more links to specialized documentation, context, and support resources for the Microsoft build of Go.
+The [project README](https://github.com/microsoft/go/blob/microsoft/main/README.md) provides more links to specialized documentation, context, and support resources for the Microsoft build of Go.
 We recommend reading this migration guide for a broad overview of the process, then following applicable links in this document and the README for more specific details.
 
 [msc10010]: https://liquid.microsoft.com/Web/Object/Read/MS.Security/Requirements/Microsoft.Security.Cryptography.10010

@@ -163,7 +163,7 @@ As a general rule, crypto APIs will delegate low-level operations to the crypto 
 - The operation is supported by the crypto backend.
 - The set of input parameters are supported by the crypto backend.
 
-If any of the previous rules are not met, the operation will fall back to standard Go crypto unless otherwise specified. Standard Go crypto will behave as expected but is not FIPS compliant. There is not yet any way to configure the crypto APIs to panic instead of falling back to standard Go crypto. See [microsoft/go#428](https://github.com/microsoft/go/issues/428).
+If any of the previous rules are not met, the operation will fall back to standard Go crypto unless otherwise specified. Standard Go crypto will behave as expected but is not necessarily FIPS compliant. In Go 1.27 and later, [`GODEBUG=fips140=only`](README.md#usage-runtime) makes a best effort to reject non-FIPS-compliant operations and panics rather than falling back when a system backend does not support an algorithm. Earlier versions do not provide this setting. See [microsoft/go#428](https://github.com/microsoft/go/issues/428).
 
 When reading the requirements section, the key word "must" is to be interpreted as a necessary condition to use the given API in a FIPS compliant manner.
 
@@ -883,7 +883,7 @@ VerifyWithOptions reports whether sig is a valid signature of message by publicK
 
 **Requirements**
 
-- Only `opts.Hash == nil && opts.Context == ""` is implemented using the OpenSSL backend. Other combinations fall back to standard Go code.
+- Only `opts.Hash == 0 && opts.Context == ""` is implemented using the OpenSSL backend. Other combinations fall back to standard Go code unless restricted by FIPS-only mode.
 
 **Implementation**
 
@@ -921,7 +921,7 @@ Sign signs the given message with `priv`. `rand` is ignored and can be nil.
 
 **Requirements**
 
-- Only `opts.Hash == nil && opts.Context == ""` is implemented using the OpenSSL backend. Other combinations fall back to standard Go code.
+- Only options with `opts.HashFunc() == 0` and, when `opts` is an `*ed25519.Options`, an empty context are implemented using the OpenSSL backend. Other combinations fall back to standard Go code unless restricted by FIPS-only mode.
 
 **Implementation**
 
@@ -2288,7 +2288,7 @@ When using TLS in FIPS-only mode the TLS handshake has the following restriction
 
 Package x509 parses and creates X.509 certificates, certificate signing requests (CSRs), certificate revocation lists (CRLs), and encoded public and private keys.
 
-Package x509 does not have a separate crypto backend. Its cryptographic operations use other crypto packages, so their backend support and FIPS requirements also apply here. Backend support alone does not imply that an algorithm or its parameters are FIPS-approved; see [Cross-Platform Cryptography](../CrossPlatformCryptography.md) for platform support.
+Package x509 does not have a separate crypto backend. Its cryptographic operations use other crypto packages, so their backend support and FIPS requirements also apply here. Backend support alone does not imply that an algorithm or its parameters are FIPS-approved; see [Cross-Platform Cryptography](https://github.com/microsoft/go/blob/microsoft/main/eng/doc/CrossPlatformCryptography.md) for platform support.
 
 Parsing and marshaling certificates, CSRs, CRLs, and keys use the standard Go implementation. Parsing an object does not verify its signature or establish trust, and successfully parsing or marshaling a key does not mean that it is suitable for FIPS-approved operations. Certificate pools and name checks, such as `Certificate.VerifyHostname`, do not themselves perform cryptographic signature verification.
 

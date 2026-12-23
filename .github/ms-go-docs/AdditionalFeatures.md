@@ -2,7 +2,7 @@
 
 This document provides a comprehensive overview of all features currently implemented in the Microsoft build of Go that are not part of the official Go distribution.
 
-If you are trying to use the Microsoft build of Go but aren't looking for a precise guide to every feature, see [the Migration Guide](/eng/doc/MigrationGuide.md).
+If you are trying to use the Microsoft build of Go but aren't looking for a precise guide to every feature, see [the Migration Guide](MigrationGuide.md).
 
 The `patches` directory at each Git tag specifies the exact code changes we have made to the official Go toolchain of that version.
 If it's critical to you to understand the exact implementation details of all changes we've made, please review the patch files.
@@ -11,8 +11,8 @@ If it's critical to you to understand the exact implementation details of all ch
 
 The Microsoft build of Go collects [opt-out (enabled by default) toolset telemetry](https://devblogs.microsoft.com/go/microsoft-go-telemetry/).
 
-See the [Telemetry documentation](/eng/doc/Telemetry.md) for details on what is collected and how to opt out.
-See also the [Data Collection policy for the Microsoft build of Go](/README.md#data-collection).
+See the [Telemetry documentation](https://github.com/microsoft/go/blob/microsoft/main/eng/doc/Telemetry.md) for details on what is collected and how to opt out.
+See also the [Data Collection policy for the Microsoft build of Go](https://github.com/microsoft/go/blob/microsoft/main/README.md#data-collection).
 
 ## Position-independent executables on Linux
 
@@ -77,9 +77,9 @@ Its main purposes are to comply with Microsoft's internal cryptography policies 
 This feature is enabled by default on supported platforms.
 
 
-See [the Migration Guide](/eng/doc/MigrationGuide.md) for more information about when, and how, to configure this feature.
+See [the Migration Guide](MigrationGuide.md) for more information about when, and how, to configure this feature.
 
-More details are available in the [FIPS README](/eng/doc/fips/README.md).
+More details are available in the [FIPS README](README.md).
 These changes also include improvements to crypto library behavior to make it easier to comply with some FIPS requirements.
 
 > [!NOTE]
@@ -144,7 +144,7 @@ They work the same way when the pure Go cryptography implementation is used.
 
 ### Embed Microsoft build of Go version information in binaries
 
-This feature embeds Microsoft-specific version information into built Go binaries, making it easy to [identify the Microsoft build of Go toolset](/eng/doc/MicrosoftToolsetIdentification.md) and its specific version.
+This feature embeds Microsoft-specific version information into built Go binaries, making it easy to [identify the Microsoft build of Go toolset](https://github.com/microsoft/go/blob/microsoft/main/eng/doc/MicrosoftToolsetIdentification.md) and its specific version.
 
 As of Go 1.26, this feature is enabled.
 
@@ -265,4 +265,4 @@ It is not supported and has no effect on Windows 8 and earlier and (the equivale
 For compatibility, security, and compliance reasons, we have removed the use of undocumented Windows APIs in the Microsoft build of Go.
 
 Unfortunately, this may result in some loss of long-path functionality on some Windows systems.
-See [the long-path troubleshooting section of the Migration Guide](/eng/doc/MigrationGuide.md#long-path-errors-on-windows) for an example.
+See [the long-path troubleshooting section of the Migration Guide](MigrationGuide.md#long-path-errors-on-windows) for an example.
