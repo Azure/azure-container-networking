@@ -26,6 +26,7 @@ import (
 	"github.com/Azure/azure-container-networking/cns/configuration"
 	"github.com/Azure/azure-container-networking/cns/fakes"
 	"github.com/Azure/azure-container-networking/cns/logger"
+	"github.com/Azure/azure-container-networking/cns/nodesubnet"
 	"github.com/Azure/azure-container-networking/cns/types"
 	acncommon "github.com/Azure/azure-container-networking/common"
 	"github.com/Azure/azure-container-networking/nmagent"
@@ -2575,6 +2576,114 @@ func TestHostNCApipaEndpointAPIsDisabled(t *testing.T) {
 	}
 }
 
+// TestCreateHostNCApipaEndpointRejectsStoredInvalidLocalIPConfiguration guards against the API trusting
+// an already-persisted CreateNetworkContainerRequest without re-validating it. A network container can
+// end up in CNS's in-memory/on-disk goal state with a malformed LocalIPConfiguration (e.g. written by an
+// older CNS build that predates input validation, or restored from a state file that is never
+// re-validated on load), so CreateHostNCApipaEndpoint must reject it rather than passing it straight to
+// the downstream HNS endpoint setup.
+func TestCreateHostNCApipaEndpointRejectsStoredInvalidLocalIPConfiguration(t *testing.T) {
+	fmt.Println("Test: createHostNCApipaEndpoint rejects stored invalid LocalIPConfiguration")
+
+	const ncID = "11111111-2222-3333-4444-555555555555"
+
+	svc.Lock()
+	if svc.state.ContainerStatus == nil {
+		svc.state.ContainerStatus = make(map[string]containerstatus)
+	}
+	svc.state.ContainerStatus[ncID] = containerstatus{
+		ID: ncID,
+		CreateNetworkContainerRequest: cns.CreateNetworkContainerRequest{
+			NetworkContainerid:         ncID,
+			AllowNCToHostCommunication: true,
+			LocalIPConfiguration: cns.IPConfiguration{
+				GatewayIPAddress: invalidStoredGatewayIP,
+			},
+		},
+	}
+	svc.Unlock()
+	defer func() {
+		svc.Lock()
+		delete(svc.state.ContainerStatus, ncID)
+		svc.Unlock()
+	}()
+
+	body := encodeRequestBody(t, cns.CreateHostNCApipaEndpointRequest{NetworkContainerID: ncID})
+	req, err := http.NewRequestWithContext(context.TODO(), http.MethodPost, cns.CreateHostNCApipaEndpointPath, &body)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	var createHostNCApipaEndpointResponse cns.CreateHostNCApipaEndpointResponse
+
+	err = decodeResponse(w, &createHostNCApipaEndpointResponse)
+	if err != nil || createHostNCApipaEndpointResponse.Response.ReturnCode != types.InvalidRequest {
+		t.Errorf("createHostNCApipaEndpoint should reject a stored invalid LocalIPConfiguration, got response %+v", createHostNCApipaEndpointResponse)
+	}
+}
+
+// TestCreateHostNCApipaEndpointAcceptsStoredNonUUIDNetworkContainerID guards against re-introducing a
+// regression where re-validating the stored request with the full CreateNetworkContainerRequest.Validate()
+// (which enforces NC ID UUID formatting) would incorrectly reject legitimately-stored NCs whose ID does
+// not satisfy that stricter rule, such as the internally-created NodeSubnet NC
+// (cns/nodesubnet.NodeSubnetNCID is not a valid UUID). CreateHostNCApipaEndpoint must only validate the
+// LocalIPConfiguration address fields it actually consumes, not the full request.
+func TestCreateHostNCApipaEndpointAcceptsStoredNonUUIDNetworkContainerID(t *testing.T) {
+	fmt.Println("Test: createHostNCApipaEndpoint accepts a stored non-UUID NetworkContainerID")
+
+	ncID := nodesubnet.NodeSubnetNCID
+
+	svc.Lock()
+	if svc.state.ContainerStatus == nil {
+		svc.state.ContainerStatus = make(map[string]containerstatus)
+	}
+	svc.state.ContainerStatus[ncID] = containerstatus{
+		ID: ncID,
+		CreateNetworkContainerRequest: cns.CreateNetworkContainerRequest{
+			NetworkContainerid: ncID,
+			// Both communication flags are left false so a request that gets past validation is
+			// rejected by the "not supported" flag check below, rather than calling into the real
+			// hnsclient.CreateHostNCApipaEndpoint (HNS) implementation. That keeps this test
+			// deterministic and independent of whatever shared APIPA network state happens to exist
+			// on the machine running it.
+			LocalIPConfiguration: cns.IPConfiguration{
+				GatewayIPAddress: validLocalGatewayIP,
+			},
+		},
+	}
+	svc.Unlock()
+	defer func() {
+		svc.Lock()
+		delete(svc.state.ContainerStatus, ncID)
+		svc.Unlock()
+	}()
+
+	body := encodeRequestBody(t, cns.CreateHostNCApipaEndpointRequest{NetworkContainerID: ncID})
+	req, err := http.NewRequestWithContext(context.TODO(), http.MethodPost, cns.CreateHostNCApipaEndpointPath, &body)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	var createHostNCApipaEndpointResponse cns.CreateHostNCApipaEndpointResponse
+
+	err = decodeResponse(w, &createHostNCApipaEndpointResponse)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The response code alone (types.InvalidRequest) is ambiguous: both a failed Validate() and the
+	// "not supported" flag check below it return that same code. Assert the specific "not supported"
+	// message instead, which can only be reached once LocalIPConfiguration passed validation.
+	wantMessage := "HostNCApipaEndpoint creation is not supported unless " +
+		"AllowNCToHostCommunication or AllowHostToNCCommunication is set to true"
+	if createHostNCApipaEndpointResponse.Response.Message != wantMessage {
+		t.Errorf("createHostNCApipaEndpoint should not reject a stored request solely for having a non-UUID NetworkContainerID, got response %+v", createHostNCApipaEndpointResponse)
+	}
+}
+
 // TestNCIDCaseInSensitive() tests NCID case insensitive that either uppercase or lowercase NCID should be accepted
 // get the ncVersionList with nc GUID as lower case and when looking up if the ncid is present in ncVersionList,
 // convert it to lowercase and then check if Vfp programming completes
@@ -2657,6 +2766,67 @@ func getAllNetworkContainers(t *testing.T, ncParams []createOrUpdateNetworkConta
 
 	t.Logf("GetNetworkContainers succeeded with response: %+v", resp)
 	return resp, nil
+}
+
+// invalidStoredGatewayIP is a malformed LocalIPConfiguration gateway as it could appear in restored state.
+const invalidStoredGatewayIP = "169.254.0.1; calc.exe"
+
+func TestGetAllNetworkContainersRejectsStoredInvalidLocalIPConfiguration(t *testing.T) {
+	const ncID = "11111111-2222-3333-4444-666666666666"
+
+	svc.Lock()
+	if svc.state.ContainerStatus == nil {
+		svc.state.ContainerStatus = make(map[string]containerstatus)
+	}
+	svc.state.ContainerStatus[ncID] = containerstatus{
+		ID: ncID,
+		CreateNetworkContainerRequest: cns.CreateNetworkContainerRequest{
+			NetworkContainerid: ncID,
+			LocalIPConfiguration: cns.IPConfiguration{
+				GatewayIPAddress: invalidStoredGatewayIP,
+			},
+		},
+	}
+	svc.Unlock()
+	defer func() {
+		svc.Lock()
+		delete(svc.state.ContainerStatus, ncID)
+		svc.Unlock()
+	}()
+
+	req, err := http.NewRequestWithContext(context.TODO(), http.MethodGet, cns.NetworkContainersURLPath, http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+
+	var resp cns.GetAllNetworkContainersResponse
+	if err := decodeResponse(w, &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Response.ReturnCode != types.InvalidRequest || !strings.Contains(resp.Response.Message, ncID) {
+		t.Errorf("expected InvalidRequest naming %s, got %+v", ncID, resp.Response)
+	}
+	found := false
+	for i := range resp.NetworkContainers {
+		if resp.NetworkContainers[i].NetworkContainerID == ncID {
+			found = true
+			if resp.NetworkContainers[i].Response.ReturnCode != types.InvalidRequest {
+				t.Errorf("expected NC %s to be marked InvalidRequest, got %+v", ncID, resp.NetworkContainers[i].Response)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("expected NC %s in response", ncID)
+	}
+
+	svc.RLock()
+	stored := svc.state.ContainerStatus[ncID].CreateNetworkContainerRequest.LocalIPConfiguration.GatewayIPAddress
+	svc.RUnlock()
+	if stored != invalidStoredGatewayIP {
+		t.Errorf("expected persisted state to be unchanged, got %q", stored)
+	}
 }
 
 func TestPostNetworkContainers(t *testing.T) {
