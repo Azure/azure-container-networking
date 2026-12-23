@@ -4,6 +4,8 @@ package client
 
 import (
 	"bufio"
+	"crypto/tls"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -15,8 +17,86 @@ import (
 	"time"
 
 	"github.com/Azure/azure-container-networking/cns"
+	"github.com/Azure/azure-container-networking/cns/ipamtls"
 	"github.com/stretchr/testify/require"
 )
+
+func TestIPAMMTLSRequiresSocketAndCredentials(t *testing.T) {
+	_, err := NewWithIPAM("", "", &ipamtls.ClientConfig{}, time.Second)
+	require.Error(t, err)
+	_, err = NewWithIPAM("", ipamtls.SocketPath, nil, time.Second)
+	require.Error(t, err)
+	_, err = NewWithIPAM("", ipamtls.SocketPath, &ipamtls.ClientConfig{}, time.Second)
+	require.Error(t, err)
+}
+
+func TestIPAMMTLSRouting(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("local credentials require a root-owned directory")
+	}
+	dir := t.TempDir()
+	creds, err := ipamtls.Prepare(ipamtls.Settings{}, true, dir)
+	require.NoError(t, err)
+	path := filepath.Join(dir, "ipam.sock")
+	var tcpCalls, unixCalls atomic.Int32
+	tcp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tcpCalls.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer tcp.Close()
+
+	var lc net.ListenConfig
+	listener, err := lc.Listen(t.Context(), "unix", path)
+	require.NoError(t, err)
+	var redirect atomic.Bool
+	server := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		unixCalls.Add(1)
+		if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 {
+			t.Error("missing verified client")
+		}
+		if redirect.Load() {
+			http.Redirect(w, r, tcp.URL+"/not-ipam", http.StatusTemporaryRedirect)
+			return
+		}
+		_, _ = io.WriteString(w, `{}`)
+	})}
+	defer server.Close()
+	go func() { _ = server.Serve(tls.NewListener(listener, creds.Server)) }()
+
+	client, err := NewWithIPAM(tcp.URL, path, creds.Client, time.Second)
+	require.NoError(t, err)
+	_, err = client.RequestIPs(t.Context(), cns.IPConfigsRequest{})
+	require.NoError(t, err)
+	_, err = client.RequestIPAddress(t.Context(), cns.IPConfigRequest{})
+	require.NoError(t, err)
+	require.NoError(t, client.ReleaseIPAddress(t.Context(), cns.IPConfigRequest{}))
+	require.NoError(t, client.ReleaseIPs(t.Context(), cns.IPConfigsRequest{}))
+	require.EqualValues(t, 4, unixCalls.Load())
+	require.Zero(t, tcpCalls.Load())
+
+	base, err := New(tcp.URL, time.Second)
+	require.NoError(t, err)
+	data, err := json.Marshal(creds.Client)
+	require.NoError(t, err)
+	delegated, err := base.WithIPAMMTLS(path, data)
+	require.NoError(t, err)
+	redirect.Store(true)
+	require.Error(t, delegated.ReleaseIPs(t.Context(), cns.IPConfigsRequest{}))
+	require.EqualValues(t, 5, unixCalls.Load())
+	require.Zero(t, tcpCalls.Load())
+	require.Equal(t, "http", base.routes[cns.ReleaseIPConfigs].Scheme)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, tcp.URL+cns.PathDebugIPAddresses, http.NoBody)
+	require.NoError(t, err)
+	response, err := client.client.Do(req)
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
+	require.EqualValues(t, 1, tcpCalls.Load())
+
+	require.NoError(t, server.Close())
+	var unavailable *ConnectionFailureErr
+	require.ErrorAs(t, client.ReleaseIPs(t.Context(), cns.IPConfigsRequest{}), &unavailable)
+	require.EqualValues(t, 1, tcpCalls.Load())
+}
 
 func TestNewWithUnixSocketPrefersUnixSocket(t *testing.T) {
 	socketPath := filepath.Join(t.TempDir(), "cns.sock")

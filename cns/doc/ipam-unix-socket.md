@@ -4,7 +4,7 @@ On Linux, `EnableIPAMUnixSocket` moves the CNS IPAM routes from TCP to a Unix so
 The setting defaults to `false`.
 The socket path is `/var/run/azure-cns/cns.sock`.
 TCP continues to serve all non-IPAM routes.
-If `EnableIPAMUnixSocket` is true, CNI configurations must set `cnsSocketPath` to `/var/run/azure-cns/cns.sock`.
+If CNS uses the plain Unix socket, CNI configurations must set `cnsSocketPath` to `/var/run/azure-cns/cns.sock`.
 
 Before enabling the listener, provision `/var/run/azure-cns` as a root-owned directory without group or other write permission.
 CNS accepts mode `0755`, which Kubernetes uses for `DirectoryOrCreate` host volumes.
@@ -36,10 +36,80 @@ The CNI binary must read `cnsSocketPath` before CNS enables UDS.
 `azure-ipam` supports it from `v0.4.6` and `v0.5.2`.
 `azure-ipam` versions `v0.5.0` and `v0.5.1` do not support it.
 `azure-ipam` releases are cut from master.
-The `azure-ipam` source on `release/v1.8` does not support it.
+For delegated IPAM, install a plugin that supports the selected transport.
 CNS must also generate the CNI conflist, because the conflist carries `cnsSocketPath` to the CNI.
 CNS releases older than this variable ignore it and keep IPAM on TCP.
 Do not set this variable on Windows. Windows CNS rejects the enabled setting and exits.
+
+## Mutual TLS for IPAM
+
+Mutual TLS (mTLS) authenticates both CNS and the CNI plugin.
+It applies only to the four IPAM routes on Linux.
+It does not change DNC HTTPS, `UseMTLS`, Key Vault, or the DNC trust pool.
+CNS reads these pod variables at startup. Both default to `false`.
+
+| `CNS_IPAM_GENERATE_MTLS_CERTS` | `CNS_IPAM_ENFORCE_MTLS` | Result |
+| --- | --- | --- |
+| `false` | `false` | CNS does not access IPAM certificates. |
+| `true` | `false` | CNS prepares credentials. It reports generation errors but keeps the current transport and conflist. |
+| `false` | `true` | CNS requires credentials from this boot or the external files below. |
+| `true` | `true` | CNS prepares credentials and requires mTLS. |
+
+Before enforcement, enable the Unix socket and CNS conflist generation.
+Mount `/var/run/azure-cns` at the same path in CNS and on the host.
+Install CNI binaries that read `cnsIPAMMTLS` before you enable enforcement.
+The standalone `azure-ipam` module pins `v1.8.21`, which lacks `Client.WithIPAMMTLS`.
+That build rejects secure ADD and DEL requests instead of using TCP.
+Delegated mTLS requires a build with the updated shared client.
+
+CNS creates a local certificate authority (CA) for each Linux boot.
+It discards the CA key and publishes the following files together in the root-owned `0700` directory `/var/run/azure-cns/mtls`:
+
+- `ca.pem` contains the CA certificate.
+- `server.pem` contains the CNS certificate and private key.
+- `client.pem` contains the CNI certificate and a different private key.
+- `boot-id` identifies the Linux boot.
+
+The files have mode `0600`. The certificates expire at `9999-12-31T23:59:59Z`.
+CNS reuses valid credentials until the next boot. Only generation can replace them after a boot change.
+If enforcement fails, CNS stops. It does not switch to a plain socket or TCP.
+When CNS is down, the CNI can still defer DEL requests. The CNS watcher uses the same mTLS socket.
+
+With enforcement, CNS sets these fields on the plugin that performs IPAM:
+
+```json
+{
+  "cnsSocketPath": "/var/run/azure-cns/cns-mtls.sock",
+  "cnsIPAMMTLS": {
+    "clientCertPath": "/var/run/azure-cns/mtls/client.pem",
+    "caFilePath": "/var/run/azure-cns/mtls/ca.pem",
+    "serverName": "cns-ipam.local"
+  }
+}
+```
+
+## External credentials
+
+To supply credentials, disable generation and set all three absolute paths in `cns_config.json`.
+Make the client and CA files available at identical paths in CNS and on the host.
+CNS only reads these files. Restart CNS after you replace them.
+
+```json
+{
+  "IPAMTLS": {
+    "TLSCertificatePath": "/etc/cns-ipam/server.pem",
+    "TLSClientCertificatePath": "/etc/cns-ipam/client.pem",
+    "TLSCAFilePath": "/etc/cns-ipam/ca.pem",
+    "ServerName": "cns-ipam.local"
+  }
+}
+```
+
+Each endpoint file must contain its PEM certificate chain, leaf first, and its matching private key.
+Use different keys and explicit `serverAuth` and `clientAuth` roles.
+Both chains must be valid under the supplied CA bundle.
+The server certificate must cover `ServerName`, which defaults to `cns-ipam.local`.
+CNS also matches the authenticated client public key to the configured CNI key.
 
 ## Transitions
 

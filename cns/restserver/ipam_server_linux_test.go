@@ -5,6 +5,7 @@ package restserver
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"net"
@@ -18,6 +19,7 @@ import (
 	"github.com/Azure/azure-container-networking/cns"
 	"github.com/Azure/azure-container-networking/cns/common"
 	"github.com/Azure/azure-container-networking/cns/fakes"
+	"github.com/Azure/azure-container-networking/cns/ipamtls"
 	"github.com/Azure/azure-container-networking/cns/logger"
 	acn "github.com/Azure/azure-container-networking/common"
 	"github.com/prometheus/client_golang/prometheus/testutil"
@@ -196,6 +198,75 @@ func TestIPAMServerExposesOnlyIPAMRoutes(t *testing.T) {
 	restarted.stop()
 	_, err = os.Lstat(socketPath)
 	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestIPAMServerRequiresConfiguredClient(t *testing.T) {
+	requireRootSocketTests(t)
+	initSocketTestLogger(t)
+	dir := socketTestDirectory(t)
+	creds, err := ipamtls.Prepare(ipamtls.Settings{}, true, dir)
+	require.NoError(t, err)
+	other, err := ipamtls.Prepare(ipamtls.Settings{}, true, socketTestDirectory(t))
+	require.NoError(t, err)
+	// Trust both CAs to test that CNS also requires the configured CNI key.
+	otherCA, err := os.ReadFile(other.Client.CAFilePath)
+	require.NoError(t, err)
+	require.True(t, creds.Server.ClientCAs.AppendCertsFromPEM(otherCA))
+	path := filepath.Join(dir, "test.sock")
+	server, err := startIPAMServer(path, creds.Server, &HTTPRestService{}, make(chan error, 1))
+	require.NoError(t, err)
+	defer server.stop()
+	valid, err := creds.Client.TLSConfig()
+	require.NoError(t, err)
+	wrongClient, err := other.Client.TLSConfig()
+	require.NoError(t, err)
+	wrongClient.RootCAs = valid.RootCAs
+	wrongName := valid.Clone()
+	wrongName.ServerName = "wrong.example.test"
+	missing := valid.Clone()
+	missing.Certificates = nil
+	for _, tt := range []struct {
+		name string
+		cfg  *tls.Config
+	}{
+		{"plaintext", nil},
+		{"no certificate", missing},
+		{"wrong server name", wrongName},
+		{"trusted but wrong key", wrongClient},
+		{"configured client", valid},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			scheme := "https"
+			if tt.cfg == nil {
+				scheme = "http"
+			}
+			client := &http.Client{Timeout: time.Second, Transport: &http.Transport{
+				TLSClientConfig: tt.cfg,
+				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+					var dialer net.Dialer
+					return dialer.DialContext(ctx, "unix", path)
+				},
+			}}
+			defer client.CloseIdleConnections()
+			counter := ipamRequests.WithLabelValues(cns.RequestIPConfigs, "unix")
+			before := testutil.ToFloat64(counter)
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, scheme+"://localhost"+cns.RequestIPConfigs, bytes.NewBufferString("{"))
+			require.NoError(t, err)
+			res, err := client.Do(req)
+			if err == nil {
+				require.NoError(t, res.Body.Close())
+			}
+			if tt.cfg == valid {
+				require.NoError(t, err)
+				require.InDelta(t, before+1, testutil.ToFloat64(counter), 0)
+				return
+			}
+			if tt.cfg != nil {
+				require.Error(t, err)
+			}
+			require.InDelta(t, before, testutil.ToFloat64(counter), 0)
+		})
+	}
 }
 
 func TestTCPIPAMRequestMetrics(t *testing.T) {
