@@ -57,10 +57,10 @@ CNS reads these pod variables at startup. Both default to `false`.
 
 Before enforcement, enable the Unix socket and CNS conflist generation.
 Mount `/var/run/azure-cns` at the same path in CNS and on the host.
-Install CNI binaries that read `cnsIPAMMTLS` before you enable enforcement.
-The standalone `azure-ipam` module pins `v1.8.21`, which lacks `Client.WithIPAMMTLS`.
-That build rejects secure ADD and DEL requests instead of using TCP.
-Delegated mTLS requires a build with the updated shared client.
+Before you enable enforcement, install a CNI plugin that reads `cnsIPAMMTLS`.
+This change adds mTLS to `azure-vnet` and the shared CNS client.
+For delegated IPAM, wait for an `azure-ipam` release that uses the new client from a CNS release.
+Plain Unix socket support alone does not enable mTLS.
 
 CNS creates a local certificate authority (CA) for each Linux boot.
 It discards the CA key and publishes the following files together in the root-owned `0700` directory `/var/run/azure-cns/mtls`:

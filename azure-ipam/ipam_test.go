@@ -16,7 +16,6 @@ import (
 	types100 "github.com/containernetworking/cni/pkg/types/100"
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/require"
-	"go.uber.org/zap"
 )
 
 var (
@@ -511,19 +510,6 @@ func TestCmdAdd(t *testing.T) {
 				require.Equal(t, tt.want, writer.result)
 			}
 		})
-	}
-}
-
-func TestMTLSRequiresCapableClient(t *testing.T) {
-	plugin, err := NewPlugin(zap.NewNop(), &MockCNSClient{}, nil)
-	require.NoError(t, err)
-	for _, conf := range []string{
-		`{"cnsSocketPath":"/var/run/azure-cns/cns-mtls.sock"}`,
-		`{"cnsSocketPath":"/var/run/azure-cns/cns-mtls.sock","cnsIPAMMTLS":{"serverName":"cns-ipam.local"}}`,
-	} {
-		args := buildArgs("happyArgsSingle", happyPodArgs, []byte(conf))
-		require.ErrorContains(t, plugin.CmdAdd(args), "does not support IPAM mTLS")
-		require.ErrorContains(t, plugin.CmdDel(args), "does not support IPAM mTLS")
 	}
 }
 

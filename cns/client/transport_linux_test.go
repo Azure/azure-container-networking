@@ -5,7 +5,6 @@ package client
 import (
 	"bufio"
 	"crypto/tls"
-	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -74,17 +73,10 @@ func TestIPAMMTLSRouting(t *testing.T) {
 	require.EqualValues(t, 4, unixCalls.Load())
 	require.Zero(t, tcpCalls.Load())
 
-	base, err := New(tcp.URL, time.Second)
-	require.NoError(t, err)
-	data, err := json.Marshal(creds.Client)
-	require.NoError(t, err)
-	delegated, err := base.WithIPAMMTLS(path, data)
-	require.NoError(t, err)
 	redirect.Store(true)
-	require.Error(t, delegated.ReleaseIPs(t.Context(), cns.IPConfigsRequest{}))
+	require.Error(t, client.ReleaseIPs(t.Context(), cns.IPConfigsRequest{}))
 	require.EqualValues(t, 5, unixCalls.Load())
 	require.Zero(t, tcpCalls.Load())
-	require.Equal(t, "http", base.routes[cns.ReleaseIPConfigs].Scheme)
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, tcp.URL+cns.PathDebugIPAddresses, http.NoBody)
 	require.NoError(t, err)
 	response, err := client.client.Do(req)

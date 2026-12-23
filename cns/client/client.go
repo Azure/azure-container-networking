@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"net/url"
 	"time"
@@ -122,29 +121,11 @@ func NewWithIPAM(baseURL, unixSocketPath string, mtls *ipamtls.ClientConfig, req
 	if err != nil || (unixSocketPath == "" && mtls == nil) {
 		return client, err
 	}
-	return client.withUnixSocket(unixSocketPath, mtls)
-}
-
-// WithIPAMMTLS lets delegated plugins pass the conflist object without importing
-// IPAM types that are absent from earlier versions of the client module.
-func (c *Client) WithIPAMMTLS(socketPath string, settings json.RawMessage) (*Client, error) {
-	var mtls ipamtls.ClientConfig
-	if err := json.Unmarshal(settings, &mtls); err != nil {
-		return nil, fmt.Errorf("decoding cnsIPAMMTLS: %w", err)
-	}
-	return c.withUnixSocket(socketPath, &mtls)
-}
-
-func (c *Client) withUnixSocket(unixSocketPath string, mtls *ipamtls.ClientConfig) (*Client, error) {
 	if mtls != nil && unixSocketPath == "" {
 		return nil, errors.New("IPAM mTLS requires a Unix socket")
 	}
 	if unixSocketPath == ipamtls.SocketPath && mtls == nil {
 		return nil, errors.New("missing credentials for the IPAM mTLS socket")
-	}
-	base, ok := c.client.(*http.Client)
-	if !ok {
-		return nil, errors.New("CNS Unix transport requires an HTTP client")
 	}
 	tcpTransport, ok := http.DefaultTransport.(*http.Transport)
 	if !ok || tcpTransport == nil {
@@ -155,10 +136,9 @@ func (c *Client) withUnixSocket(unixSocketPath string, mtls *ipamtls.ClientConfi
 		return nil, err
 	}
 
-	httpClient := &http.Client{Transport: &routeTransport{tcp: tcpTransport, ipam: ipamTransport}, Timeout: base.Timeout}
-	client := &Client{client: httpClient, routes: c.routes}
+	httpClient := &http.Client{Transport: &routeTransport{tcp: tcpTransport, ipam: ipamTransport}, Timeout: requestTimeout}
+	client.client = httpClient
 	if mtls != nil {
-		client.routes = maps.Clone(c.routes)
 		for path := range ipamPaths {
 			client.routes[path] = url.URL{Scheme: "https", Host: mtls.ServerName, Path: path}
 		}
