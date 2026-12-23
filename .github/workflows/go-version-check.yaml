@@ -674,7 +674,7 @@ jobs:
           echo "fips_ready=$FIPS_READY" >> "$GITHUB_OUTPUT"
           echo "::notice::FIPS ready: $FIPS_READY (FIPS correct=$FIPS_CORRECT, distroless/base=$HAS_DISTROLESS_BASE)"
 
-      - name: Create issue and assign Copilot agent
+      - name: Create issue and queue Copilot assignment
         if: steps.existing.outputs.existing_count == '0'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -811,26 +811,18 @@ jobs:
 
           ---
           <!-- go-minor-update:${LATEST_MINOR} -->
+          <!-- copilot-base: master -->
           "
 
-          # Create issue and assign to Copilot via GraphQL
-          # Ensure required labels exist
+          # Copilot can only be assigned with a user token, which GITHUB_TOKEN is not. The
+          # copilot-assign label queues the issue for the acn-automation ADO pipeline
+          # (.pipelines/acn-automation/assign-copilot.sh), which assigns it within the hour.
           gh label create "Agent-Generated" --repo "$REPO" --description "Created by automation" --color "ededed" 2>/dev/null || true
+          gh label create "copilot-assign" --repo "$REPO" --description "Queued for automatic Copilot assignment" --color "8250df" 2>/dev/null || true
           ISSUE_URL=$(gh issue create \
             --repo "$REPO" \
             --title "chore: upgrade Go ${GO_MINOR} → ${LATEST_MINOR}" \
             --body "$BODY" \
-            --label "Agent-Generated")
-
-          # Assign Copilot coding agent via GraphQL (REST assignee API does not work for bots)
-          ISSUE_NUMBER=$(echo "$ISSUE_URL" | grep -oE '[0-9]+$')
-          ISSUE_NODE_ID=$(gh api graphql \
-            -f query='{ repository(owner:"'"${REPO%%/*}"'", name:"'"${REPO##*/}"'") { issue(number:'"$ISSUE_NUMBER"') { id } } }' \
-            --jq '.data.repository.issue.id')
-          gh api graphql -f query='mutation {
-            addAssigneesToAssignable(input: {
-              assignableId: "'"$ISSUE_NODE_ID"'",
-              assigneeIds: ["BOT_kgDOC9w8XQ"]
-            }) { assignable { ... on Issue { assignees(first:3) { nodes { login } } } } }
-          }'
-          echo "Created minor upgrade issue $ISSUE_URL and assigned to Copilot"
+            --label "Agent-Generated" \
+            --label "copilot-assign")
+          echo "Created minor upgrade issue $ISSUE_URL, queued for Copilot assignment"
