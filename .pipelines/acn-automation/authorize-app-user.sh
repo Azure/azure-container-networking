@@ -31,6 +31,15 @@ if [ -z "$refresh" ]; then
   echo "no refresh token returned: enable 'Expire user authorization tokens' in the App settings" >&2
   exit 1
 fi
+# Prove the pipeline's secretless refresh (app-user-token.sh) works before storing anything.
+resp=$(curl -fsS -X POST -H "Accept: application/json" https://github.com/login/oauth/access_token \
+  --data-urlencode "client_id=$APP_CLIENT_ID" --data-urlencode grant_type=refresh_token \
+  --data-urlencode "refresh_token=$refresh")
+refresh=$(jq -r '.refresh_token // empty' <<<"$resp")
+if [ -z "$refresh" ]; then
+  echo "refresh without client secret failed: $(jq -r '.error_description // .error' <<<"$resp")" >&2
+  exit 1
+fi
 access=$(jq -r .access_token <<<"$resp")
 login=$(curl -fsS -H "Authorization: Bearer $access" https://api.github.com/user | jq -r .login)
 
