@@ -49,7 +49,7 @@ CNS reads these two environment variables at startup. Both default to `false`.
 | `CNS_IPAM_GENERATE_MTLS_CERTS` | `CNS_IPAM_ENFORCE_MTLS` | Behavior |
 | --- | --- | --- |
 | `false` | `false` | CNS does not read or write IPAM certificates. |
-| `true` | `false` | CNS prepares credentials and logs any failure. The transport and conflist stay unchanged. |
+| `true` | `false` | CNS prepares credentials. The transport and conflist stay unchanged. |
 | `false` | `true` | CNS requires valid credentials for this boot or the external files below. CNS reads these files without changes. |
 | `true` | `true` | CNS prepares credentials and requires mTLS. |
 
@@ -64,12 +64,20 @@ Mount `/var/run/azure-cns` at the same path on the host and in CNS.
 If a prerequisite or certificate fails, enforcement stops startup.
 CNS does not switch to plaintext or TCP.
 
-CNS creates a separate certificate authority (CA) for each node boot and discards its private key.
+CNS rejects invalid flags, an invalid active server name, or generation with external paths.
+If generation alone fails with a valid configuration, CNS logs a warning and continues.
+If enforcement is on, CNS stops startup when it cannot prepare valid credentials.
+
+CNS creates a node-local certificate authority (CA) for each boot and discards its private key.
 It stores `ca.pem`, `server.pem`, `client.pem`, and `boot-id` in `/var/run/azure-cns/mtls`.
 Root owns the directory (`0700`) and files (`0600`).
 The certificates expire at `9999-12-31T23:59:59Z`.
-CNS reuses valid credentials across restarts during that boot.
-After a reboot, enable generation to create new credentials.
+CNS reuses valid credentials for the current boot and DNS name.
+With generation on, CNS replaces missing, corrupt, expired, or mismatched credentials, even during the same boot.
+It prepares and validates the entire set before it replaces the directory in one atomic operation.
+CNS does not replace credentials after a read error.
+It rejects unsafe owners or permissions, links, and unexpected entries.
+Without generation, CNS never repairs the set or replaces credentials from a previous boot.
 
 To supply external files, disable generation and set `IPAMTLS` in the CNS JSON configuration:
 
@@ -106,8 +114,15 @@ With enforcement, CNS writes these fields to the IPAM consumer in the conflist:
 
 Make the client and CA files available at the same paths on the host and in CNS.
 `azure-vnet` uses HTTPS over the Unix socket without a proxy.
-If CNS is down, `azure-vnet` can still defer DEL until CNS starts.
-The CNS watcher uses the same transport as `azure-vnet`.
+An authenticated HTTP 404 on a plural route lets the plugin use the singular route over the same secure socket.
+The plugin does not switch routes or transports after a TLS failure.
+
+`azure-vnet` connects to the socket before it reads the credentials.
+With mTLS, only a failed socket connection can defer DEL.
+If deferred deletion is on, the plugin must write the request to `/var/run/azure-vnet/deleteIDs`.
+If the directory is missing or the write fails, DEL returns an error.
+Credential errors, TLS failures, and timeouts after a write also return errors without an automatic retry.
+The CNS watcher uses the same socket and reuses the credentials that CNS validated at startup.
 
 ## Transitions
 

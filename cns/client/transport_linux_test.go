@@ -41,9 +41,19 @@ func TestIPAMMTLSRoutes(t *testing.T) {
 	l, err := listen.Listen(t.Context(), "unix", path)
 	require.NoError(t, err)
 	var redirect atomic.Bool
+	var legacy atomic.Bool
+	var disconnect atomic.Bool
 	s := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		unix.Add(1)
 		assert.NotNil(t, r.TLS)
+		if disconnect.Load() {
+			_, _ = io.Copy(io.Discard, r.Body)
+			panic(http.ErrAbortHandler)
+		}
+		if legacy.Load() && (r.URL.Path == cns.RequestIPConfigs || r.URL.Path == cns.ReleaseIPConfigs) {
+			http.NotFound(w, r)
+			return
+		}
 		if redirect.Load() {
 			http.Redirect(w, r, server.URL+"/redirect", http.StatusTemporaryRedirect)
 			return
@@ -77,11 +87,29 @@ func TestIPAMMTLSRoutes(t *testing.T) {
 			require.NoError(t, err)
 			err = invalid.ReleaseIPs(t.Context(), cns.IPConfigsRequest{})
 			require.Error(t, err)
+			assert.False(t, IsUnsupportedAPI(err))
 			var deferred *ConnectionFailureErr
 			assert.False(t, errors.As(err, &deferred))
 		})
 	}
 	assert.EqualValues(t, 5, unix.Load())
+	redirect.Store(false)
+	legacy.Store(true)
+	_, err = client.RequestIPs(t.Context(), cns.IPConfigsRequest{})
+	require.True(t, IsUnsupportedAPI(err))
+	_, err = client.RequestIPAddress(t.Context(), cns.IPConfigRequest{})
+	require.NoError(t, err)
+	require.True(t, IsUnsupportedAPI(client.ReleaseIPs(t.Context(), cns.IPConfigsRequest{})))
+	require.NoError(t, client.ReleaseIPAddress(t.Context(), cns.IPConfigRequest{}))
+	assert.EqualValues(t, 9, unix.Load())
+
+	disconnect.Store(true)
+	err = client.ReleaseIPs(t.Context(), cns.IPConfigsRequest{})
+	require.Error(t, err)
+	var deferred *ConnectionFailureErr
+	assert.False(t, errors.As(err, &deferred))
+	assert.False(t, IsUnsupportedAPI(err))
+	assert.EqualValues(t, 10, unix.Load())
 	assert.Zero(t, tcp.Load())
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+cns.GetNetworkContainerByOrchestratorContext, http.NoBody)
 	require.NoError(t, err)
@@ -251,14 +279,47 @@ func TestNewWithUnixSocketRejectsRelativePath(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestNewWithUnixSocketRejectsCustomRoundTripper(t *testing.T) {
+type countingTransport struct {
+	http.RoundTripper
+	requests atomic.Int32
+}
+
+func (c *countingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	c.requests.Add(1)
+	return c.RoundTripper.RoundTrip(req)
+}
+
+func TestNewWithUnixSocketAcceptsWrappedTCP(t *testing.T) {
+	original := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = original })
+	tcp := &countingTransport{RoundTripper: original}
+	http.DefaultTransport = tcp
+	server := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(server.Close)
+	path := filepath.Join(t.TempDir(), "ipam.sock")
+	var requests atomic.Int32
+	startUnixHTTPServer(t, path, ipConfigsHandler(&requests))
+	client, err := NewWithUnixSocket(server.URL, path, time.Second)
+	require.NoError(t, err)
+	_, err = client.RequestIPs(t.Context(), cns.IPConfigsRequest{})
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, requests.Load())
+	assert.Zero(t, tcp.requests.Load())
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+cns.EndpointAPI, http.NoBody)
+	require.NoError(t, err)
+	resp, err := client.client.Do(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.EqualValues(t, 1, tcp.requests.Load())
+}
+
+func TestNewWithUnixSocketRejectsNilTransport(t *testing.T) {
 	original := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = original })
 	for _, tt := range []struct {
 		name      string
 		transport http.RoundTripper
 	}{
-		{name: "custom transport", transport: &routeTransport{}},
 		{name: "nil transport"},
 		{name: "typed nil transport", transport: (*http.Transport)(nil)},
 	} {

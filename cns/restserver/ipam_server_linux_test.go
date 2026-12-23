@@ -281,7 +281,7 @@ func TestTCPIPAMRequestMetrics(t *testing.T) {
 
 func TestTCPIPAMRoutesDisabledWhenUnixSocketEnabled(t *testing.T) {
 	initSocketTestLogger(t)
-	config := &common.ServiceConfig{IPAMSocket: true}
+	config := &common.ServiceConfig{IPAMSocketPath: IPAMUnixSocketPath}
 	service, err := NewHTTPRestService(config, &fakes.WireserverClientFake{}, nil, nil, nil, nil, nil, nil, nil)
 	require.NoError(t, err)
 	service.SetOption(acn.OptCnsURL, "tcp://127.0.0.1:0")

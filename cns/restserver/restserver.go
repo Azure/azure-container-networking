@@ -13,7 +13,6 @@ import (
 	"github.com/Azure/azure-container-networking/cns/common"
 	"github.com/Azure/azure-container-networking/cns/dockerclient"
 	"github.com/Azure/azure-container-networking/cns/imds"
-	"github.com/Azure/azure-container-networking/cns/ipamtls"
 	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/networkcontainers"
 	"github.com/Azure/azure-container-networking/cns/nodesubnet"
@@ -289,12 +288,15 @@ func NewHTTPRestService(config *common.ServiceConfig, wscli interfaceGetter, wsp
 
 // Init starts the CNS listener.
 func (service *HTTPRestService) Init(config *common.ServiceConfig) error {
+	if config.IPAMTLS != nil && config.IPAMSocketPath == "" {
+		return errors.New("IPAM mTLS requires a Unix socket")
+	}
 	err := service.Initialize(config)
 	if err != nil {
 		logger.Errorf("[Azure CNS]  Failed to initialize base service, err:%v.", err)
 		return err
 	}
-	service.ipamSocket = config.IPAMSocket
+	service.ipamSocket = config.IPAMSocketPath != ""
 
 	if err = service.restoreState(); err != nil {
 		return fmt.Errorf("restoring state: %w", err)
@@ -327,7 +329,7 @@ func (service *HTTPRestService) Init(config *common.ServiceConfig) error {
 	listener.AddHandler(cns.DeleteHostNCApipaEndpointPath, service.DeleteHostNCApipaEndpoint)
 	listener.AddHandler(cns.PublishNetworkContainer, service.publishNetworkContainer)
 	listener.AddHandler(cns.UnpublishNetworkContainer, service.unpublishNetworkContainer)
-	if !config.IPAMSocket {
+	if !service.ipamSocket {
 		listener.AddHandler(cns.RequestIPConfig, NewIPAMHandler(service.RequestIPConfigHandler, "tcp"))
 		listener.AddHandler(cns.RequestIPConfigs, NewIPAMHandler(service.RequestIPConfigsHandler, "tcp"))
 		listener.AddHandler(cns.ReleaseIPConfig, NewIPAMHandler(service.ReleaseIPConfigHandler, "tcp"))
@@ -414,12 +416,8 @@ func (service *HTTPRestService) Start(config *common.ServiceConfig) error {
 		return err
 	}
 
-	if config.IPAMSocket {
-		socketPath := IPAMUnixSocketPath
-		if config.IPAMTLS != nil {
-			socketPath = ipamtls.SocketPath
-		}
-		ipamServer, err := startIPAMServer(socketPath, service, config.ErrChan, config.IPAMTLS)
+	if config.IPAMSocketPath != "" {
+		ipamServer, err := startIPAMServer(config.IPAMSocketPath, service, config.ErrChan, config.IPAMTLS)
 		if err != nil {
 			return err
 		}

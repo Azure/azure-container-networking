@@ -38,16 +38,23 @@ type ClientConfig struct {
 }
 
 type Credentials struct {
-	Server *tls.Config
-	Client *ClientConfig
+	Server    *tls.Config
+	Client    *ClientConfig
+	ClientTLS *tls.Config
 }
+
+var ErrInvalidConfig = errors.New("ipamtls: invalid configuration")
 
 func (c ClientConfig) Validate() error {
 	if !filepath.IsAbs(c.ClientCertPath) || !filepath.IsAbs(c.CAFilePath) {
 		return errors.New("IPAM client and CA paths must be absolute")
 	}
-	if _, err := netip.ParseAddr(c.ServerName); err == nil || len(validation.IsDNS1123Subdomain(strings.ToLower(c.ServerName))) != 0 {
-		return errors.New("IPAM server name must be a DNS name")
+	return validateName(c.ServerName)
+}
+
+func validateName(name string) error {
+	if _, err := netip.ParseAddr(name); err == nil || len(validation.IsDNS1123Subdomain(strings.ToLower(name))) != 0 {
+		return fmt.Errorf("%w: server name must be a DNS name", ErrInvalidConfig)
 	}
 	return nil
 }
@@ -56,11 +63,23 @@ func (c ClientConfig) TLSConfig() (*tls.Config, error) {
 	if err := c.Validate(); err != nil {
 		return nil, err
 	}
-	roots, err := localtls.RootCAsFromFile(c.CAFilePath)
+	ca, err := os.ReadFile(c.CAFilePath)
+	if err != nil {
+		return nil, fmt.Errorf("reading IPAM CA: %w", err)
+	}
+	data, err := os.ReadFile(c.ClientCertPath)
+	if err != nil {
+		return nil, fmt.Errorf("reading IPAM client certificate: %w", err)
+	}
+	return c.parse(ca, data)
+}
+
+func (c ClientConfig) parse(ca, data []byte) (*tls.Config, error) {
+	roots, err := localtls.RootCAsFromPEM(ca)
 	if err != nil {
 		return nil, err
 	}
-	client, err := loadEndpoint(c.ClientCertPath, roots, x509.ExtKeyUsageClientAuth, "")
+	client, err := parseEndpoint(data, roots, x509.ExtKeyUsageClientAuth, "")
 	if err != nil {
 		return nil, fmt.Errorf("loading IPAM client certificate: %w", err)
 	}
@@ -72,16 +91,27 @@ func (c ClientConfig) TLSConfig() (*tls.Config, error) {
 	}, nil
 }
 
+func (f Files) clientConfig() ClientConfig {
+	return ClientConfig{ClientCertPath: f.TLSClientCertificatePath, CAFilePath: f.TLSCAFilePath, ServerName: f.ServerName}
+}
+
 func (f Files) load() (Credentials, error) {
 	if !filepath.IsAbs(f.TLSCertificatePath) {
 		return Credentials{}, errors.New("IPAM server certificate path must be absolute")
 	}
-	c := ClientConfig{ClientCertPath: f.TLSClientCertificatePath, CAFilePath: f.TLSCAFilePath, ServerName: f.ServerName}
-	client, err := c.TLSConfig()
+	client, err := f.clientConfig().TLSConfig()
 	if err != nil {
 		return Credentials{}, err
 	}
-	server, err := loadEndpoint(f.TLSCertificatePath, client.RootCAs, x509.ExtKeyUsageServerAuth, c.ServerName)
+	data, err := os.ReadFile(f.TLSCertificatePath)
+	if err != nil {
+		return Credentials{}, fmt.Errorf("reading IPAM server certificate: %w", err)
+	}
+	return f.credentials(client, data)
+}
+
+func (f Files) credentials(client *tls.Config, data []byte) (Credentials, error) {
+	server, err := parseEndpoint(data, client.RootCAs, x509.ExtKeyUsageServerAuth, f.ServerName)
 	if err != nil {
 		return Credentials{}, fmt.Errorf("loading IPAM server certificate: %w", err)
 	}
@@ -89,7 +119,8 @@ func (f Files) load() (Credentials, error) {
 	if bytes.Equal(clientKey, server.Leaf.RawSubjectPublicKeyInfo) {
 		return Credentials{}, errors.New("IPAM server and client must use different keys")
 	}
-	return Credentials{Client: &c, Server: &tls.Config{
+	c := f.clientConfig()
+	return Credentials{Client: &c, ClientTLS: client, Server: &tls.Config{
 		MinVersion:   tls.VersionTLS13,
 		Certificates: []tls.Certificate{server},
 		ClientCAs:    client.RootCAs,
@@ -104,11 +135,7 @@ func (f Files) load() (Credentials, error) {
 	}}, nil
 }
 
-func loadEndpoint(path string, roots *x509.CertPool, usage x509.ExtKeyUsage, name string) (tls.Certificate, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return tls.Certificate{}, fmt.Errorf("reading %s: %w", path, err)
-	}
+func parseEndpoint(data []byte, roots *x509.CertPool, usage x509.ExtKeyUsage, name string) (tls.Certificate, error) {
 	pair, err := tls.X509KeyPair(data, data)
 	if err != nil {
 		return tls.Certificate{}, fmt.Errorf("parsing key pair: %w", err)
