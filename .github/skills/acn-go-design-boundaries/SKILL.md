@@ -21,54 +21,45 @@ allowed-tools: Read Edit Write Glob Grep Bash(go:*) Bash(golangci-lint:*) Bash(g
 
 # Go Design Boundaries
 
-## Configure Behavior, Not Scenarios
+## Composability
 
-Low-level functions must not know which product scenario called them. The scenario is the caller's concern. The callee only needs to know **what behavior is desired**.
+Let configuration choose the dependencies. Let business logic use them.
+Make each decision once, at the earliest point where all its inputs are known.
+Pass the resulting behavior to the consumer, not the settings that selected it.
 
-```go
-// ❌ BAD — scenario name leaks deep into the stack
-func createNCRequestFromStaticNCHelper(config *CNSConfig, nc NetworkContainer) Request {
-    if config.ChannelMode == "SwiftV2" {
-        // process primary prefix IP
-    }
-}
-// Problems:
-// 1. Not reusable if a new scenario wants the same behavior
-// 2. Requires threading a whole scenario name through the stack
-// 3. Low-level code depends on high-level config types
+Resolve defaults and overrides before selecting an implementation. If the choice depends on node labels, wait for those labels.
+Compose the selected functions, clients, or handlers into the service that needs them.
+Do not replace a scenario name with a flag that makes the consumer choose again.
 
-// ✅ GOOD — behavioral parameter
-func createNCRequestFromStaticNCHelper(processPrimaryIP bool, nc NetworkContainer) Request {
-    if processPrimaryIP {
-        // process primary prefix IP
-    }
-}
-// The caller already knows the scenario and passes the bool
-// Any future scenario that needs this behavior works without code changes here
-```
+Choosing a dependency does not require doing its work early.
+For example, CNI can choose a transport after it reads stdin. The transport can wait until the socket connects to read certificates.
+Keep current pod demand, certificate contents, and observed network state as live inputs.
+Preserve the timing of errors, retries, cancellation, and cleanup.
 
-This seems minor but is actually a **huge architectural tenet**. As implemented with scenario names, the behavior is not reusable — you have to thread a new scenario name all the way down for every new feature. With a behavioral parameter, the caller just passes the bool.
+### Examples from ACN
 
-### Applied: Config-Driven Behavior
+| Decision | What the caller supplies | What stays in the operation |
+| --- | --- | --- |
+| Which IP states to match ([#978](https://github.com/Azure/azure-container-networking/pull/978)) | The request handler selects predicates. | The filter applies them to current IP states. |
+| Which node to update ([#1006](https://github.com/Azure/azure-container-networking/pull/1006)) | Startup binds a node name and namespace to a client. | The pool monitor sends updates through that client. |
+| Which metrics to collect ([#2970](https://github.com/Azure/azure-container-networking/pull/2970)) | Startup supplies an observer with its data sources. | The monitor calls the observer without managing those sources. |
+| Where to write ([#3044](https://github.com/Azure/azure-container-networking/pull/3044)) | The caller configures `AtomicWriter` with the destination. | The first `Write` creates the temporary file. |
+| How to initialize CNS ([#4199](https://github.com/Azure/azure-container-networking/pull/4199)) | Startup supplies an initializer. | The reconciler calls it with the first valid `NodeNetworkConfig` and retries on failure. |
+| How to connect ([#4905](https://github.com/Azure/azure-container-networking/pull/4905)) | `NewWithUnixSocket` composes the transports. | The request path selects a route. `DialContext` connects later. |
 
-```go
-// ❌ BAD — function needs the whole CNS config to check one thing
-func setupHealthCheck(config *configuration.CNSConfig) error {
-    if config.ChannelMode == "CRD" {
-        // enable NNC health check
-    }
-}
+### Where to put the choice
 
-// ✅ GOOD — pass the behavioral decision
-func setupHealthCheck(enableNNCCheck bool) error {
-    if enableNNCCheck {
-        // enable NNC health check
-    }
-}
-// The caller (main/init) makes the scenario→behavior mapping
-```
+- **Select an implementation.** Give the caller an [overlay or Swift generator](https://github.com/Azure/azure-container-networking/pull/1702#discussion_r1026765275). Neither generator needs to know why the caller chose it.
+- **Select a route.** If the contract requires a 404, [omit the route at registration](https://github.com/Azure/azure-container-networking/pull/2102#discussion_r1286502080). If another response is required, register the appropriate handler.
+- **Add a step.** [Wrap the release operation](https://github.com/Azure/azure-container-networking/pull/2967#discussion_r1765905858) when endpoint cleanup is required. The watcher still calls `ReleaseIPs`.
+- **Keep settings local.** A [component can own its settings](https://github.com/Azure/azure-container-networking/pull/2745#discussion_r1619353359). Its constructor can use them without making the component depend on the application's configuration type.
 
-Initialize behavior in `main` based on scenario config. From that point on, nothing downstream knows the scenario name.
+### Review the decision
+
+1. Identify the last input for each choice. Select the behavior once per configuration or request.
+2. Trace the dependency to its consumer. Can a new implementation use the same consumer without another branch?
+3. Test selection separately from execution. Cover precedence, the unused path, and the first operation that can fail.
+4. If only one implementation remains, use it directly. Do not add a factory or interface just to move a call.
 
 ## Side Effects Are Bad
 
@@ -237,11 +228,8 @@ func ReconcileIPAMState(nnc *v1alpha.NodeNetworkConfig) {
 // 2. In normal scenarios, nil NNC is a fatal error we should catch
 // 3. Accidentally passing nil gives wrong behavior instead of an error
 
-// ✅ GOOD — validate inputs immediately, use explicit flags for behavior
-func ReconcileIPAMState(nnc *v1alpha.NodeNetworkConfig, skipReconcile bool) error {
-    if skipReconcile {
-        return nil
-    }
+// Register the reconciler only when needed. Reject missing input at runtime.
+func ReconcileIPAMState(nnc *v1alpha.NodeNetworkConfig) error {
     if nnc == nil {
         // this is now clearly an error, not a feature
         return fmt.Errorf("nnc must not be nil")
@@ -255,7 +243,7 @@ Passing a nil ref is not a sustainable strategy for configuring behavior. It's h
 
 ## The Decorator/Middleware Pattern
 
-When behavior varies by scenario, compose it at initialization instead of branching deep in the stack:
+Compose the cleanup operation before starting the watcher. Only the watcher needs to restart after a watch failure.
 
 ```go
 // ❌ BAD — scenario branching deep in the stack
@@ -266,14 +254,13 @@ func (w *Watcher) ReleaseIPs(ctx context.Context, req IPConfigsRequest) error {
     return w.client.ReleaseIPs(ctx, req)
 }
 
-// ✅ GOOD — compose behavior at initialization
-// In main:
-var releaseIPs ReleaseIPsFunc = cnsClient.ReleaseIPs
-if isStatelessCNIWindows(config) {
-    releaseIPs = withHNSCleanup(cnsClient) // decorator wraps the base
+// Choose once before the retry loop.
+var releaseIPs fsnotify.ReleaseIPsClient = client
+if needsEndpointCleanup {
+    releaseIPs = endpointmanager.WithPlatformReleaseIPsManager(client)
 }
-watcher := fsnotify.NewWatcher(releaseIPs)
-// Watcher has no knowledge of scenarios — zero changes to the fsnotify package
+// Each attempt creates a fresh watcher with the same dependency.
+watcher, err := fsnotify.New(releaseIPs, path, z)
 ```
 
 ## Hysteresis Beats Thrash
@@ -422,13 +409,13 @@ Before adding a parameter, helper, or branch:
 
 | Question | If yes... |
 | --- | --- |
-| Does this function need to know the scenario name? | Pass a behavioral bool/enum instead |
+| Does this function use a scenario to choose an operation? | Select the operation during construction and pass it in |
 | Does this function mutate a passed reference? | Return a value instead |
 | Is this validator mutating or defaulting while it checks? | Return `bool`/result/`error`; keep mutation in a separate step |
 | Can this batch mutation fail halfway through? | Preflight the whole batch first, then mutate |
 | Does this helper save code? | If not, inline it |
 | Does this constructor do anything? | If only `&Type{}`, delete it |
-| Is nil used to mean "skip"? | Use an explicit flag |
+| Is nil used to mean "skip"? | Omit the optional step during construction |
 | Does this low-level package import high-level config? | Pass only the needed values |
 | Can this reconcile decision flap around a threshold? | Add enter/exit thresholds or sticky/in-flight state |
 
@@ -436,13 +423,13 @@ Before adding a parameter, helper, or branch:
 
 | Mistake | Fix |
 | --- | --- |
-| `if config.ChannelMode == "SwiftV2"` in helper | Pass `processPrimaryIP bool` |
+| `if config.ChannelMode == "SwiftV2"` in a helper | Select the IP processing function when constructing the caller |
 | Mutating `*PodIpInfo` in-place via helper | Return `[]policy.Policy`, let caller assign |
 | `validateReleaseRequest(req *IPConfigsRequest)` fills in NC IDs or IPs while checking | Return `error`/result only; do defaulting or building separately |
 | `for _, ip := range ips { validateReleaseIP(ip); ReleaseIPs([]string{ip}) }` | Validate/build the full release plan first, then mutate |
 | `NewClient()` that just does `return &Client{}` | Use `&Client{}` directly |
 | Helper function larger than the inline code | Inline it |
-| `if nnc == nil { /* different behavior */ }` | Validate nil as error, use explicit flags |
+| `if nnc == nil { /* different behavior */ }` | Reject missing input. Register only the required operations. |
 | `cnsConfig.ManageEndpointState && runtime.GOOS == "windows"` deep in stack | Resolve in main, pass result |
 | `if freeIPs < targetFree { RequestIPs } else if freeIPs > targetFree { ReleaseIPs }` every reconcile | Use low/high watermarks and in-flight tracking |
 | Creating a whole wrapper package for one function | Inline or use anonymous func |
