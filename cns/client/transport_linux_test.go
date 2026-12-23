@@ -4,6 +4,8 @@ package client
 
 import (
 	"bufio"
+	"crypto/tls"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -15,8 +17,95 @@ import (
 	"time"
 
 	"github.com/Azure/azure-container-networking/cns"
+	"github.com/Azure/azure-container-networking/cns/ipamtls"
+	"github.com/Azure/azure-container-networking/internal/ipamtest"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestIPAMMTLSRoutes(t *testing.T) {
+	files, other := ipamtest.Certificates(t)
+	creds, err := ipamtls.Prepare(files, false)
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "mtls.sock")
+	var tcp, unix atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tcp.Add(1)
+		assert.Equal(t, cns.GetNetworkContainerByOrchestratorContext, r.URL.Path)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(server.Close)
+	client, err := NewWithIPAM(server.URL, path, creds.Client, time.Second)
+	require.NoError(t, err)
+	var listen net.ListenConfig
+	l, err := listen.Listen(t.Context(), "unix", path)
+	require.NoError(t, err)
+	var redirect atomic.Bool
+	s := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		unix.Add(1)
+		assert.NotNil(t, r.TLS)
+		if redirect.Load() {
+			http.Redirect(w, r, server.URL+"/redirect", http.StatusTemporaryRedirect)
+			return
+		}
+		_, _ = io.WriteString(w, `{}`)
+	})}
+	go func() { _ = s.Serve(tls.NewListener(l, creds.Server)) }()
+	t.Cleanup(func() { _ = s.Close() })
+	_, err = client.RequestIPs(t.Context(), cns.IPConfigsRequest{})
+	require.NoError(t, err)
+	require.NoError(t, client.ReleaseIPs(t.Context(), cns.IPConfigsRequest{}))
+	_, err = client.RequestIPAddress(t.Context(), cns.IPConfigRequest{})
+	require.NoError(t, err)
+	require.NoError(t, client.ReleaseIPAddress(t.Context(), cns.IPConfigRequest{}))
+	assert.EqualValues(t, 4, unix.Load())
+	redirect.Store(true)
+	require.Error(t, client.ReleaseIPs(t.Context(), cns.IPConfigsRequest{}))
+	assert.EqualValues(t, 5, unix.Load())
+
+	for _, tc := range []struct {
+		name, file, serverName string
+	}{
+		{"different client from same CA", other, files.ServerName},
+		{"wrong server name", files.TLSClientCertificatePath, "wrong.test"},
+		{"missing credential", filepath.Join(t.TempDir(), "missing"), files.ServerName},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := *creds.Client
+			cfg.ClientCertPath, cfg.ServerName = tc.file, tc.serverName
+			invalid, err := NewWithIPAM(server.URL, path, &cfg, time.Second)
+			require.NoError(t, err)
+			err = invalid.ReleaseIPs(t.Context(), cns.IPConfigsRequest{})
+			require.Error(t, err)
+			var deferred *ConnectionFailureErr
+			assert.False(t, errors.As(err, &deferred))
+		})
+	}
+	assert.EqualValues(t, 5, unix.Load())
+	assert.Zero(t, tcp.Load())
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+cns.GetNetworkContainerByOrchestratorContext, http.NoBody)
+	require.NoError(t, err)
+	resp, err := client.client.Do(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.EqualValues(t, 1, tcp.Load())
+}
+
+func TestIPAMMTLSDeferredDelete(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &ipamtls.ClientConfig{
+		ClientCertPath: filepath.Join(dir, "client.pem"), CAFilePath: filepath.Join(dir, "ca.pem"), ServerName: "ipam.test",
+	}
+	_, err := NewWithIPAM("", "", cfg, time.Second)
+	require.Error(t, err)
+	_, err = NewWithIPAM("", ipamtls.SocketPath, nil, time.Second)
+	require.Error(t, err)
+	client, err := NewWithIPAM("", filepath.Join(dir, "missing.sock"), cfg, time.Second)
+	require.NoError(t, err)
+	var deferred *ConnectionFailureErr
+	require.ErrorAs(t, client.ReleaseIPs(t.Context(), cns.IPConfigsRequest{}), &deferred)
+	require.ErrorAs(t, client.ReleaseIPAddress(t.Context(), cns.IPConfigRequest{}), &deferred)
+}
 
 func TestNewWithUnixSocketPrefersUnixSocket(t *testing.T) {
 	socketPath := filepath.Join(t.TempDir(), "cns.sock")

@@ -13,6 +13,7 @@ import (
 	"github.com/Azure/azure-container-networking/cns/common"
 	"github.com/Azure/azure-container-networking/cns/dockerclient"
 	"github.com/Azure/azure-container-networking/cns/imds"
+	"github.com/Azure/azure-container-networking/cns/ipamtls"
 	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/networkcontainers"
 	"github.com/Azure/azure-container-networking/cns/nodesubnet"
@@ -414,7 +415,11 @@ func (service *HTTPRestService) Start(config *common.ServiceConfig) error {
 	}
 
 	if config.IPAMSocket {
-		ipamServer, err := startIPAMServer(IPAMUnixSocketPath, service, config.ErrChan)
+		socketPath := IPAMUnixSocketPath
+		if config.IPAMTLS != nil {
+			socketPath = ipamtls.SocketPath
+		}
+		ipamServer, err := startIPAMServer(socketPath, service, config.ErrChan, config.IPAMTLS)
 		if err != nil {
 			return err
 		}

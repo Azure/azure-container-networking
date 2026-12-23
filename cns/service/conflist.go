@@ -30,9 +30,13 @@ const (
 	scenarioAzurecniChainedCilium cniConflistScenario = "azurecni-chained-cilium"
 )
 
-func newConflistGenerator(cnsconfig *configuration.CNSConfig, path, scenario string) (restserver.CNIConflistGenerator, error) {
+func conflistEnabled(configured bool) bool {
 	_, enabled := os.LookupEnv(envVarEnableCNIConflistGeneration)
-	if !cnsconfig.EnableCNIConflistGeneration && !enabled {
+	return configured || enabled
+}
+
+func newConflistGenerator(cnsconfig *configuration.CNSConfig, path, scenario string, endpoint ipamEndpoint) (restserver.CNIConflistGenerator, error) {
+	if !conflistEnabled(cnsconfig.EnableCNIConflistGeneration) {
 		return nil, nil
 	}
 	if path == "" {
@@ -45,20 +49,15 @@ func newConflistGenerator(cnsconfig *configuration.CNSConfig, path, scenario str
 	if scenario == "" {
 		scenario = cnsconfig.CNIConflistScenario
 	}
-	cnsSocketPath := ""
-	if cnsconfig.EnableIPAMUnixSocket {
-		cnsSocketPath = restserver.IPAMUnixSocketPath
-	}
-
 	switch cniConflistScenario(scenario) {
 	case scenarioOverlay, scenarioV4Overlay, scenarioDualStackOverlay:
-		return &cniconflist.OverlayGenerator{Writer: writer, CNSSocketPath: cnsSocketPath}, nil
+		return &cniconflist.OverlayGenerator{Writer: writer, CNSSocketPath: endpoint.path, CNSIPAMMTLS: endpoint.client}, nil
 	case scenarioCilium:
-		return &cniconflist.CiliumGenerator{Writer: writer, CNSSocketPath: cnsSocketPath}, nil
+		return &cniconflist.CiliumGenerator{Writer: writer, CNSSocketPath: endpoint.path, CNSIPAMMTLS: endpoint.client}, nil
 	case scenarioSWIFT:
-		return &cniconflist.SWIFTGenerator{Writer: writer, CNSSocketPath: cnsSocketPath}, nil
+		return &cniconflist.SWIFTGenerator{Writer: writer, CNSSocketPath: endpoint.path, CNSIPAMMTLS: endpoint.client}, nil
 	case scenarioAzurecniChainedCilium:
-		return &cniconflist.AzureCNIChainedCiliumGenerator{Writer: writer, CNSSocketPath: cnsSocketPath}, nil
+		return &cniconflist.AzureCNIChainedCiliumGenerator{Writer: writer, CNSSocketPath: endpoint.path, CNSIPAMMTLS: endpoint.client}, nil
 	default:
 		return nil, fmt.Errorf("%w: %s", errUnknownConflistScenario, scenario)
 	}

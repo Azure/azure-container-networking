@@ -1,6 +1,7 @@
 package restserver
 
 import (
+	"crypto/tls"
 	stderrors "errors"
 	"fmt"
 	"net"
@@ -20,12 +21,15 @@ type ipamServer struct {
 	listener net.Listener
 }
 
-func startIPAMServer(socketPath string, service *HTTPRestService, errChan chan<- error) (*ipamServer, error) {
+func startIPAMServer(socketPath string, service *HTTPRestService, errChan chan<- error, config *tls.Config) (*ipamServer, error) {
 	listener, err := listenIPAMSocket(socketPath)
 	if err != nil {
 		return nil, fmt.Errorf("starting CNS IPAM Unix listener: %w", err)
 	}
 
+	if config != nil {
+		listener = tls.NewListener(listener, config)
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc(cns.RequestIPConfig, NewIPAMHandler(service.RequestIPConfigHandler, "unix"))
 	mux.HandleFunc(cns.RequestIPConfigs, NewIPAMHandler(service.RequestIPConfigsHandler, "unix"))

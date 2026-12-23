@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/Azure/azure-container-networking/cns/ipamtls"
 	"github.com/Azure/azure-container-networking/network/policy"
 	cniTypes "github.com/containernetworking/cni/pkg/types"
 )
@@ -84,6 +85,8 @@ type NetworkConfig struct {
 	RuntimeConfig                 RuntimeConfig   `json:"runtimeConfig,omitempty"`
 	WindowsSettings               WindowsSettings `json:"windowsSettings,omitempty"`
 	AdditionalArgs                []KVPair        `json:"AdditionalArgs,omitempty"`
+	// CNSIPAMMTLS applies only to requests on the IPAM socket.
+	CNSIPAMMTLS *ipamtls.ClientConfig `json:"cnsIPAMMTLS,omitempty"`
 	// Env selects the runtime environment for environment-specific behavior
 	// (e.g. which Wire Server endpoint to use). Recognized values:
 	//   ""      - production (default)
