@@ -9,6 +9,10 @@
 # Queue contract: an open issue labeled $QUEUE_LABEL whose author is in $ALLOWED_AUTHORS. Copilot
 # branches from the base named in an optional body marker `<!-- copilot-base: release/vX.Y -->`
 # (default master). On success the label is removed, so each issue is assigned once.
+#
+# The issue title/body become Copilot's prompt and Copilot works as the authorizing maintainer, so
+# an issue is only accepted if its title and body were never edited, every $QUEUE_LABEL label event
+# came from the author, and the base is master or release/vX.Y.
 set -euo pipefail
 
 : "${REPO:?owner/name}" "${KV_NAME:?}" "${APP_CLIENT_ID:?}" "${DRY_RUN:=false}"
@@ -31,7 +35,13 @@ gh_api() { curl -fsS -H "Authorization: Bearer $token" -H "Accept: application/v
 user=$(gh_api https://api.github.com/user | jq -r .login)
 echo "assigning as $user"
 
-issues=$(gh_api "https://api.github.com/repos/$REPO/issues?state=open&labels=$QUEUE_LABEL&per_page=100")
+# Read every page before filtering, so skipped entries can never hide eligible issues.
+issues='[]'
+for page in $(seq 1 50); do
+  batch=$(gh_api "https://api.github.com/repos/$REPO/issues?state=open&labels=$QUEUE_LABEL&per_page=100&page=$page")
+  issues=$(jq -c --argjson b "$batch" '. + $b' <<<"$issues")
+  [ "$(jq length <<<"$batch")" -eq 100 ] || break
+done
 count=$(jq 'map(select(.pull_request == null)) | length' <<<"$issues")
 echo "$count issue(s) labeled $QUEUE_LABEL"
 
@@ -44,11 +54,29 @@ while IFS= read -r issue; do
     echo "skip #$n: author '$author' is not an automation account"
     continue
   fi
+  events=$(gh_api "https://api.github.com/repos/$REPO/issues/$n/events?per_page=100")
+  if jq -e --arg l "$QUEUE_LABEL" --arg a "$author" \
+      'any(.[]; (.event == "renamed") or (.event == "labeled" and .label.name == $l and .actor.login != $a))' \
+      <<<"$events" >/dev/null; then
+    echo "##vso[task.logissue type=warning]skip #$n: renamed or $QUEUE_LABEL applied by someone other than $author"
+    continue
+  fi
+  edited=$(gh_api -X POST https://api.github.com/graphql -d "$(jq -nc --arg o "${REPO%/*}" --arg r "${REPO#*/}" --argjson n "$n" \
+    '{query:"query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){lastEditedAt}}}",variables:{o:$o,r:$r,n:$n}}')" \
+    | jq -r 'if .data.repository.issue then (.data.repository.issue.lastEditedAt // "") else "lookup failed" end')
+  if [ -n "$edited" ]; then
+    echo "##vso[task.logissue type=warning]skip #$n: body was edited after creation ($edited)"
+    continue
+  fi
   if jq -e '.assignees | map(.login) | index("Copilot") or index("copilot-swe-agent[bot]")' <<<"$issue" >/dev/null; then
     echo "#$n already assigned to Copilot"
   else
     base=$(jq -r '.body // ""' <<<"$issue" | grep -oP '<!--\s*copilot-base:\s*\K[A-Za-z0-9._/-]+' | head -1 || true)
     base=${base:-master}
+    if ! [[ "$base" =~ ^(master|release/v[0-9]+\.[0-9]+)$ ]]; then
+      echo "##vso[task.logissue type=warning]skip #$n: base '$base' is not master or release/vX.Y"
+      continue
+    fi
     if [ "${DRY_RUN,,}" = true ]; then
       echo "dry-run: would assign Copilot to #$n (base $base)"
       continue

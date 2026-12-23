@@ -7,8 +7,9 @@
 # twice-daily runs keep it alive indefinitely; no PAT is involved. Bootstrap once with
 # authorize-app-user.sh. Device-flow tokens refresh without a client secret.
 #
-# Concurrent runs are safe: a run that loses the race gets an invalid-grant error, re-reads the
-# secret once (picking up the winner's rotated token) and retries.
+# Refreshing invalidates the previous access and refresh tokens, so runs must not overlap: the
+# service connection's Exclusive Lock check plus `lockBehavior: sequential` in pr-opener.yaml
+# serialize them. The single retry only covers transient failures.
 set -euo pipefail
 : "${KV_NAME:?}" "${APP_CLIENT_ID:?}"
 : "${KV_REFRESH_SECRET:=acn-automation-user-refresh-token}"

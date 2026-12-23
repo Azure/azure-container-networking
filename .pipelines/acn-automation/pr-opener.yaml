@@ -14,6 +14,9 @@
 # because GitHub rejects App installation tokens.
 
 pr: none
+# With the service connection's Exclusive Lock check, master runs take turns: refreshing the App
+# user token invalidates the previous one, so overlapping runs would break each other.
+lockBehavior: sequential
 trigger:
   branches:
     include:
