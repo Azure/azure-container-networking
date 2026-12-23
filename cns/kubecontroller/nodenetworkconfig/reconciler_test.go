@@ -19,13 +19,11 @@ import (
 
 type cnsClientState struct {
 	reqsByNCID map[string]*cns.CreateNetworkContainerRequest
-	nnc        *v1alpha.NodeNetworkConfig
 }
 
 type mockCNSClient struct {
 	state            cnsClientState
 	createOrUpdateNC func(*cns.CreateNetworkContainerRequest) cnstypes.ResponseCode
-	update           func(*v1alpha.NodeNetworkConfig) error
 }
 
 func (m *mockCNSClient) CreateOrUpdateNetworkContainersInternal(goals []restserver.NetworkContainerGoal) cnstypes.ResponseCode {
@@ -51,11 +49,6 @@ func (m *mockCNSClient) MustEnsureNoStaleNCs(validNCIDs []string) {
 	}
 }
 
-func (m *mockCNSClient) Update(nnc *v1alpha.NodeNetworkConfig) error {
-	m.state.nnc = nnc
-	return m.update(nnc)
-}
-
 type mockNCGetter struct {
 	get func(context.Context, types.NamespacedName) (*v1alpha.NodeNetworkConfig, error)
 }
@@ -73,6 +66,7 @@ func TestReconcile(t *testing.T) {
 		nodeIP             string
 		want               reconcile.Result
 		wantCNSClientState cnsClientState
+		wantNNC            *v1alpha.NodeNetworkConfig
 		wantErr            bool
 	}{
 		{
@@ -148,19 +142,37 @@ func TestReconcile(t *testing.T) {
 				createOrUpdateNC: func(*cns.CreateNetworkContainerRequest) cnstypes.ResponseCode {
 					return cnstypes.Success
 				},
-				update: func(*v1alpha.NodeNetworkConfig) error {
-					return nil
-				},
 			},
 			wantErr: false,
 			wantCNSClientState: cnsClientState{
 				reqsByNCID: map[string]*cns.CreateNetworkContainerRequest{validSwiftRequest.NetworkContainerid: validSwiftRequest},
-				nnc: &v1alpha.NodeNetworkConfig{
-					Status: validSwiftStatus,
-					Spec: v1alpha.NodeNetworkConfigSpec{
-						RequestedIPCount: 1,
-					},
+			},
+			wantNNC: &v1alpha.NodeNetworkConfig{
+				Status: validSwiftStatus,
+				Spec: v1alpha.NodeNetworkConfigSpec{
+					RequestedIPCount: 1,
 				},
+			},
+		},
+		{
+			name: "static NC does not send to nncSink",
+			ncGetter: mockNCGetter{
+				get: func(context.Context, types.NamespacedName) (*v1alpha.NodeNetworkConfig, error) {
+					return &v1alpha.NodeNetworkConfig{
+						Status: v1alpha.NodeNetworkConfigStatus{
+							NetworkContainers: []v1alpha.NetworkContainer{validOverlayNC},
+						},
+					}, nil
+				},
+			},
+			cnsClient: mockCNSClient{
+				createOrUpdateNC: func(*cns.CreateNetworkContainerRequest) cnstypes.ResponseCode {
+					return cnstypes.Success
+				},
+			},
+			wantErr: false,
+			wantCNSClientState: cnsClientState{
+				reqsByNCID: map[string]*cns.CreateNetworkContainerRequest{validOverlayRequest.NetworkContainerid: validOverlayRequest},
 			},
 		},
 		{
@@ -179,9 +191,6 @@ func TestReconcile(t *testing.T) {
 				createOrUpdateNC: func(*cns.CreateNetworkContainerRequest) cnstypes.ResponseCode {
 					return cnstypes.Success
 				},
-				update: func(*v1alpha.NodeNetworkConfig) error {
-					return nil
-				},
 			},
 			nodeIP:             "192.168.1.5", // nodeIP in above NNC status is 10.1.0.5
 			wantErr:            false,
@@ -196,18 +205,49 @@ func TestReconcile(t *testing.T) {
 		}
 
 		t.Run(tt.name, func(t *testing.T) {
-			r := NewReconciler(&tt.cnsClient, func(*v1alpha.NodeNetworkConfig) error { return nil }, &tt.cnsClient, tt.nodeIP, false, 0, false)
+			nncCh := make(chan v1alpha.NodeNetworkConfig, 1)
+			r := NewReconciler(&tt.cnsClient, func(*v1alpha.NodeNetworkConfig) error { return nil }, nncCh, tt.nodeIP, false, 0, false)
 			r.nnccli = &tt.ncGetter
 			got, err := r.Reconcile(context.Background(), tt.in)
 			if tt.wantErr {
 				require.Error(t, err)
+				assert.Empty(t, nncCh)
 				return
 			}
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
 			assert.Equal(t, tt.wantCNSClientState, tt.cnsClient.state)
+			if tt.wantNNC != nil {
+				require.Len(t, nncCh, 1)
+				gotNNC := <-nncCh
+				assert.Equal(t, *tt.wantNNC, gotNNC)
+			} else {
+				assert.Empty(t, nncCh)
+			}
 		})
 	}
+}
+
+func TestReconcileNNCSinkContextCanceled(t *testing.T) {
+	logger.InitLogger("", 0, 0, "") //nolint:staticcheck // legacy reconciler logger
+
+	cnsClient := mockCNSClient{
+		state:            cnsClientState{reqsByNCID: make(map[string]*cns.CreateNetworkContainerRequest)},
+		createOrUpdateNC: func(*cns.CreateNetworkContainerRequest) cnstypes.ResponseCode { return cnstypes.Success },
+	}
+	ncGetter := mockNCGetter{get: func(context.Context, types.NamespacedName) (*v1alpha.NodeNetworkConfig, error) {
+		return &v1alpha.NodeNetworkConfig{Status: validSwiftStatus}, nil
+	}}
+
+	unbufferedCh := make(chan v1alpha.NodeNetworkConfig)
+	r := NewReconciler(&cnsClient, nil, unbufferedCh, "", false, 0, false)
+	r.nnccli = &ncGetter
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := r.Reconcile(ctx, reconcile.Request{})
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestReconcileStaleNCs(t *testing.T) {
@@ -215,7 +255,6 @@ func TestReconcileStaleNCs(t *testing.T) {
 	cnsClient := mockCNSClient{
 		state:            cnsClientState{reqsByNCID: make(map[string]*cns.CreateNetworkContainerRequest)},
 		createOrUpdateNC: func(*cns.CreateNetworkContainerRequest) cnstypes.ResponseCode { return cnstypes.Success },
-		update:           func(*v1alpha.NodeNetworkConfig) error { return nil },
 	}
 
 	nodeIP := "10.0.0.10"
@@ -252,17 +291,20 @@ func TestReconcileStaleNCs(t *testing.T) {
 		return &nncLog[len(nncLog)-1], nil
 	}
 
-	r := NewReconciler(&cnsClient, func(*v1alpha.NodeNetworkConfig) error { return nil }, &cnsClient, nodeIP, false, 0, false)
+	nncCh := make(chan v1alpha.NodeNetworkConfig, 2)
+	r := NewReconciler(&cnsClient, func(*v1alpha.NodeNetworkConfig) error { return nil }, nncCh, nodeIP, false, 0, false)
 	r.nnccli = &mockNCGetter{get: nncIterator}
 
 	_, err := r.Reconcile(context.Background(), reconcile.Request{})
 	require.NoError(t, err)
+	require.Len(t, nncCh, 1)
 
 	assert.Contains(t, cnsClient.state.reqsByNCID, "nc1")
 	assert.Contains(t, cnsClient.state.reqsByNCID, "nc2")
 
 	_, err = r.Reconcile(context.Background(), reconcile.Request{})
 	require.NoError(t, err)
+	require.Len(t, nncCh, 2)
 
 	assert.NotContains(t, cnsClient.state.reqsByNCID, "nc1")
 	assert.NotContains(t, cnsClient.state.reqsByNCID, "nc2")
@@ -281,14 +323,13 @@ func TestReconcileInitializerRunsOnceOnSuccess(t *testing.T) {
 	cnsClient := mockCNSClient{
 		state:            cnsClientState{reqsByNCID: make(map[string]*cns.CreateNetworkContainerRequest)},
 		createOrUpdateNC: func(*cns.CreateNetworkContainerRequest) cnstypes.ResponseCode { return cnstypes.Success },
-		update:           func(*v1alpha.NodeNetworkConfig) error { return nil },
 	}
 
 	ncGetter := mockNCGetter{get: func(context.Context, types.NamespacedName) (*v1alpha.NodeNetworkConfig, error) {
 		return &v1alpha.NodeNetworkConfig{Status: validSwiftStatus}, nil
 	}}
 
-	r := NewReconciler(&cnsClient, initializer, &cnsClient, "", false, 0, false)
+	r := NewReconciler(&cnsClient, initializer, nil, "", false, 0, false)
 	r.nnccli = &ncGetter
 
 	_, err := r.Reconcile(context.Background(), reconcile.Request{})
@@ -318,14 +359,13 @@ func TestReconcileInitializerRetriesAfterFailure(t *testing.T) {
 			createCalls++
 			return cnstypes.Success
 		},
-		update: func(*v1alpha.NodeNetworkConfig) error { return nil },
 	}
 
 	ncGetter := mockNCGetter{get: func(context.Context, types.NamespacedName) (*v1alpha.NodeNetworkConfig, error) {
 		return &v1alpha.NodeNetworkConfig{Status: validSwiftStatus}, nil
 	}}
 
-	r := NewReconciler(&cnsClient, initializer, &cnsClient, "", false, 0, false)
+	r := NewReconciler(&cnsClient, initializer, nil, "", false, 0, false)
 	r.nnccli = &ncGetter
 
 	_, err := r.Reconcile(context.Background(), reconcile.Request{})
@@ -345,13 +385,13 @@ func TestReconcileNotifiesPrefixSink(t *testing.T) {
 	cnsClient := mockCNSClient{
 		state:            cnsClientState{reqsByNCID: make(map[string]*cns.CreateNetworkContainerRequest)},
 		createOrUpdateNC: func(*cns.CreateNetworkContainerRequest) cnstypes.ResponseCode { return cnstypes.Success },
-		update:           func(*v1alpha.NodeNetworkConfig) error { return nil },
 	}
 	nnc := v1alpha.NodeNetworkConfig{
 		Status: v1alpha.NodeNetworkConfigStatus{NetworkContainers: []v1alpha.NetworkContainer{validOverlayNC}},
 	}
 
-	r := NewReconciler(&cnsClient, func(*v1alpha.NodeNetworkConfig) error { return nil }, &cnsClient, "", false, 0, false)
+	nncCh := make(chan v1alpha.NodeNetworkConfig, 1)
+	r := NewReconciler(&cnsClient, func(*v1alpha.NodeNetworkConfig) error { return nil }, nncCh, "", false, 0, false)
 	r.nnccli = &mockNCGetter{get: func(context.Context, types.NamespacedName) (*v1alpha.NodeNetworkConfig, error) {
 		return &nnc, nil
 	}}
@@ -361,6 +401,7 @@ func TestReconcileNotifiesPrefixSink(t *testing.T) {
 	_, err := r.Reconcile(t.Context(), reconcile.Request{})
 	require.NoError(t, err)
 	assert.Equal(t, []string{overlayPrimaryIP}, got)
+	assert.Empty(t, nncCh)
 
 	started, err := r.Started(t.Context())
 	require.NoError(t, err)

@@ -27,10 +27,8 @@ data:
       "CNIConflistScenario": "cilium",
       "EnableAsyncPodDelete": true,
       "EnableCNIConflistGeneration": true,
-      "EnableIPAMv2": true,
       "EnableOverlayBlackholeRoutes": true,
       "EnableStateMigration": false,
-      "EnableSubnetScarcity": false,
       "InitializeFromCNI": false,
       "ManageEndpointState": true,
       "ProgramSNATIPTables": false

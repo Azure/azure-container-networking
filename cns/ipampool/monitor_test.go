@@ -2,672 +2,358 @@ package ipampool
 
 import (
 	"context"
-	"errors"
+	"maps"
+	"math/rand"
+	"net/netip"
+	"slices"
 	"testing"
-	"time"
 
 	"github.com/Azure/azure-container-networking/cns"
-	"github.com/Azure/azure-container-networking/cns/fakes"
+	"github.com/Azure/azure-container-networking/cns/types"
 	"github.com/Azure/azure-container-networking/crd/nodenetworkconfig/api/v1alpha"
+	"github.com/google/uuid"
+	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 )
 
-type fakeNodeNetworkConfigUpdater struct {
-	nnc *v1alpha.NodeNetworkConfig
+type ipStateStoreMock struct {
+	pendingReleaseIPConfigs map[string]cns.IPConfigurationStatus
+	err                     error
 }
 
-func (f *fakeNodeNetworkConfigUpdater) PatchSpec(_ context.Context, spec *v1alpha.NodeNetworkConfigSpec, _ string) (*v1alpha.NodeNetworkConfig, error) {
-	f.nnc.Spec = *spec
-	return f.nnc, nil
+func (m *ipStateStoreMock) GetPendingReleaseIPConfigs() []cns.IPConfigurationStatus {
+	return slices.Collect(maps.Values(m.pendingReleaseIPConfigs))
 }
 
-type fakeNodeNetworkConfigUpdaterFunc func(context.Context, *v1alpha.NodeNetworkConfigSpec, string) (*v1alpha.NodeNetworkConfig, error)
-
-func (f fakeNodeNetworkConfigUpdaterFunc) PatchSpec(ctx context.Context, spec *v1alpha.NodeNetworkConfigSpec, owner string) (*v1alpha.NodeNetworkConfig, error) {
-	return f(ctx, spec, owner)
-}
-
-type directUpdatePoolMonitor struct {
-	m *Monitor
-	cns.IPAMPoolMonitor
-}
-
-func (d *directUpdatePoolMonitor) Update(nnc *v1alpha.NodeNetworkConfig) error {
-	scaler := nnc.Status.Scaler
-	d.m.spec = nnc.Spec
-	d.m.metastate.minFreeCount, d.m.metastate.maxFreeCount = CalculateMinFreeIPs(scaler), CalculateMaxFreeIPs(scaler)
-	return nil
-}
-
-type testState struct {
-	allocated               int64
-	assigned                int
-	batch                   int64
-	exhausted               bool
-	max                     int64
-	pendingRelease          int64
-	releaseThresholdPercent int64
-	requestThresholdPercent int64
-	totalIPs                int64
-}
-
-func initFakes(state testState, nnccli nodeNetworkConfigSpecUpdater) (*fakes.HTTPServiceFake, *fakes.RequestControllerFake, *Monitor) {
-
-	scalarUnits := v1alpha.Scaler{
-		BatchSize:               state.batch,
-		RequestThresholdPercent: state.requestThresholdPercent,
-		ReleaseThresholdPercent: state.releaseThresholdPercent,
-		MaxIPCount:              state.max,
+func (m *ipStateStoreMock) MarkNIPsPendingRelease(n int) (map[string]cns.IPConfigurationStatus, error) {
+	if m.err != nil {
+		return nil, m.err
 	}
-	subnetaddresspace := "10.0.0.0/8"
-
-	if state.totalIPs == 0 {
-		state.totalIPs = state.allocated
-	}
-	fakecns := fakes.NewHTTPServiceFake()
-	fakerc := fakes.NewRequestControllerFake(fakecns, scalarUnits, subnetaddresspace, state.totalIPs)
-	if nnccli == nil {
-		nnccli = &fakeNodeNetworkConfigUpdater{fakerc.NNC}
-	}
-
-	poolmonitor := NewMonitor(fakecns, nnccli, nil, &Options{RefreshDelay: 100 * time.Second})
-	poolmonitor.metastate = metaState{
-		batch:     state.batch,
-		max:       state.max,
-		exhausted: state.exhausted,
-	}
-	fakecns.PoolMonitor = &directUpdatePoolMonitor{m: poolmonitor}
-	if err := fakecns.SetNumberOfAssignedIPs(state.assigned); err != nil {
-		zap.S().Infof("%s", err)
-	}
-	if _, err := fakecns.MarkIPAsPendingRelease(int(state.pendingRelease)); err != nil {
-		zap.S().Infof("%s", err)
-	}
-
-	return fakecns, fakerc, poolmonitor
+	newPendingRelease := pendingReleaseGenerator(n)
+	maps.Copy(newPendingRelease, m.pendingReleaseIPConfigs)
+	m.pendingReleaseIPConfigs = newPendingRelease
+	return m.pendingReleaseIPConfigs, nil
 }
 
-func TestPoolSizeIncrease(t *testing.T) {
+// pendingReleaseGenerator generates a variable number of random pendingRelease IPConfigs.
+func pendingReleaseGenerator(n int) map[string]cns.IPConfigurationStatus {
+	m := make(map[string]cns.IPConfigurationStatus, n)
+	ip := netip.MustParseAddr("10.0.0.0")
+	for i := 0; i < n; i++ {
+		id := uuid.New().String()
+		ip = ip.Next()
+		status := cns.IPConfigurationStatus{
+			ID:        id,
+			IPAddress: ip.String(),
+		}
+		status.SetState(types.PendingRelease)
+		m[id] = status
+	}
+	return m
+}
+
+func TestPendingReleaseIPConfigsGenerator(t *testing.T) {
+	t.Parallel()
+	n := rand.Intn(100) //nolint:gosec // test
+	m := pendingReleaseGenerator(n)
+	assert.Len(t, m, n, "pendingReleaseGenerator made the wrong quantity")
+	for k, v := range m {
+		_, err := uuid.Parse(v.ID)
+		require.NoError(t, err, "pendingReleaseGenerator made a bad UUID")
+		assert.Equal(t, k, v.ID, "pendingReleaseGenerator stored using the wrong key ")
+		_, err = netip.ParseAddr(v.IPAddress)
+		require.NoError(t, err, "pendingReleaseGenerator made a bad IP")
+		assert.Equal(t, types.PendingRelease, v.GetState(), "pendingReleaseGenerator set the wrong State")
+	}
+}
+
+func TestBuildNNCSpec(t *testing.T) {
 	tests := []struct {
-		name string
-		in   testState
-		want int64
+		name                    string
+		pendingReleaseIPConfigs map[string]cns.IPConfigurationStatus
+		request                 int64
 	}{
 		{
-			name: "typ",
-			in: testState{
-				allocated:               10,
-				assigned:                8,
-				batch:                   10,
-				max:                     30,
-				releaseThresholdPercent: 150,
-				requestThresholdPercent: 50,
-			},
-			want: 20,
+			name:    "without no pending release",
+			request: 16,
 		},
 		{
-			name: "odd batch",
-			in: testState{
-				allocated:               10,
-				assigned:                10,
-				batch:                   3,
-				max:                     30,
-				releaseThresholdPercent: 150,
-				requestThresholdPercent: 50,
-			},
-			want: 12,
-		},
-		{
-			name: "subnet exhausted",
-			in: testState{
-				allocated:               10,
-				assigned:                8,
-				batch:                   10,
-				exhausted:               true,
-				max:                     30,
-				releaseThresholdPercent: 150,
-				requestThresholdPercent: 50,
-			},
-			want: 9,
-		},
-	}
-
-	for _, tt := range tests {
-		tt := tt
-		t.Run(tt.name, func(t *testing.T) {
-			fakecns, fakerc, poolmonitor := initFakes(tt.in, nil)
-			assert.NoError(t, fakerc.Reconcile(true))
-
-			// When poolmonitor reconcile is called, trigger increase and cache goal state
-			assert.NoError(t, poolmonitor.reconcile(context.Background()))
-
-			// ensure pool monitor has reached quorum with cns
-			assert.Equal(t, tt.want, poolmonitor.spec.RequestedIPCount)
-
-			// request controller reconciles, carves new IPs from the test subnet and adds to CNS state
-			assert.NoError(t, fakerc.Reconcile(true))
-
-			// when poolmonitor reconciles again here, the IP count will be within the thresholds
-			// so no CRD update and nothing pending
-			assert.NoError(t, poolmonitor.reconcile(context.Background()))
-
-			// ensure pool monitor has reached quorum with cns
-			assert.Equal(t, tt.want, poolmonitor.spec.RequestedIPCount)
-
-			// make sure IPConfig state size reflects the new pool size
-			assert.Len(t, fakecns.GetPodIPConfigState(), int(tt.want))
-		})
-	}
-}
-
-func TestPoolIncreaseDoesntChangeWhenIncreaseIsAlreadyInProgress(t *testing.T) {
-	initState := testState{
-		batch:                   10,
-		assigned:                8,
-		allocated:               10,
-		requestThresholdPercent: 30,
-		releaseThresholdPercent: 150,
-		max:                     30,
-	}
-
-	fakecns, fakerc, poolmonitor := initFakes(initState, nil)
-	assert.NoError(t, fakerc.Reconcile(true))
-
-	// When poolmonitor reconcile is called, trigger increase and cache goal state
-	assert.NoError(t, poolmonitor.reconcile(context.Background()))
-
-	// increase number of allocated IPs in CNS, within allocatable size but still inside trigger threshold
-	assert.NoError(t, fakecns.SetNumberOfAssignedIPs(9))
-
-	// poolmonitor reconciles, but doesn't actually update the CRD, because there is already a pending update
-	assert.NoError(t, poolmonitor.reconcile(context.Background()))
-
-	// ensure pool monitor has reached quorum with cns
-	assert.Equal(t, initState.allocated+(1*initState.batch), poolmonitor.spec.RequestedIPCount)
-
-	// request controller reconciles, carves new IPs from the test subnet and adds to CNS state
-	assert.NoError(t, fakerc.Reconcile(true))
-
-	// when poolmonitor reconciles again here, the IP count will be within the thresholds
-	// so no CRD update and nothing pending
-	assert.NoError(t, poolmonitor.reconcile(context.Background()))
-
-	// make sure IPConfig state size reflects the new pool size
-	assert.Len(t, fakecns.GetPodIPConfigState(), int(initState.allocated+(1*initState.batch)))
-
-	// ensure pool monitor has reached quorum with cns
-	assert.Equal(t, initState.allocated+(1*initState.batch), poolmonitor.spec.RequestedIPCount)
-}
-
-func TestPoolSizeIncreaseIdempotency(t *testing.T) {
-	initState := testState{
-		batch:                   10,
-		assigned:                8,
-		allocated:               10,
-		requestThresholdPercent: 30,
-		releaseThresholdPercent: 150,
-		max:                     30,
-	}
-
-	_, fakerc, poolmonitor := initFakes(initState, nil)
-	assert.NoError(t, fakerc.Reconcile(true))
-
-	// When poolmonitor reconcile is called, trigger increase and cache goal state
-	assert.NoError(t, poolmonitor.reconcile(context.Background()))
-
-	// ensure pool monitor has increased batch size
-	assert.Equal(t, initState.allocated+(1*initState.batch), poolmonitor.spec.RequestedIPCount)
-
-	// reconcile pool monitor a second time, then verify requested ip count is still the same
-	assert.NoError(t, poolmonitor.reconcile(context.Background()))
-
-	// ensure pool monitor requested pool size is unchanged as request controller hasn't reconciled yet
-	assert.Equal(t, initState.allocated+(1*initState.batch), poolmonitor.spec.RequestedIPCount)
-}
-
-func TestPoolIncreasePastNodeLimit(t *testing.T) {
-	initState := testState{
-		batch:                   16,
-		assigned:                9,
-		allocated:               16,
-		requestThresholdPercent: 50,
-		releaseThresholdPercent: 150,
-		max:                     30,
-	}
-
-	_, fakerc, poolmonitor := initFakes(initState, nil)
-	assert.NoError(t, fakerc.Reconcile(true))
-
-	// When poolmonitor reconcile is called, trigger increase and cache goal state
-	assert.NoError(t, poolmonitor.reconcile(context.Background()))
-
-	// ensure pool monitor has only requested the max pod ip count
-	assert.Equal(t, initState.max, poolmonitor.spec.RequestedIPCount)
-}
-
-func TestPoolIncreaseBatchSizeGreaterThanMaxPodIPCount(t *testing.T) {
-	initState := testState{
-		batch:                   50,
-		assigned:                16,
-		allocated:               16,
-		requestThresholdPercent: 50,
-		releaseThresholdPercent: 150,
-		max:                     30,
-	}
-
-	_, fakerc, poolmonitor := initFakes(initState, nil)
-	assert.NoError(t, fakerc.Reconcile(true))
-
-	// When poolmonitor reconcile is called, trigger increase and cache goal state
-	assert.NoError(t, poolmonitor.reconcile(context.Background()))
-
-	// ensure pool monitor has only requested the max pod ip count
-	assert.Equal(t, initState.max, poolmonitor.spec.RequestedIPCount)
-}
-
-func TestIncreaseWithPendingRelease(t *testing.T) {
-	initState := testState{
-		batch:                   16,
-		assigned:                16,
-		allocated:               32,
-		requestThresholdPercent: 50,
-		releaseThresholdPercent: 150,
-		max:                     250,
-		pendingRelease:          16,
-	}
-	_, rc, mon := initFakes(initState, nil)
-	assert.NoError(t, rc.Reconcile(true))
-	assert.NoError(t, mon.reconcile(context.Background()))
-	assert.Equal(t, int64(32), mon.spec.RequestedIPCount)
-	assert.Len(t, mon.spec.IPsNotInUse, 16)
-	assert.NoError(t, rc.Reconcile(true))
-	assert.NoError(t, mon.reconcile(context.Background()))
-	assert.Equal(t, int64(32), mon.spec.RequestedIPCount)
-	assert.Empty(t, mon.spec.IPsNotInUse)
-}
-
-func TestPoolDecrease(t *testing.T) {
-	tests := []struct {
-		name           string
-		in             testState
-		targetAssigned int
-		want           int64
-		wantReleased   int
-	}{
-		{
-			name: "typ",
-			in: testState{
-				allocated:               20,
-				assigned:                15,
-				batch:                   10,
-				max:                     30,
-				releaseThresholdPercent: 150,
-				requestThresholdPercent: 50,
-			},
-			targetAssigned: 5,
-			want:           10,
-			wantReleased:   10,
-		},
-		{
-			name: "odd batch",
-			in: testState{
-				allocated:               21,
-				assigned:                19,
-				batch:                   3,
-				max:                     30,
-				releaseThresholdPercent: 150,
-				requestThresholdPercent: 50,
-			},
-			targetAssigned: 15,
-			want:           18,
-			wantReleased:   3,
-		},
-		{
-			name: "exhausted",
-			in: testState{
-				allocated:               20,
-				assigned:                15,
-				batch:                   10,
-				exhausted:               true,
-				max:                     30,
-				releaseThresholdPercent: 150,
-				requestThresholdPercent: 50,
-			},
-			targetAssigned: 15,
-			want:           16,
-			wantReleased:   4,
+			name:                    "with pending release",
+			pendingReleaseIPConfigs: pendingReleaseGenerator(16),
+			request:                 16,
 		},
 	}
 	for _, tt := range tests {
 		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
-			fakecns, fakerc, poolmonitor := initFakes(tt.in, nil)
-			assert.NoError(t, fakerc.Reconcile(true))
-
-			// Decrease the number of allocated IPs down to target. This may trigger a scale down.
-			assert.NoError(t, fakecns.SetNumberOfAssignedIPs(tt.targetAssigned))
-
-			assert.Eventually(t, func() bool {
-				_ = poolmonitor.reconcile(context.Background())
-				return tt.want == poolmonitor.spec.RequestedIPCount
-			}, time.Second, 1*time.Millisecond)
-
-			// verify that the adjusted spec is smaller than the initial pool size
-			assert.Less(t, poolmonitor.spec.RequestedIPCount, tt.in.allocated)
-
-			// verify that we have released the expected amount
-			assert.Len(t, poolmonitor.spec.IPsNotInUse, tt.wantReleased)
-
-			// reconcile the fake request controller
-			assert.NoError(t, fakerc.Reconcile(true))
-
-			// make sure IPConfig state size reflects the new pool size
-			assert.Len(t, fakecns.GetPodIPConfigState(), int(tt.want))
-
-			// CNS won't actually clean up the IPsNotInUse until it changes the spec for some other reason (i.e. scale up)
-			// so instead we should just verify that the CNS state has no more PendingReleaseIPConfigs,
-			// and that they were cleaned up.
-			assert.Empty(t, fakecns.GetPendingReleaseIPConfigs())
+			t.Parallel()
+			pm := &Monitor{
+				store: &ipStateStoreMock{
+					pendingReleaseIPConfigs: tt.pendingReleaseIPConfigs,
+				},
+			}
+			spec := pm.buildNNCSpec(tt.request)
+			assert.Equal(t, tt.request, spec.RequestedIPCount)
+			assert.Len(t, spec.IPsNotInUse, len(tt.pendingReleaseIPConfigs))
+			assert.ElementsMatch(t, slices.Collect(maps.Keys(tt.pendingReleaseIPConfigs)), spec.IPsNotInUse)
 		})
 	}
 }
 
-func TestPoolSizeDecreaseWhenDecreaseHasAlreadyBeenRequested(t *testing.T) {
-	initState := testState{
-		batch:                   10,
-		assigned:                5,
-		allocated:               20,
-		requestThresholdPercent: 30,
-		releaseThresholdPercent: 100,
-		max:                     30,
-	}
-
-	fakecns, fakerc, poolmonitor := initFakes(initState, nil)
-	assert.NoError(t, fakerc.Reconcile(true))
-
-	// Pool monitor does nothing, as the current number of IPs falls in the threshold
-	assert.NoError(t, poolmonitor.reconcile(context.Background()))
-
-	// Ensure the size of the requested spec is still the same
-	assert.Len(t, poolmonitor.spec.IPsNotInUse, int(initState.allocated-initState.batch))
-
-	// Ensure the request ipcount is now one batch size smaller than the initial IP count
-	assert.Equal(t, initState.allocated-initState.batch, poolmonitor.spec.RequestedIPCount)
-
-	// Update pods with IP count, ensure pool monitor stays the same until request controller reconciles
-	assert.NoError(t, fakecns.SetNumberOfAssignedIPs(6))
-
-	// Ensure the size of the requested spec is still the same
-	assert.Len(t, poolmonitor.spec.IPsNotInUse, int(initState.allocated-initState.batch))
-
-	// Ensure the request ipcount is now one batch size smaller than the initial IP count
-	assert.Equal(t, initState.allocated-initState.batch, poolmonitor.spec.RequestedIPCount)
-
-	assert.NoError(t, fakerc.Reconcile(true))
-
-	assert.NoError(t, poolmonitor.reconcile(context.Background()))
-
-	// Ensure the spec doesn't have any IPsNotInUse after request controller has reconciled
-	assert.Empty(t, poolmonitor.spec.IPsNotInUse)
+type nncClientMock struct {
+	req v1alpha.NodeNetworkConfigSpec
+	err error
 }
 
-func TestDecreaseAndIncreaseToSameCount(t *testing.T) {
-	initState := testState{
-		batch:                   10,
-		assigned:                7,
-		allocated:               10,
-		requestThresholdPercent: 50,
-		releaseThresholdPercent: 150,
-		max:                     30,
+func (m *nncClientMock) PatchSpec(_ context.Context, spec *v1alpha.NodeNetworkConfigSpec, _ string) (*v1alpha.NodeNetworkConfig, error) {
+	if m.err != nil {
+		return nil, m.err
 	}
-
-	fakecns, fakerc, poolmonitor := initFakes(initState, nil)
-	assert.NoError(t, fakerc.Reconcile(true))
-	assert.NoError(t, poolmonitor.reconcile(context.Background()))
-	assert.EqualValues(t, 20, poolmonitor.spec.RequestedIPCount)
-	assert.Empty(t, poolmonitor.spec.IPsNotInUse)
-
-	// Update the IPConfig state
-	assert.NoError(t, fakerc.Reconcile(true))
-
-	// Release all IPs
-	assert.NoError(t, fakecns.SetNumberOfAssignedIPs(0))
-	assert.NoError(t, poolmonitor.reconcile(context.Background()))
-	assert.EqualValues(t, 10, poolmonitor.spec.RequestedIPCount)
-	assert.Len(t, poolmonitor.spec.IPsNotInUse, 10)
-
-	// Increase it back to 20
-	// initial pool count is 10, set 5 of them to be allocated
-	assert.NoError(t, fakecns.SetNumberOfAssignedIPs(7))
-	assert.NoError(t, poolmonitor.reconcile(context.Background()))
-	assert.EqualValues(t, 20, poolmonitor.spec.RequestedIPCount)
-	assert.Len(t, poolmonitor.spec.IPsNotInUse, 10)
-
-	// Update the IPConfig count and dont remove the pending IPs
-	assert.NoError(t, fakerc.Reconcile(false))
-	assert.NoError(t, poolmonitor.reconcile(context.Background()))
-	assert.EqualValues(t, 20, poolmonitor.spec.RequestedIPCount)
-	assert.Len(t, poolmonitor.spec.IPsNotInUse, 10)
-
-	assert.NoError(t, fakerc.Reconcile(true))
-	assert.NoError(t, poolmonitor.reconcile(context.Background()))
-	assert.NoError(t, poolmonitor.reconcile(context.Background()))
-	assert.EqualValues(t, 20, poolmonitor.spec.RequestedIPCount)
-	assert.Empty(t, poolmonitor.spec.IPsNotInUse)
+	m.req = *spec
+	return nil, nil
 }
 
-func TestPoolSizeDecreaseToReallyLow(t *testing.T) {
-	initState := testState{
-		batch:                   10,
-		assigned:                23,
-		allocated:               30,
-		requestThresholdPercent: 30,
-		releaseThresholdPercent: 100,
-		max:                     30,
-	}
-
-	fakecns, fakerc, poolmonitor := initFakes(initState, nil)
-	assert.NoError(t, fakerc.Reconcile(true))
-
-	// Pool monitor does nothing, as the current number of IPs falls in the threshold
-	assert.NoError(t, poolmonitor.reconcile(context.Background()))
-
-	// Now Drop the Assigned count to really low, say 3. This should trigger release in 2 batches
-	assert.NoError(t, fakecns.SetNumberOfAssignedIPs(3))
-
-	// Pool monitor does nothing, as the current number of IPs falls in the threshold
-	assert.NoError(t, poolmonitor.reconcile(context.Background()))
-
-	// Ensure the size of the requested spec is still the same
-	assert.Len(t, poolmonitor.spec.IPsNotInUse, int(initState.batch))
-
-	// Ensure the request ipcount is now one batch size smaller than the initial IP count
-	assert.Equal(t, initState.allocated-initState.batch, poolmonitor.spec.RequestedIPCount)
-
-	// Reconcile again, it should release the second batch
-	assert.NoError(t, poolmonitor.reconcile(context.Background()))
-
-	// Ensure the size of the requested spec is still the same
-	assert.Len(t, poolmonitor.spec.IPsNotInUse, int(initState.batch*2))
-
-	// Ensure the request ipcount is now one batch size smaller than the initial IP count
-	assert.Equal(t, initState.allocated-(initState.batch*2), poolmonitor.spec.RequestedIPCount)
-
-	assert.NoError(t, fakerc.Reconcile(true))
-	assert.NoError(t, poolmonitor.reconcile(context.Background()))
-	assert.Empty(t, poolmonitor.spec.IPsNotInUse)
-}
-
-func TestDecreaseAfterNodeLimitReached(t *testing.T) {
-	initState := testState{
-		batch:                   16,
-		assigned:                20,
-		allocated:               30,
-		requestThresholdPercent: 50,
-		releaseThresholdPercent: 150,
-		max:                     30,
-	}
-	fakecns, fakerc, poolmonitor := initFakes(initState, nil)
-	assert.NoError(t, fakerc.Reconcile(true))
-
-	assert.NoError(t, poolmonitor.reconcile(context.Background()))
-
-	// Trigger a batch release
-	assert.NoError(t, fakecns.SetNumberOfAssignedIPs(5))
-	assert.NoError(t, poolmonitor.reconcile(context.Background()))
-
-	// Ensure poolmonitor asked for a multiple of batch size
-	assert.EqualValues(t, 16, poolmonitor.spec.RequestedIPCount)
-	assert.Len(t, poolmonitor.spec.IPsNotInUse, int(initState.max%initState.batch))
-}
-
-func TestDecreaseWithPendingRelease(t *testing.T) {
-	initState := testState{
-		batch:                   16,
-		assigned:                46,
-		allocated:               64,
-		pendingRelease:          8,
-		requestThresholdPercent: 50,
-		releaseThresholdPercent: 150,
-		totalIPs:                64,
-		max:                     250,
-	}
-	fakecns, fakerc, poolmonitor := initFakes(initState, nil)
-	fakerc.NNC.Spec.RequestedIPCount = 48
-	assert.NoError(t, fakerc.Reconcile(true))
-
-	assert.NoError(t, poolmonitor.reconcile(context.Background()))
-
-	// reallocate some IPs
-	assert.NoError(t, fakecns.SetNumberOfAssignedIPs(40))
-	assert.NoError(t, poolmonitor.reconcile(context.Background()))
-
-	// Ensure poolmonitor asked for a multiple of batch size
-	assert.EqualValues(t, 64, poolmonitor.spec.RequestedIPCount)
-	assert.Len(t, poolmonitor.spec.IPsNotInUse, int(initState.pendingRelease))
-
-	// trigger a batch release
-	assert.NoError(t, fakecns.SetNumberOfAssignedIPs(30))
-	assert.NoError(t, poolmonitor.reconcile(context.Background()))
-
-	// Ensure poolmonitor asked for a multiple of batch size
-	assert.EqualValues(t, 48, poolmonitor.spec.RequestedIPCount)
-	assert.Len(t, poolmonitor.spec.IPsNotInUse, int(initState.batch)+int(initState.pendingRelease))
-}
-
-func TestDecreaseWithAPIServerFailure(t *testing.T) {
-	initState := testState{
-		batch:                   16,
-		assigned:                46,
-		allocated:               64,
-		pendingRelease:          0,
-		requestThresholdPercent: 50,
-		releaseThresholdPercent: 150,
-		totalIPs:                64,
-		max:                     250,
-	}
-	var errNNCCLi fakeNodeNetworkConfigUpdaterFunc = func(context.Context, *v1alpha.NodeNetworkConfigSpec, string) (*v1alpha.NodeNetworkConfig, error) {
-		return nil, errors.New("fake APIServer failure") //nolint:goerr113 // this is a fake error
-	}
-
-	fakecns, fakerc, poolmonitor := initFakes(initState, errNNCCLi)
-	fakerc.NNC.Spec.RequestedIPCount = initState.totalIPs
-	assert.NoError(t, fakerc.Reconcile(true))
-
-	assert.NoError(t, poolmonitor.reconcile(context.Background()))
-
-	// release some IPs
-	assert.NoError(t, fakecns.SetNumberOfAssignedIPs(40))
-	// check that the pool monitor panics if it is not able to publish the updated NNC
-	assert.Panics(t, func() {
-		_ = poolmonitor.reconcile(context.Background())
-	})
-}
-
-func TestPoolDecreaseBatchSizeGreaterThanMaxPodIPCount(t *testing.T) {
-	initState := testState{
-		batch:                   31,
-		assigned:                30,
-		allocated:               30,
-		requestThresholdPercent: 50,
-		releaseThresholdPercent: 150,
-		max:                     30,
-	}
-
-	fakecns, fakerc, poolmonitor := initFakes(initState, nil)
-	assert.NoError(t, fakerc.Reconcile(true))
-
-	// When poolmonitor reconcile is called, trigger increase and cache goal state
-	assert.NoError(t, poolmonitor.reconcile(context.Background()))
-
-	// Trigger a batch release
-	assert.NoError(t, fakecns.SetNumberOfAssignedIPs(1))
-	assert.NoError(t, poolmonitor.reconcile(context.Background()))
-	assert.EqualValues(t, initState.max, poolmonitor.spec.RequestedIPCount)
-}
-
-func TestCalculateIPs(t *testing.T) {
+func TestReconcile(t *testing.T) {
 	tests := []struct {
-		name        string
-		in          v1alpha.Scaler
-		wantMinFree int64
-		wantMaxFree int64
+		name               string
+		demand             int64
+		request            int64
+		scaler             scaler
+		nnccli             nncClientMock
+		store              ipStateStoreMock
+		wantRequest        int64
+		wantPendingRelease int
+		wantErr            bool
 	}{
+		// no-op case
 		{
-			name: "normal",
-			in: v1alpha.Scaler{
-				BatchSize:               16,
-				RequestThresholdPercent: 50,
-				ReleaseThresholdPercent: 150,
-				MaxIPCount:              250,
+			name:    "no delta",
+			demand:  5,
+			request: 16,
+			scaler: scaler{
+				batch:  16,
+				buffer: .5,
+				max:    250,
 			},
-			wantMinFree: 8,
-			wantMaxFree: 24,
+			nnccli: nncClientMock{
+				req: v1alpha.NodeNetworkConfigSpec{
+					RequestedIPCount: 16,
+				},
+			},
+			store:       ipStateStoreMock{},
+			wantRequest: 16,
+		},
+		// fail to mark IPs pending release
+		{
+			name:    "fail to release",
+			demand:  6,
+			request: 32,
+			scaler: scaler{
+				batch:  16,
+				buffer: .5,
+				max:    250,
+			},
+			nnccli: nncClientMock{
+				req: v1alpha.NodeNetworkConfigSpec{
+					RequestedIPCount: 32,
+				},
+			},
+			store: ipStateStoreMock{
+				err: errors.Errorf("failed to mark IPs pending release"),
+			},
+			wantRequest: 32,
+			wantErr:     true,
+		},
+		// fail to Patch NNC Spec
+		{
+			name:    "fail to patch",
+			demand:  20,
+			request: 16,
+			scaler: scaler{
+				batch:  16,
+				buffer: .5,
+				max:    250,
+			},
+			nnccli: nncClientMock{
+				req: v1alpha.NodeNetworkConfigSpec{
+					RequestedIPCount: 16,
+				},
+				err: errors.Errorf("failed to patch NNC Spec"),
+			},
+			store:       ipStateStoreMock{},
+			wantRequest: 16,
+			wantErr:     true,
+		},
+		// normal scale ups with no pending release
+		{
+			name:    "single scale up",
+			demand:  15,
+			request: 16,
+			scaler: scaler{
+				batch:  16,
+				buffer: .5,
+				max:    250,
+			},
+			nnccli:      nncClientMock{},
+			store:       ipStateStoreMock{},
+			wantRequest: 32,
 		},
 		{
-			name: "200%",
-			in: v1alpha.Scaler{
-				BatchSize:               16,
-				RequestThresholdPercent: 100,
-				ReleaseThresholdPercent: 200,
-				MaxIPCount:              250,
+			name:    "big scale up",
+			demand:  75,
+			request: 16,
+			scaler: scaler{
+				batch:  16,
+				buffer: .5,
+				max:    250,
 			},
-			wantMinFree: 16,
-			wantMaxFree: 32,
+			nnccli:      nncClientMock{},
+			store:       ipStateStoreMock{},
+			wantRequest: 96,
 		},
 		{
-			name: "odd batch",
-			in: v1alpha.Scaler{
-				BatchSize:               3,
-				RequestThresholdPercent: 50,
-				ReleaseThresholdPercent: 150,
-				MaxIPCount:              250,
+			name:    "capped scale up",
+			demand:  300,
+			request: 16,
+			scaler: scaler{
+				batch:  16,
+				buffer: .5,
+				max:    250,
 			},
-			wantMinFree: 2,
-			wantMaxFree: 5,
+			nnccli:      nncClientMock{},
+			store:       ipStateStoreMock{},
+			wantRequest: 250,
+		},
+		// normal scale down with no previously pending release
+		{
+			name:    "single scale down",
+			demand:  5,
+			request: 32,
+			scaler: scaler{
+				batch:  16,
+				buffer: .5,
+				max:    250,
+			},
+			nnccli:             nncClientMock{},
+			store:              ipStateStoreMock{},
+			wantRequest:        16,
+			wantPendingRelease: 16,
 		},
 		{
-			name: "starvation",
-			in: v1alpha.Scaler{
-				BatchSize:               1,
-				RequestThresholdPercent: 50,
-				ReleaseThresholdPercent: 150,
-				MaxIPCount:              250,
+			name:    "big scale down",
+			demand:  5,
+			request: 128,
+			scaler: scaler{
+				batch:  16,
+				buffer: .5,
+				max:    250,
 			},
-			wantMinFree: 1,
-			wantMaxFree: 2,
+			nnccli:             nncClientMock{},
+			store:              ipStateStoreMock{},
+			wantRequest:        16,
+			wantPendingRelease: 112,
+		},
+		{
+			name:    "capped scale down",
+			demand:  0,
+			request: 32,
+			scaler: scaler{
+				batch:  16,
+				buffer: .5,
+				max:    250,
+			},
+			nnccli:             nncClientMock{},
+			store:              ipStateStoreMock{},
+			wantRequest:        16,
+			wantPendingRelease: 16,
+		},
+		// realign to batch if request is skewed
+		{
+			name:    "scale up unskew",
+			demand:  15,
+			request: 3,
+			scaler: scaler{
+				batch:  16,
+				buffer: .5,
+				max:    250,
+			},
+			nnccli:      nncClientMock{},
+			store:       ipStateStoreMock{},
+			wantRequest: 32,
+		},
+		{
+			name:    "scale down unskew",
+			demand:  5,
+			request: 37,
+			scaler: scaler{
+				batch:  16,
+				buffer: .5,
+				max:    250,
+			},
+			nnccli:             nncClientMock{},
+			store:              ipStateStoreMock{},
+			wantRequest:        16,
+			wantPendingRelease: 21,
+		},
+		// normal scale up with previous pending release
+		{
+			name:    "single scale up with pending release",
+			demand:  20,
+			request: 16,
+			scaler: scaler{
+				batch:  16,
+				buffer: .5,
+				max:    250,
+			},
+			nnccli: nncClientMock{},
+			store: ipStateStoreMock{
+				pendingReleaseIPConfigs: pendingReleaseGenerator(16),
+			},
+			wantRequest:        32,
+			wantPendingRelease: 16,
+		},
+		// normal scale down with previous pending release
+		{
+			name:    "single scale down with pending release",
+			demand:  5,
+			request: 32,
+			scaler: scaler{
+				batch:  16,
+				buffer: .5,
+				max:    250,
+			},
+			nnccli: nncClientMock{},
+			store: ipStateStoreMock{
+				pendingReleaseIPConfigs: pendingReleaseGenerator(16),
+			},
+			wantRequest:        16,
+			wantPendingRelease: 32,
 		},
 	}
 	for _, tt := range tests {
-		tt := tt
-		t.Run(tt.name+" min free", func(t *testing.T) {
-			assert.Equal(t, tt.wantMinFree, CalculateMinFreeIPs(tt.in))
+		t.Run(tt.name, func(t *testing.T) {
+			tt := tt
 			t.Parallel()
-		})
-		t.Run(tt.name+" max free", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, tt.wantMaxFree, CalculateMaxFreeIPs(tt.in))
+			pm := &Monitor{
+				z:       zap.NewNop(),
+				demand:  tt.demand,
+				request: tt.request,
+				scaler:  tt.scaler,
+				nnccli:  &tt.nnccli,
+				store:   &tt.store,
+			}
+			err := pm.reconcile(context.Background())
+			if tt.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tt.wantRequest, pm.request)
+			assert.Equal(t, tt.wantRequest, tt.nnccli.req.RequestedIPCount)
+			assert.Len(t, tt.nnccli.req.IPsNotInUse, tt.wantPendingRelease)
+			assert.Equal(t, tt.wantRequest, pm.request)
 		})
 	}
 }

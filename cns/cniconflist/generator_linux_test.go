@@ -18,36 +18,6 @@ func (b *bufferWriteCloser) Close() error {
 	return nil
 }
 
-func TestGenerateV4OverlayConflist(t *testing.T) {
-	fixture := "testdata/fixtures/azure-linux-swift-v4overlay.conflist"
-
-	buffer := new(bytes.Buffer)
-	g := cniconflist.V4OverlayGenerator{Writer: &bufferWriteCloser{buffer}}
-	err := g.Generate()
-	require.NoError(t, err)
-
-	fixtureBytes, err := os.ReadFile(fixture)
-	require.NoError(t, err)
-
-	// remove newlines and carriage returns in case these UTs are running on Windows
-	require.Equal(t, removeNewLines(fixtureBytes), removeNewLines(buffer.Bytes()))
-}
-
-func TestGenerateDualStackOverlayConflist(t *testing.T) {
-	fixture := "testdata/fixtures/azure-linux-swift-dualstack-overlay.conflist"
-
-	buffer := new(bytes.Buffer)
-	g := cniconflist.DualStackOverlayGenerator{Writer: &bufferWriteCloser{buffer}}
-	err := g.Generate()
-	require.NoError(t, err)
-
-	fixtureBytes, err := os.ReadFile(fixture)
-	require.NoError(t, err)
-
-	// remove newlines and carriage returns in case these UTs are running on Windows
-	require.Equal(t, removeNewLines(fixtureBytes), removeNewLines(buffer.Bytes()))
-}
-
 func TestGenerateOverlayConflist(t *testing.T) {
 	fixture := "testdata/fixtures/azure-linux-swift-overlay.conflist"
 
@@ -114,12 +84,6 @@ func TestGeneratorsEmitCNSSocketPath(t *testing.T) {
 		name string
 		new  func(*bufferWriteCloser) interface{ Generate() error }
 	}{
-		{name: "v4 overlay", new: func(writer *bufferWriteCloser) interface{ Generate() error } {
-			return &cniconflist.V4OverlayGenerator{Writer: writer, CNSSocketPath: socketPath}
-		}},
-		{name: "dual-stack overlay", new: func(writer *bufferWriteCloser) interface{ Generate() error } {
-			return &cniconflist.DualStackOverlayGenerator{Writer: writer, CNSSocketPath: socketPath}
-		}},
 		{name: "overlay", new: func(writer *bufferWriteCloser) interface{ Generate() error } {
 			return &cniconflist.OverlayGenerator{Writer: writer, CNSSocketPath: socketPath}
 		}},

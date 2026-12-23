@@ -11,10 +11,8 @@ data:
       "ChannelMode": "CRD",
       "EnableAsyncPodDelete": true,
       "EnableCNIConflistGeneration": true,
-      "EnableIPAMv2": true,
       "EnableK8sDevicePlugin": true,
       "EnableStateMigration": true,
-      "EnableSubnetScarcity": false,
       "InitializeFromCNI": false,
       "Logger": {
         "file": {
