@@ -6,7 +6,9 @@ import (
 	"os"
 	"testing"
 
+	"github.com/Azure/azure-container-networking/cni"
 	"github.com/Azure/azure-container-networking/cns/cniconflist"
+	"github.com/Azure/azure-container-networking/cns/ipamtls"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -121,6 +123,7 @@ func TestGeneratorsEmitCNSSocketPath(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			buffer := new(bytes.Buffer)
 			require.NoError(t, tt.new(&bufferWriteCloser{buffer}).Generate())
+			require.NotContains(t, buffer.String(), "cnsIPAMMTLS")
 
 			var conflist struct {
 				Plugins []struct {
@@ -129,6 +132,44 @@ func TestGeneratorsEmitCNSSocketPath(t *testing.T) {
 			}
 			require.NoError(t, json.Unmarshal(buffer.Bytes(), &conflist))
 			require.Equal(t, socketPath, conflist.Plugins[0].CNSSocketPath)
+		})
+	}
+}
+
+func TestGeneratorsEmitIPAMMTLS(t *testing.T) {
+	cfg := &ipamtls.ClientConfig{ClientCertPath: "/client.pem", CAFilePath: "/ca.pem", ServerName: "custom.local"}
+	for _, tt := range []struct {
+		name string
+		new  func(*bufferWriteCloser) interface{ Generate() error }
+	}{
+		{"v4", func(w *bufferWriteCloser) interface{ Generate() error } {
+			return &cniconflist.V4OverlayGenerator{Writer: w, CNSSocketPath: ipamtls.SocketPath, CNSIPAMMTLS: cfg}
+		}},
+		{"dual stack", func(w *bufferWriteCloser) interface{ Generate() error } {
+			return &cniconflist.DualStackOverlayGenerator{Writer: w, CNSSocketPath: ipamtls.SocketPath, CNSIPAMMTLS: cfg}
+		}},
+		{"overlay", func(w *bufferWriteCloser) interface{ Generate() error } {
+			return &cniconflist.OverlayGenerator{Writer: w, CNSSocketPath: ipamtls.SocketPath, CNSIPAMMTLS: cfg}
+		}},
+		{"cilium", func(w *bufferWriteCloser) interface{ Generate() error } {
+			return &cniconflist.CiliumGenerator{Writer: w, CNSSocketPath: ipamtls.SocketPath, CNSIPAMMTLS: cfg}
+		}},
+		{"swift", func(w *bufferWriteCloser) interface{ Generate() error } {
+			return &cniconflist.SWIFTGenerator{Writer: w, CNSSocketPath: ipamtls.SocketPath, CNSIPAMMTLS: cfg}
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			buf := &bufferWriteCloser{new(bytes.Buffer)}
+			require.NoError(t, tt.new(buf).Generate())
+			var out struct{ Plugins []json.RawMessage }
+			require.NoError(t, json.Unmarshal(buf.Bytes(), &out))
+			var fields map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(out.Plugins[0], &fields))
+			require.JSONEq(t, `{"clientCertPath":"/client.pem","caFilePath":"/ca.pem","serverName":"custom.local"}`, string(fields["cnsIPAMMTLS"]))
+			parsed, err := cni.ParseNetworkConfig(out.Plugins[0])
+			require.NoError(t, err)
+			require.Equal(t, ipamtls.SocketPath, parsed.CNSSocketPath)
+			require.Equal(t, cfg, parsed.CNSIPAMMTLS)
 		})
 	}
 }

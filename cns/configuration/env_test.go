@@ -1,12 +1,60 @@
 package configuration
 
 import (
+	"encoding/json"
 	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestIPAMMTLSFlags(t *testing.T) {
+	for _, tt := range []struct {
+		name, generate, enforce                              string
+		socket, conflist, wantGenerate, wantEnforce, wantErr bool
+	}{
+		{name: "defaults"},
+		{name: "prepare without socket", generate: "true", wantGenerate: true},
+		{name: "enforce only", enforce: "true", socket: true, conflist: true, wantEnforce: true},
+		{name: "both", generate: "true", enforce: "true", socket: true, conflist: true, wantGenerate: true, wantEnforce: true},
+		{name: "no socket", enforce: "true", conflist: true, wantErr: true},
+		{name: "no conflist", enforce: "true", socket: true, wantErr: true},
+		{name: "invalid generation", generate: "bad", wantErr: true},
+		{name: "invalid enforcement", enforce: "bad", wantErr: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			for key, value := range map[string]string{EnvIPAMGenerateMTLSCerts: tt.generate, EnvIPAMEnforceMTLS: tt.enforce} {
+				t.Setenv(key, value)
+				if value == "" {
+					require.NoError(t, os.Unsetenv(key))
+				}
+			}
+			generate, enforce, err := IPAMMTLSFlags(tt.socket, tt.conflist)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.wantGenerate, generate)
+			require.Equal(t, tt.wantEnforce, enforce)
+		})
+	}
+}
+
+func TestIPAMTLSIndependentOfDNC(t *testing.T) {
+	var config CNSConfig
+	require.NoError(t, json.Unmarshal([]byte(`{
+		"UseMTLS":true, "TLSCertificatePath":"/dnc.pem", "KeyVaultSettings":{"CertificateName":"dnc"},
+		"IPAMTLS":{"TLSCertificatePath":"/server.pem","TLSClientCertificatePath":"/client.pem","TLSCAFilePath":"/ca.pem"}
+	}`), &config))
+	require.True(t, config.UseMTLS)
+	require.Equal(t, "/dnc.pem", config.TLSCertificatePath)
+	require.Equal(t, "dnc", config.KeyVaultSettings.CertificateName)
+	require.Equal(t, "/server.pem", config.IPAMTLS.TLSCertificatePath)
+	require.Equal(t, "/client.pem", config.IPAMTLS.TLSClientCertificatePath)
+	require.Equal(t, "/ca.pem", config.IPAMTLS.TLSCAFilePath)
+}
 
 func TestIPAMUnixSocketEnabled(t *testing.T) {
 	for _, tt := range []struct {

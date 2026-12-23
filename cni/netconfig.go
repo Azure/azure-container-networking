@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/Azure/azure-container-networking/cns/ipamtls"
 	"github.com/Azure/azure-container-networking/network/policy"
 	cniTypes "github.com/containernetworking/cni/pkg/types"
 )
@@ -52,35 +53,36 @@ type IPAM struct {
 
 // NetworkConfig represents Azure CNI plugin network configuration.
 type NetworkConfig struct {
-	CNIVersion                    string          `json:"cniVersion,omitempty"`
-	Name                          string          `json:"name,omitempty"`
-	Type                          string          `json:"type,omitempty"`
-	Mode                          string          `json:"mode,omitempty"`
-	Master                        string          `json:"master,omitempty"`
-	AdapterName                   string          `json:"adapterName,omitempty"`
-	Bridge                        string          `json:"bridge,omitempty"`
-	LogLevel                      string          `json:"logLevel,omitempty"`
-	LogTarget                     string          `json:"logTarget,omitempty"`
-	InfraVnetAddressSpace         string          `json:"infraVnetAddressSpace,omitempty"`
-	IPV6Mode                      string          `json:"ipv6Mode,omitempty"`
-	ServiceCidrs                  string          `json:"serviceCidrs,omitempty"`
-	VnetCidrs                     string          `json:"vnetCidrs,omitempty"`
-	PodNamespaceForDualNetwork    []string        `json:"podNamespaceForDualNetwork,omitempty"`
-	IPsToRouteViaHost             []string        `json:"ipsToRouteViaHost,omitempty"`
-	MultiTenancy                  bool            `json:"multiTenancy,omitempty"`
-	EnableSnatOnHost              bool            `json:"enableSnatOnHost,omitempty"`
-	EnableExactMatchForPodName    bool            `json:"enableExactMatchForPodName,omitempty"`
-	DisableHairpinOnHostInterface bool            `json:"disableHairpinOnHostInterface,omitempty"`
-	DisableIPTableLock            bool            `json:"disableIPTableLock,omitempty"`
-	DisableAsyncDelete            bool            `json:"disableAsyncDelete,omitempty"`
-	CNSUrl                        string          `json:"cnsurl,omitempty"`
-	CNSSocketPath                 string          `json:"cnsSocketPath,omitempty"`
-	ExecutionMode                 string          `json:"executionMode,omitempty"`
-	IPAM                          IPAM            `json:"ipam,omitempty"`
-	DNS                           cniTypes.DNS    `json:"dns,omitempty"`
-	RuntimeConfig                 RuntimeConfig   `json:"runtimeConfig,omitempty"`
-	WindowsSettings               WindowsSettings `json:"windowsSettings,omitempty"`
-	AdditionalArgs                []KVPair        `json:"AdditionalArgs,omitempty"`
+	CNIVersion                    string                `json:"cniVersion,omitempty"`
+	Name                          string                `json:"name,omitempty"`
+	Type                          string                `json:"type,omitempty"`
+	Mode                          string                `json:"mode,omitempty"`
+	Master                        string                `json:"master,omitempty"`
+	AdapterName                   string                `json:"adapterName,omitempty"`
+	Bridge                        string                `json:"bridge,omitempty"`
+	LogLevel                      string                `json:"logLevel,omitempty"`
+	LogTarget                     string                `json:"logTarget,omitempty"`
+	InfraVnetAddressSpace         string                `json:"infraVnetAddressSpace,omitempty"`
+	IPV6Mode                      string                `json:"ipv6Mode,omitempty"`
+	ServiceCidrs                  string                `json:"serviceCidrs,omitempty"`
+	VnetCidrs                     string                `json:"vnetCidrs,omitempty"`
+	PodNamespaceForDualNetwork    []string              `json:"podNamespaceForDualNetwork,omitempty"`
+	IPsToRouteViaHost             []string              `json:"ipsToRouteViaHost,omitempty"`
+	MultiTenancy                  bool                  `json:"multiTenancy,omitempty"`
+	EnableSnatOnHost              bool                  `json:"enableSnatOnHost,omitempty"`
+	EnableExactMatchForPodName    bool                  `json:"enableExactMatchForPodName,omitempty"`
+	DisableHairpinOnHostInterface bool                  `json:"disableHairpinOnHostInterface,omitempty"`
+	DisableIPTableLock            bool                  `json:"disableIPTableLock,omitempty"`
+	DisableAsyncDelete            bool                  `json:"disableAsyncDelete,omitempty"`
+	CNSUrl                        string                `json:"cnsurl,omitempty"`
+	CNSSocketPath                 string                `json:"cnsSocketPath,omitempty"`
+	CNSIPAMMTLS                   *ipamtls.ClientConfig `json:"cnsIPAMMTLS,omitempty"`
+	ExecutionMode                 string                `json:"executionMode,omitempty"`
+	IPAM                          IPAM                  `json:"ipam,omitempty"`
+	DNS                           cniTypes.DNS          `json:"dns,omitempty"`
+	RuntimeConfig                 RuntimeConfig         `json:"runtimeConfig,omitempty"`
+	WindowsSettings               WindowsSettings       `json:"windowsSettings,omitempty"`
+	AdditionalArgs                []KVPair              `json:"AdditionalArgs,omitempty"`
 }
 
 type WindowsSettings struct {

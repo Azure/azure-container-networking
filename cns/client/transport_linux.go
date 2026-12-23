@@ -4,21 +4,52 @@ package client
 
 import (
 	"context"
+	"crypto/tls"
 	stderrors "errors"
 	"fmt"
 	"net"
 	"net/http"
 	"path/filepath"
+	"sync"
+
+	"github.com/Azure/azure-container-networking/cns/ipamtls"
 )
 
 var errRelativeUnixSocket = stderrors.New("cns Unix socket path must be absolute")
 
-func newUnixIPAMTransport(socketPath string, tcpTransport *http.Transport) (http.RoundTripper, error) {
+func newUnixIPAMTransport(socketPath string, tcpTransport *http.Transport, mtls *ipamtls.ClientConfig) (http.RoundTripper, error) {
 	if !filepath.IsAbs(socketPath) {
 		return nil, fmt.Errorf("%w: %q", errRelativeUnixSocket, socketPath)
 	}
-	ipamTransport := tcpTransport.Clone()
 	var unixDialer net.Dialer
+	if mtls != nil {
+		if err := mtls.Validate(); err != nil {
+			return nil, err
+		}
+		// Dial first so DEL can queue a release before CNS restores the boot credentials.
+		load := sync.OnceValues(mtls.TLSConfig)
+		return &http.Transport{
+			DialContext: func(context.Context, string, string) (net.Conn, error) {
+				return nil, stderrors.New("IPAM mTLS requires HTTPS")
+			},
+			DialTLSContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				conn, err := unixDialer.DialContext(ctx, "unix", socketPath)
+				if err != nil {
+					return nil, &ConnectionFailureErr{cause: err}
+				}
+				cfg, err := load()
+				if err != nil {
+					_ = conn.Close()
+					return nil, err
+				}
+				return tls.Client(conn, cfg), nil
+			},
+		}, nil
+	}
+	ipamTransport := tcpTransport.Clone()
+	ipamTransport.Proxy = nil
+	ipamTransport.DialTLS = nil
+	ipamTransport.DialTLSContext = nil
 	ipamTransport.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return unixDialer.DialContext(ctx, "unix", socketPath)
 	}

@@ -6,11 +6,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"time"
 
 	"github.com/Azure/azure-container-networking/cns"
+	"github.com/Azure/azure-container-networking/cns/ipamtls"
 	"github.com/Azure/azure-container-networking/cns/restserver"
 	"github.com/Azure/azure-container-networking/cns/types"
 	"github.com/pkg/errors"
@@ -73,8 +76,9 @@ func (t *routeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 // Client specifies a client to connect to Ipam Plugin.
 type Client struct {
-	client do
-	routes map[string]url.URL
+	client   do
+	routes   map[string]url.URL
+	ipamMTLS bool
 }
 
 type ConnectionFailureErr struct {
@@ -106,21 +110,70 @@ func New(baseURL string, requestTimeout time.Duration) (*Client, error) {
 
 // NewWithUnixSocket sends IPAM requests through an absolute Unix socket path. Other requests use TCP.
 func NewWithUnixSocket(baseURL, unixSocketPath string, requestTimeout time.Duration) (*Client, error) {
+	return NewWithIPAM(baseURL, unixSocketPath, nil, requestTimeout)
+}
+
+// NewWithIPAM selects a transport for the four IPAM routes only.
+func NewWithIPAM(baseURL, unixSocketPath string, mtls *ipamtls.ClientConfig, requestTimeout time.Duration) (*Client, error) {
 	client, err := New(baseURL, requestTimeout)
-	if err != nil || unixSocketPath == "" {
-		return client, err
+	if err != nil {
+		return nil, err
+	}
+	return client.withIPAM(unixSocketPath, mtls)
+}
+
+// WithIPAMMTLS lets a delegated plugin pass the conflist field across module versions.
+// The original client keeps its transport and routes.
+func (c Client) WithIPAMMTLS(socketPath string, config json.RawMessage) (*Client, error) {
+	var mtls ipamtls.ClientConfig
+	if err := json.Unmarshal(config, &mtls); err != nil {
+		return nil, fmt.Errorf("decoding cnsIPAMMTLS: %w", err)
+	}
+	c.routes = maps.Clone(c.routes)
+	return c.withIPAM(socketPath, &mtls)
+}
+
+func (client *Client) withIPAM(unixSocketPath string, mtls *ipamtls.ClientConfig) (*Client, error) {
+	if mtls != nil && unixSocketPath == "" {
+		return nil, errors.New("IPAM mTLS requires a Unix socket")
+	}
+	if mtls == nil && filepath.Clean(unixSocketPath) == ipamtls.SocketPath {
+		return nil, errors.New("the IPAM mTLS socket requires client credentials")
+	}
+	if unixSocketPath == "" {
+		return client, nil
 	}
 
+	base, ok := client.client.(*http.Client)
+	if !ok {
+		return nil, errors.New("invalid CNS HTTP client")
+	}
 	tcpTransport, ok := http.DefaultTransport.(*http.Transport)
 	if !ok || tcpTransport == nil {
 		return nil, errors.New("cns Unix transport requires http.DefaultTransport to be *http.Transport")
 	}
-	ipamTransport, err := newUnixIPAMTransport(unixSocketPath, tcpTransport)
+	ipamTransport, err := newUnixIPAMTransport(unixSocketPath, tcpTransport, mtls)
 	if err != nil {
 		return nil, err
 	}
 
-	client.client = &http.Client{Transport: &routeTransport{tcp: tcpTransport, ipam: ipamTransport}, Timeout: requestTimeout}
+	httpClient := &http.Client{Transport: &routeTransport{tcp: tcpTransport, ipam: ipamTransport}, Timeout: base.Timeout}
+	if mtls != nil {
+		client.ipamMTLS = true
+		for path := range ipamPaths {
+			client.routes[path] = url.URL{Scheme: "https", Host: mtls.ServerName, Path: path}
+		}
+		httpClient.CheckRedirect = func(_ *http.Request, via []*http.Request) error {
+			if _, ipam := ipamPaths[via[0].URL.Path]; ipam {
+				return http.ErrUseLastResponse
+			}
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			return nil
+		}
+	}
+	client.client = httpClient
 	return client, nil
 }
 
@@ -402,6 +455,9 @@ func (c *Client) ReleaseIPAddress(ctx context.Context, ipconfig cns.IPConfigRequ
 	req.Header.Set(headerContentType, contentTypeJSON)
 	res, err := c.client.Do(req)
 	if err != nil {
+		if c.ipamMTLS {
+			return err
+		}
 		return &ConnectionFailureErr{
 			cause: err,
 		}
@@ -455,7 +511,7 @@ func (c *Client) RequestIPs(ctx context.Context, ipconfig cns.IPConfigsRequest) 
 	}
 	defer res.Body.Close()
 
-	if res.StatusCode == http.StatusNotFound {
+	if res.StatusCode == http.StatusNotFound && !c.ipamMTLS {
 		return nil, &CNSClientError{
 			Code: types.UnsupportedAPI,
 			Err:  errors.Errorf("Unsupported API"),
@@ -495,6 +551,9 @@ func (c *Client) ReleaseIPs(ctx context.Context, ipconfig cns.IPConfigsRequest) 
 	req.Header.Set(headerContentType, contentTypeJSON)
 	res, err := c.client.Do(req)
 	if err != nil {
+		if c.ipamMTLS {
+			return err
+		}
 		return &ConnectionFailureErr{
 			cause: err,
 		}
@@ -502,7 +561,7 @@ func (c *Client) ReleaseIPs(ctx context.Context, ipconfig cns.IPConfigsRequest) 
 	defer res.Body.Close()
 
 	// if we get a 404 error
-	if res.StatusCode == http.StatusNotFound {
+	if res.StatusCode == http.StatusNotFound && !c.ipamMTLS {
 		return &CNSClientError{
 			Code: types.UnsupportedAPI,
 			Err:  errors.Errorf("Unsupported API"),

@@ -21,18 +21,40 @@ const (
 	EnvServiceCIDRs                = "SERVICE_CIDRs"
 	EnvInfraVNETCIDRs              = "INFRA_VNET_CIDRs"
 	// EnvIPAMUnixSocket overrides the file setting for a specific CNS pod.
-	EnvIPAMUnixSocket = "CNS_IPAM_UNIX_SOCKET_ENABLED"
+	EnvIPAMUnixSocket        = "CNS_IPAM_UNIX_SOCKET_ENABLED"
+	EnvIPAMGenerateMTLSCerts = "CNS_IPAM_GENERATE_MTLS_CERTS"
+	EnvIPAMEnforceMTLS       = "CNS_IPAM_ENFORCE_MTLS"
 )
 
 // IPAMUnixSocketEnabled returns the pod override, or the file setting when the override is absent.
 func IPAMUnixSocketEnabled(configured bool) (bool, error) {
-	value, ok := os.LookupEnv(EnvIPAMUnixSocket)
+	return envBool(EnvIPAMUnixSocket, configured)
+}
+
+// IPAMMTLSFlags reads the two independent IPAM flags once at startup.
+func IPAMMTLSFlags(socket, conflist bool) (generate, enforce bool, err error) {
+	generate, err = envBool(EnvIPAMGenerateMTLSCerts, false)
+	if err != nil {
+		return false, false, err
+	}
+	enforce, err = envBool(EnvIPAMEnforceMTLS, false)
+	if err != nil {
+		return false, false, err
+	}
+	if enforce && (!socket || !conflist) {
+		return false, false, errors.New("IPAM mTLS requires a Unix socket and CNS conflist generation")
+	}
+	return generate, enforce, nil
+}
+
+func envBool(key string, configured bool) (bool, error) {
+	value, ok := os.LookupEnv(key)
 	if !ok {
 		return configured, nil
 	}
 	enabled, err := strconv.ParseBool(value)
 	if err != nil {
-		return false, errors.Wrapf(err, "invalid %s", EnvIPAMUnixSocket)
+		return false, errors.Wrapf(err, "invalid %s", key)
 	}
 	return enabled, nil
 }
