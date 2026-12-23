@@ -648,54 +648,10 @@ func (service *HTTPRestService) removeEndpointStateUntransacted(podInfo cns.PodI
 	return nil
 }
 
-// MarkIPAsPendingRelease will set the IPs which are in PendingProgramming or Available to PendingRelease state
-// It will try to update [totalIpsToRelease]  number of ips.
-func (service *HTTPRestService) MarkIPAsPendingRelease(totalIpsToRelease int) (map[string]cns.IPConfigurationStatus, error) {
-	defer service.publishIPStateMetrics()
-	pendingReleasedIps := make(map[string]cns.IPConfigurationStatus)
-	service.Lock()
-	defer service.Unlock()
-
-	for uuid, existingIpConfig := range service.PodIPConfigState {
-		if existingIpConfig.GetState() == types.PendingProgramming {
-			updatedIPConfig, err := service.updateIPConfigState(uuid, types.PendingRelease, existingIpConfig.PodInfo)
-			if err != nil {
-				return nil, err
-			}
-
-			pendingReleasedIps[uuid] = updatedIPConfig
-			if len(pendingReleasedIps) == totalIpsToRelease {
-				return pendingReleasedIps, nil
-			}
-		}
-	}
-
-	// if not all expected IPs are set to PendingRelease, then check the Available IPs
-	for uuid, existingIpConfig := range service.PodIPConfigState {
-		if existingIpConfig.GetState() == types.Available {
-			updatedIPConfig, err := service.updateIPConfigState(uuid, types.PendingRelease, existingIpConfig.PodInfo)
-			if err != nil {
-				return nil, err
-			}
-
-			pendingReleasedIps[uuid] = updatedIPConfig
-
-			if len(pendingReleasedIps) == totalIpsToRelease {
-				return pendingReleasedIps, nil
-			}
-		}
-	}
-
-	logger.Printf("[MarkIPAsPendingRelease] Set total ips to PendingRelease %d, expected %d", len(pendingReleasedIps), totalIpsToRelease)
-	return pendingReleasedIps, nil
-}
-
-// MarkIPAsPendingRelease will attempt to set [n] number of ips to PendingRelease state.
-// It will start with any IPs in PendingProgramming state and then move on to any IPs in Allocated state
-// until it has reached the target release quantity.
-// If it is unable to set the expected number of IPs to PendingRelease, it will revert the changed IPs
-// and return an error.
-// MarkNIPsPendingRelease is no-op if [n] is not a positive integer.
+// MarkNIPsPendingRelease sets n IPs to the PendingRelease state.
+// MarkNIPsPendingRelease marks PendingProgramming IPs first, then Available IPs.
+// If fewer than n IPs are eligible, MarkNIPsPendingRelease restores prior states and returns an error.
+// If n is zero or negative, MarkNIPsPendingRelease does nothing.
 func (service *HTTPRestService) MarkNIPsPendingRelease(n int) (map[string]cns.IPConfigurationStatus, error) {
 	defer service.publishIPStateMetrics()
 	service.Lock()

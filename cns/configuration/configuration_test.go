@@ -68,7 +68,6 @@ func TestReadConfigFromFile(t *testing.T) {
 				EnableIPv6Multitenancy:       true,
 				EnableOverlayBlackholeRoutes: true,
 				EnablePprof:                  true,
-				EnableSubnetScarcity:         true,
 				EnableSwiftV1DualStack:       true,
 				ManagedSettings: ManagedSettings{
 					PrivateEndpoint:           "abc",

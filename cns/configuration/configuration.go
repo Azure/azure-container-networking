@@ -33,13 +33,11 @@ type CNSConfig struct {
 	EnableCiliumNodePodCIDRs        bool
 	EnableHomeAZ                    bool
 	EnableHomeAZMultitenancy        bool
-	EnableIPAMv2                    bool
 	EnableIPv6Multitenancy          bool
 	EnableK8sDevicePlugin           bool
 	EnableLoggerV2                  bool
 	EnableOverlayBlackholeRoutes    bool
 	EnablePprof                     bool
-	EnableSubnetScarcity            bool
 	EnableStaleHNSCleanupOnNCCreate bool
 	VFPPendingRetryTimeoutMs        int
 	EnableSwiftV1DualStack          bool
@@ -64,7 +62,6 @@ type CNSConfig struct {
 	TelemetrySettings               TelemetrySettings
 	UseHTTPS                        bool
 	UseMTLS                         bool
-	WatchPods                       bool `json:"-"`
 	WireserverIP                    string
 	GRPCSettings                    GRPCSettings
 	MinTLSVersion                   string
@@ -262,5 +259,4 @@ func SetCNSConfigDefaults(config *CNSConfig) {
 		config.IPv6PrefixClamp = 120 //nolint:gomnd // default IPv6 prefix clamp to /120 (256 IPs)
 	}
 	config.GRPCSettings.Enable = false
-	config.WatchPods = config.EnableIPAMv2 || config.EnableSwiftV2
 }

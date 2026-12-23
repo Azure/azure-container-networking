@@ -27,7 +27,5 @@ data:
       "CNIConflistScenario": "cilium",
       "EnableAsyncPodDelete": true,
       "EnableCNIConflistGeneration": true,
-      "EnableIPAMv2": true,
-      "EnableSubnetScarcity": false,
       "ProgramSNATIPTables": true
     }

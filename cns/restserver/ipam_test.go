@@ -2435,7 +2435,7 @@ func ipamMarkIPCountAsPending(t *testing.T, ncStates []ncState) {
 	}
 
 	// Release Test Pod 1
-	ips, err := svc.MarkIPAsPendingRelease(len(ncStates))
+	ips, err := svc.MarkNIPsPendingRelease(len(ncStates))
 	if err != nil {
 		t.Fatalf("Unexpected failure releasing IP: %+v", err)
 	}
@@ -2463,10 +2463,16 @@ func ipamMarkIPCountAsPending(t *testing.T, ncStates []ncState) {
 		t.Fatalf("Unexpected failure releasing IP: %+v", err)
 	}
 
-	// Try to release IP when no IP can be released. It will not return error and return 0 IPs
-	ips, err = svc.MarkIPAsPendingRelease(1)
+	// Zero release request does nothing.
+	ips, err = svc.MarkNIPsPendingRelease(0)
 	if err != nil || len(ips) != 0 {
-		t.Fatalf("We are not either expecting err [%v] or ips as non empty [%v]", err, ips)
+		t.Fatalf("Expected nil err and empty ips for zero request, got err [%v], ips [%v]", err, ips)
+	}
+
+	// Requesting an IP when none are eligible returns an error.
+	ips, err = svc.MarkNIPsPendingRelease(1)
+	if err == nil || len(ips) != 0 {
+		t.Fatalf("Expected error and empty ips when no IP can be released, got err [%v], ips [%v]", err, ips)
 	}
 }
 
@@ -2487,8 +2493,22 @@ func TestIPAMMarkIPAsPendingWithPendingProgrammingIPs(t *testing.T) {
 	if returnCode != 0 {
 		t.Fatalf("Failed to createNetworkContainerRequest, req: %+v, err: %d", req, returnCode)
 	}
+	// Requesting more than total eligible IPs fails and restores prior IP states.
+	if _, err := svc.MarkNIPsPendingRelease(5); err == nil {
+		t.Fatal("Expected error when requesting more IPs than eligible")
+	}
+	if got := len(svc.GetPendingReleaseIPConfigs()); got != 0 {
+		t.Fatalf("Expected 0 pending release IPs after rollback, got %d", got)
+	}
+	if got := len(svc.GetPendingProgramIPConfigs()); got != 2 {
+		t.Fatalf("Expected 2 pending programming IPs after rollback, got %d", got)
+	}
+	if got := len(svc.GetAvailableIPConfigs()); got != 2 {
+		t.Fatalf("Expected 2 available IPs after rollback, got %d", got)
+	}
+
 	// Release pending programming IPs
-	ips, err := svc.MarkIPAsPendingRelease(2)
+	ips, err := svc.MarkNIPsPendingRelease(2)
 	if err != nil {
 		t.Fatalf("Unexpected failure releasing IP: %+v", err)
 	}
@@ -2523,7 +2543,7 @@ func TestIPAMMarkIPAsPendingWithPendingProgrammingIPs(t *testing.T) {
 	}
 
 	// Release 2 more IPs
-	ips, err = svc.MarkIPAsPendingRelease(2)
+	ips, err = svc.MarkNIPsPendingRelease(2)
 	if err != nil {
 		t.Fatalf("Unexpected failure releasing IP: %+v", err)
 	}

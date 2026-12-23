@@ -24,11 +24,9 @@ data:
       "AsyncPodDeletePath": "/var/run/azure-vnet/deleteIDs",
       "ChannelMode": "CRD",
       "CNIConflistFilepath": "C:\\k\\azurecni\\netconf\\10-azure.conflist",
-      "CNIConflistScenario": "v4overlay",
+      "CNIConflistScenario": "overlay",
       "EnableAsyncPodDelete": true,
       "EnableCNIConflistGeneration": false,
-      "EnableIPAMv2": true,
-      "EnableSubnetScarcity": false,
       "MetricsBindAddress": ":10092",
       "ProgramSNATIPTables": false
     }

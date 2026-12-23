@@ -164,6 +164,24 @@ func TestNewPodInfoFromIPConfigsRequest(t *testing.T) {
 	}
 }
 
+func TestParseNetworkContainerID(t *testing.T) {
+	t.Parallel()
+	const id = "f47ac10b-58cc-0372-8567-0e02b2c3d479"
+	for _, tt := range []struct{ name, input string }{
+		{"plain", id},
+		{"Swift", SwiftPrefix + id},
+		{"braces", "{" + id + "}"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ParseNetworkContainerID(tt.input)
+			assert.NoError(t, err)
+			assert.Equal(t, id, got.String())
+		})
+	}
+	_, err := ParseNetworkContainerID("x" + id + "y")
+	assert.ErrorIs(t, err, ErrInvalidNCID)
+}
+
 func TestCreateNetworkContainerRequestValidate(t *testing.T) {
 	tests := []struct {
 		name    string

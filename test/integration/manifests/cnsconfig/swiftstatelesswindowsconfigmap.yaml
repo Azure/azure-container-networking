@@ -27,8 +27,6 @@ data:
       "CNIConflistScenario": "swift",
       "EnableAsyncPodDelete": true,
       "EnableCNIConflistGeneration": false,
-      "EnableIPAMv2": true,
-      "EnableSubnetScarcity": false,
       "MetricsBindAddress": ":10092",
       "ProgramSNATIPTables": false
     }
