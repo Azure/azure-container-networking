@@ -5,26 +5,22 @@
 # after 8 hours and come with a refresh token valid for 6 months that rotates on every use, so
 # each run exchanges the stored refresh token and writes the new one back to Key Vault. Hourly
 # runs keep it alive indefinitely; no PAT is involved. Bootstrap once with
-# authorize-app-user.sh.
+# authorize-app-user.sh. Device-flow tokens refresh without a client secret.
 #
 # Concurrent runs are safe: a run that loses the race gets an invalid-grant error, re-reads the
 # secret once (picking up the winner's rotated token) and retries.
 set -euo pipefail
 : "${KV_NAME:?}" "${APP_CLIENT_ID:?}"
-: "${KV_REFRESH_SECRET:=acn-automation-user-refresh-token}" "${KV_CLIENT_SECRET:=acn-automation-client-secret}"
+: "${KV_REFRESH_SECRET:=acn-automation-user-refresh-token}"
 
 kv_get() { az keyvault secret show --vault-name "$KV_NAME" --name "$1" --query value -o tsv; }
-
-client_secret=$(kv_get "$KV_CLIENT_SECRET")
-[ -n "$client_secret" ] || { echo "Key Vault secret $KV_CLIENT_SECRET is empty" >&2; exit 1; }
-echo "##vso[task.setsecret]$client_secret" >&2
 
 for attempt in 1 2; do
   refresh=$(kv_get "$KV_REFRESH_SECRET")
   [ -n "$refresh" ] || { echo "Key Vault secret $KV_REFRESH_SECRET is empty" >&2; exit 1; }
   echo "##vso[task.setsecret]$refresh" >&2
   resp=$(curl -fsS -X POST -H "Accept: application/json" https://github.com/login/oauth/access_token \
-    --data-urlencode "client_id=$APP_CLIENT_ID" --data-urlencode "client_secret=$client_secret" \
+    --data-urlencode "client_id=$APP_CLIENT_ID" \
     --data-urlencode grant_type=refresh_token --data-urlencode "refresh_token=$refresh")
   access=$(jq -r '.access_token // empty' <<<"$resp")
   new_refresh=$(jq -r '.refresh_token // empty' <<<"$resp")
