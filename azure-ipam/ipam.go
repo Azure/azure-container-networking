@@ -12,6 +12,7 @@ import (
 	"github.com/Azure/azure-container-networking/cns"
 	cnscli "github.com/Azure/azure-container-networking/cns/client"
 	"github.com/Azure/azure-container-networking/cns/fsnotify"
+	"github.com/Azure/azure-container-networking/cns/ipamtls"
 	cniSkel "github.com/containernetworking/cni/pkg/skel"
 	cniTypes "github.com/containernetworking/cni/pkg/types"
 	types100 "github.com/containernetworking/cni/pkg/types/100"
@@ -53,6 +54,17 @@ func NewPlugin(logger *zap.Logger, c cnsClient, out io.Writer) (*IPAMPlugin, err
 	return plugin, nil
 }
 
+func (p *IPAMPlugin) getCNSClient(cfg *netConf) (cnsClient, error) {
+	if cfg.CNSIPAMMTLS == nil && cfg.CNSSocketPath != ipamtls.SocketPath {
+		return p.cnsClient, nil
+	}
+	client, err := cnscli.NewWithIPAMTransport(cnsBaseURL, cfg.CNSSocketPath, cfg.CNSIPAMMTLS, cnsReqTimeout)
+	if err != nil {
+		return nil, cniTypes.NewError(cniTypes.ErrInvalidNetworkConfig, err.Error(), "failed to initialize the CNS mTLS client")
+	}
+	return client, nil
+}
+
 //
 // CNI implementation
 // https://github.com/containernetworking/cni/blob/master/SPEC.md
@@ -69,6 +81,10 @@ func (p *IPAMPlugin) CmdAdd(args *cniSkel.CmdArgs) error {
 		return cniTypes.NewError(cniTypes.ErrDecodingFailure, err.Error(), "failed to parse CNI network config from stdin")
 	}
 	p.logger.Debug("Parsed network config", zap.Any("netconf", nwCfg))
+	client, err := p.getCNSClient(nwCfg)
+	if err != nil {
+		return err
+	}
 
 	// Create ip config request from args
 	req, err := ipconfig.CreateIPConfigsReq(args)
@@ -81,7 +97,7 @@ func (p *IPAMPlugin) CmdAdd(args *cniSkel.CmdArgs) error {
 	p.logger.Debug("Making request to CNS")
 	// if this fails, the caller plugin should execute again with cmdDel before returning error.
 	// https://www.cni.dev/docs/spec/#delegated-plugin-execution-procedure
-	resp, err := p.cnsClient.RequestIPs(context.TODO(), req)
+	resp, err := client.RequestIPs(context.TODO(), req)
 	if err != nil {
 		if cnscli.IsUnsupportedAPI(err) {
 			p.logger.Error("Failed to request IPs using RequestIPs from CNS, going to try RequestIPAddress", zap.Error(err), zap.Any("request", req))
@@ -93,7 +109,7 @@ func (p *IPAMPlugin) CmdAdd(args *cniSkel.CmdArgs) error {
 			p.logger.Debug("Created CNS IP config request", zap.Any("request", ipconfigReq))
 
 			p.logger.Debug("Making request to CNS")
-			res, err := p.cnsClient.RequestIPAddress(context.TODO(), ipconfigReq)
+			res, err := client.RequestIPAddress(context.TODO(), ipconfigReq)
 
 			// if the old API fails as well then we just return the error
 			if err != nil {
@@ -163,6 +179,15 @@ func (p *IPAMPlugin) CmdDel(args *cniSkel.CmdArgs) error {
 	var connectionErr *cnscli.ConnectionFailureErr
 	p.logger.Info("DEL called", zap.Any("args", args))
 
+	nwCfg, err := parseNetConf(args.StdinData)
+	if err != nil {
+		return cniTypes.NewError(cniTypes.ErrDecodingFailure, err.Error(), "failed to parse the CNI network configuration")
+	}
+	client, err := p.getCNSClient(nwCfg)
+	if err != nil {
+		return err
+	}
+
 	// Create ip config request from args
 	req, err := ipconfig.CreateIPConfigsReq(args)
 	if err != nil {
@@ -173,7 +198,7 @@ func (p *IPAMPlugin) CmdDel(args *cniSkel.CmdArgs) error {
 
 	p.logger.Debug("Making request to CNS")
 	// cnsClient enforces it own timeout
-	if err := p.cnsClient.ReleaseIPs(context.TODO(), req); err != nil {
+	if err := client.ReleaseIPs(context.TODO(), req); err != nil {
 		// if we fail a request with a 404 error try using the old API
 		if cnscli.IsUnsupportedAPI(err) {
 			p.logger.Error("Failed to release IPs using ReleaseIPs from CNS, going to try ReleaseIPAddress", zap.Error(err), zap.Any("request", req))
@@ -185,7 +210,7 @@ func (p *IPAMPlugin) CmdDel(args *cniSkel.CmdArgs) error {
 			p.logger.Debug("Created CNS IP config request", zap.Any("request", ipconfigReq))
 
 			p.logger.Debug("Making request to CNS")
-			err = p.cnsClient.ReleaseIPAddress(context.TODO(), ipconfigReq)
+			err = client.ReleaseIPAddress(context.TODO(), ipconfigReq)
 
 			if err != nil {
 				if errors.As(err, &connectionErr) {
@@ -228,17 +253,22 @@ func (p *IPAMPlugin) CmdCheck(args *cniSkel.CmdArgs) error {
 	return nil
 }
 
-// Parse network config from given byte array
-func parseNetConf(b []byte) (*cniTypes.NetConf, error) {
-	netConf := &cniTypes.NetConf{}
-	err := json.Unmarshal(b, netConf)
+type netConf struct {
+	cniTypes.NetConf
+	CNSSocketPath string                `json:"cnsSocketPath,omitempty"`
+	CNSIPAMMTLS   *ipamtls.ClientConfig `json:"cnsIPAMMTLS,omitempty"`
+}
+
+func parseNetConf(b []byte) (*netConf, error) {
+	cfg := &netConf{}
+	err := json.Unmarshal(b, cfg)
 	if err != nil {
 		return nil, errors.Wrapf(err, "failed to unmarshal net conf")
 	}
 
-	if netConf.CNIVersion == "" {
-		netConf.CNIVersion = "0.2.0" // default CNI version
+	if cfg.CNIVersion == "" {
+		cfg.CNIVersion = "0.2.0" // default CNI version
 	}
 
-	return netConf, nil
+	return cfg, nil
 }
