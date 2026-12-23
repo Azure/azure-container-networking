@@ -121,7 +121,7 @@ type HTTPRestService struct {
 	imdsClient                 imdsClient
 	nodesubnetIPFetcher        *nodesubnet.IPFetcher
 	ipamServer                 *ipamServer
-	ipamSocket                 bool
+	ipamRoutes                 ipamRoutes
 	nicncClient                nicncClient
 	mtpncClient                mtpncClient
 	nodeinfoClient             nodeinfoClient
@@ -293,7 +293,14 @@ func (service *HTTPRestService) Init(config *common.ServiceConfig) error {
 		logger.Errorf("[Azure CNS]  Failed to initialize base service, err:%v.", err)
 		return err
 	}
-	service.ipamSocket = config.IPAMSocket
+	if config.IPAMSocket {
+		service.ipamRoutes = ipamRoutes{unix: &ipamSocket{
+			path:   IPAMUnixSocketPath,
+			routes: service.ipamHandlers("unix"),
+		}}
+	} else {
+		service.ipamRoutes = ipamRoutes{tcp: service.ipamHandlers("tcp")}
+	}
 
 	if err = service.restoreState(); err != nil {
 		return fmt.Errorf("restoring state: %w", err)
@@ -343,8 +350,8 @@ func (service *HTTPRestService) Start(config *common.ServiceConfig) error {
 		return err
 	}
 
-	if config.IPAMSocket {
-		ipamServer, err := startIPAMServer(IPAMUnixSocketPath, service, config.ErrChan)
+	if service.IPAMSocketEnabled() {
+		ipamServer, err := service.ipamRoutes.unix.start(config.ErrChan)
 		if err != nil {
 			return err
 		}
@@ -356,7 +363,7 @@ func (service *HTTPRestService) Start(config *common.ServiceConfig) error {
 
 // IPAMSocketEnabled reports whether the Unix socket listener serves IPAM routes.
 func (service *HTTPRestService) IPAMSocketEnabled() bool {
-	return service.ipamSocket
+	return service.ipamRoutes.unix != nil
 }
 
 // Stop stops the CNS.

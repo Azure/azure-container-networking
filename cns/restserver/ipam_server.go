@@ -15,19 +15,26 @@ const IPAMUnixSocketPath = "/var/run/azure-cns/cns.sock"
 
 const ipamReadHeaderTimeout = 5 * time.Second
 
+type ipamSocket struct {
+	path   string
+	routes map[string]http.HandlerFunc
+}
+
 type ipamServer struct {
 	server   *http.Server
 	listener net.Listener
 }
 
-func startIPAMServer(socketPath string, service *HTTPRestService, errChan chan<- error) (*ipamServer, error) {
-	listener, err := listenIPAMSocket(socketPath)
+func (s *ipamSocket) start(errChan chan<- error) (*ipamServer, error) {
+	listener, err := listenIPAMSocket(s.path)
 	if err != nil {
 		return nil, fmt.Errorf("starting CNS IPAM Unix listener: %w", err)
 	}
 
 	e := echo.New()
-	service.registerIPAMRoutes(e, "unix")
+	for path, handler := range s.routes {
+		registerRoute(e, path, handler)
+	}
 	mux := http.NewServeMux()
 	mountRoutes(mux, e)
 	server := e.Server

@@ -152,9 +152,10 @@ func TestIPAMServerExposesOnlyIPAMRoutes(t *testing.T) {
 	requireRootSocketTests(t)
 	initSocketTestLogger(t)
 	socketPath := filepath.Join(socketTestDirectory(t), "cns.sock")
-	server, err := startIPAMServer(socketPath, &HTTPRestService{}, make(chan error, 1))
-	require.NoError(t, err)
-	t.Cleanup(server.stop)
+	service := NewHTTPTestService(t, common.ServiceConfig{IPAMSocket: true})
+	service.ipamRoutes.unix.path = socketPath
+	// Start must use the transport selected by Init, even with a fresh configuration.
+	require.NoError(t, service.Start(&common.ServiceConfig{ErrChan: make(chan error, 1)}))
 
 	client := &http.Client{
 		Transport: &http.Transport{
@@ -197,11 +198,11 @@ func TestIPAMServerExposesOnlyIPAMRoutes(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, response.StatusCode)
 	require.Equal(t, "404 page not found\n", string(body))
 
-	server.stop()
+	service.Stop()
 	_, err = os.Lstat(socketPath)
 	require.ErrorIs(t, err, os.ErrNotExist)
 
-	restarted, err := startIPAMServer(socketPath, &HTTPRestService{}, make(chan error, 1))
+	restarted, err := service.ipamRoutes.unix.start(make(chan error, 1))
 	require.NoError(t, err)
 	restarted.stop()
 	_, err = os.Lstat(socketPath)

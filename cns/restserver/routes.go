@@ -49,19 +49,33 @@ func (s *HTTPRestService) registerRemoteRoutes(direct bool) {
 	registerRoute(e, cns.NetworkContainersURLPath, s.getOrRefreshNetworkContainers)
 	registerRoute(e, cns.GetNICResources, s.getNICResources)
 	registerRoute(e, cns.RequestClaimResourceInfo, s.requestClaimResourceInfo)
-	if !s.ipamSocket {
-		s.registerIPAMRoutes(e, "tcp")
+	for path, handler := range s.ipamRoutes.tcp {
+		registerRoute(e, path, handler)
 	}
 
 	// TLS can already receive requests. Finish registration before publishing Echo.
 	mountRoutes(s.Listener.GetMux(), e, cns.EndpointPath, cns.V2Prefix+cns.EndpointPath)
 }
 
-func (s *HTTPRestService) registerIPAMRoutes(e *echo.Echo, transport string) {
-	registerRoute(e, cns.RequestIPConfig, NewIPAMHandler(s.RequestIPConfigHandler, transport))
-	registerRoute(e, cns.RequestIPConfigs, NewIPAMHandler(s.RequestIPConfigsHandler, transport))
-	registerRoute(e, cns.ReleaseIPConfig, NewIPAMHandler(s.ReleaseIPConfigHandler, transport))
-	registerRoute(e, cns.ReleaseIPConfigs, NewIPAMHandler(s.ReleaseIPConfigsHandler, transport))
+type ipamRoutes struct {
+	tcp  map[string]http.HandlerFunc
+	unix *ipamSocket
+}
+
+func (s *HTTPRestService) ipamHandlers(transport string) map[string]http.HandlerFunc {
+	return map[string]http.HandlerFunc{
+		cns.RequestIPConfig:  NewIPAMHandler(s.RequestIPConfigHandler, transport),
+		cns.RequestIPConfigs: NewIPAMHandler(s.RequestIPConfigsHandler, transport),
+		cns.ReleaseIPConfig:  NewIPAMHandler(s.ReleaseIPConfigHandler, transport),
+		cns.ReleaseIPConfigs: NewIPAMHandler(s.ReleaseIPConfigsHandler, transport),
+	}
+}
+
+// RegisterLocalIPAMRoutes preserves the local server's POST-only API.
+func (s *HTTPRestService) RegisterLocalIPAMRoutes(e *echo.Echo) {
+	for path, handler := range s.ipamRoutes.tcp {
+		e.POST(path, echo.WrapHandler(handler))
+	}
 }
 
 func registerRoute(e *echo.Echo, path string, handler http.HandlerFunc) {
