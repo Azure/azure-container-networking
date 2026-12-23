@@ -66,9 +66,7 @@ func InitializeMultiTenantController(ctx context.Context, httpRestServiceImpl *r
 
 	// TODO: do we need this to be running?
 	logger.Log.Printf("Starting SyncHostNCVersion")
-	go pollHostNCVersion(ctx, syncInterval, func(ctx context.Context) {
-		httpRestServiceImpl.SyncHostNCVersion(ctx, false)
-	})
+	go pollHostNCVersion(ctx, syncInterval, httpRestServiceImpl.SyncHostNCVersionOnly)
 
 	return nil
 }

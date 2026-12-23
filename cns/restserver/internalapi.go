@@ -159,13 +159,30 @@ func (service *HTTPRestService) SyncNodeStatus(dncEP, infraVnet, nodeID string, 
 	return
 }
 
-// SyncHostNCVersion will check NC version from NMAgent and save it as host NC version in container status.
-// If markIPsAvailable is true, CNS also updates pending IPs when NMAgent programs the NC.
-func (service *HTTPRestService) SyncHostNCVersion(ctx context.Context, markIPsAvailable bool) {
+// SyncHostNCVersion preserves the channel-based API for callers that request a single sync.
+func (service *HTTPRestService) SyncHostNCVersion(ctx context.Context, channelMode string) {
+	if channelMode == cns.CRD {
+		service.SyncHostNCVersionAndIPs(ctx)
+		return
+	}
+	service.SyncHostNCVersionOnly(ctx)
+}
+
+// SyncHostNCVersionOnly records the programmed NC versions without changing pending IPs.
+func (service *HTTPRestService) SyncHostNCVersionOnly(ctx context.Context) {
+	service.runHostNCVersionSync(ctx, func(string, int) {})
+}
+
+// SyncHostNCVersionAndIPs also makes pending IPs available when NMAgent programs their NC.
+func (service *HTTPRestService) SyncHostNCVersionAndIPs(ctx context.Context) {
+	service.runHostNCVersionSync(ctx, service.MarkIpsAsAvailableUntransacted)
+}
+
+func (service *HTTPRestService) runHostNCVersionSync(ctx context.Context, onProgrammed func(string, int)) {
 	service.Lock()
 	defer service.Unlock()
 	start := time.Now()
-	programmedNCCount, err := service.syncHostNCVersion(ctx, markIPsAvailable)
+	programmedNCCount, err := service.syncHostNCVersion(ctx, onProgrammed)
 	// even if we get an error, we want to write the CNI conflist if we have any NC programmed to any version
 	if programmedNCCount > 0 {
 		// This will only be done once per lifetime of the CNS process. This function is threadsafe and will panic
@@ -185,7 +202,7 @@ var errNonExistentContainerStatus = errors.New("nonExistantContainerstatus")
 // does not match the version that DNC claims to have published, this function will call NMAgent and list the latest programmed versions of
 // all NCs and update the CNS state accordingly. This function returns the the total number of NCs on this VM that have been programmed to
 // some version, NOT the number of NCs that are up-to-date.
-func (service *HTTPRestService) syncHostNCVersion(ctx context.Context, markIPsAvailable bool) (int, error) {
+func (service *HTTPRestService) syncHostNCVersion(ctx context.Context, onProgrammed func(string, int)) (int, error) {
 	outdatedNCs := map[string]struct{}{}
 	programmedNCs := map[string]struct{}{}
 	for idx := range service.state.ContainerStatus {
@@ -279,9 +296,7 @@ func (service *HTTPRestService) syncHostNCVersion(ctx context.Context, markIPsAv
 			logger.Errorf("NC version from consolidated sources is decreasing: have %d, got %d", localNCVersion, nmaProgrammedNCVersion)
 			continue
 		}
-		if markIPsAvailable {
-			service.MarkIpsAsAvailableUntransacted(ncInfo.ID, nmaProgrammedNCVersion)
-		}
+		onProgrammed(ncInfo.ID, nmaProgrammedNCVersion)
 		//nolint:staticcheck // SA1019: suppress deprecated logger.Printf usage. Todo: legacy logger usage is consistent in cns repo. Migrates when all logger usage is migrated
 		logger.Printf("Updating NC %s host version from %s to %s", ncID, ncInfo.HostVersion, nmaProgrammedNCVersionStr)
 		ncInfo.HostVersion = nmaProgrammedNCVersionStr

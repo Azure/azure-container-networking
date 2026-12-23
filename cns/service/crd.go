@@ -381,9 +381,7 @@ func InitializeCRDState(ctx context.Context, z *zap.Logger, httpRestService *res
 	syncInterval := time.Duration(cnsconfig.SyncHostNCVersionIntervalMs) * time.Millisecond
 	go func() {
 		logger.Log.Printf("Starting SyncHostNCVersion loop.")
-		pollHostNCVersion(ctx, syncInterval, func(ctx context.Context) {
-			httpRestService.SyncHostNCVersion(ctx, true)
-		})
+		pollHostNCVersion(ctx, syncInterval, httpRestService.SyncHostNCVersionAndIPs)
 		logger.Log.Printf("Stopping SyncHostNCVersion loop.")
 	}()
 	logger.Log.Printf("Initialized SyncHostNCVersion loop.")

@@ -464,12 +464,15 @@ func TestCreateAndUpdateNCWithSecondaryIPNCVersion(t *testing.T) {
 
 func TestSyncHostNCVersion(t *testing.T) {
 	for _, tt := range []struct {
-		name             string
-		markIPsAvailable bool
-		wantState        types.IPState
+		name      string
+		sync      func(*HTTPRestService, context.Context)
+		wantState types.IPState
 	}{
-		{"version only", false, types.PendingProgramming},
-		{"version and IPs", true, types.Available},
+		{"version only", (*HTTPRestService).SyncHostNCVersionOnly, types.PendingProgramming},
+		{"version and IPs", (*HTTPRestService).SyncHostNCVersionAndIPs, types.Available},
+		{"multi-tenant compatibility", func(s *HTTPRestService, ctx context.Context) {
+			s.SyncHostNCVersion(ctx, cns.MultiTenantCRD)
+		}, types.PendingProgramming},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			req := createNCReqeustForSyncHostNCVersion(t)
@@ -511,7 +514,7 @@ func TestSyncHostNCVersion(t *testing.T) {
 			cleanupIMDS := setupIMDSMockAPIsWithCustomIDs(svc, []string{imdsNCID, "nc2"})
 			defer cleanupIMDS()
 
-			svc.SyncHostNCVersion(context.Background(), tt.markIPsAvailable)
+			tt.sync(svc, t.Context())
 			require.NotEmpty(t, req.SecondaryIPConfigs)
 			for id := range req.SecondaryIPConfigs {
 				ip := svc.PodIPConfigState[id]
@@ -567,7 +570,7 @@ func TestPendingIPsGotUpdatedWhenSyncHostNCVersion(t *testing.T) {
 	cleanup := setMockNMAgent(svc, mnma)
 	defer cleanup()
 
-	svc.SyncHostNCVersion(context.Background(), true)
+	svc.SyncHostNCVersion(context.Background(), cns.CRD)
 	containerStatus = svc.state.ContainerStatus[req.NetworkContainerid]
 
 	receivedSecondaryIPConfigs = containerStatus.CreateNetworkContainerRequest.SecondaryIPConfigs
@@ -607,7 +610,7 @@ func TestSyncHostNCVersionErrorMissingNC(t *testing.T) {
 	cleanup := setMockNMAgent(svc, mnma)
 	defer cleanup()
 
-	_, err := svc.syncHostNCVersion(context.Background(), true)
+	_, err := svc.syncHostNCVersion(context.Background(), svc.MarkIpsAsAvailableUntransacted)
 	if err == nil {
 		t.Errorf("Expected error when NC is missing from both NMAgent and IMDS, but got nil")
 	}
@@ -652,7 +655,7 @@ func TestSyncHostNCVersionLocalVersionHigher(t *testing.T) {
 	cleanup := setMockNMAgent(svc, mnma)
 	defer cleanup()
 
-	_, err := svc.syncHostNCVersion(context.Background(), true)
+	_, err := svc.syncHostNCVersion(context.Background(), svc.MarkIpsAsAvailableUntransacted)
 	if err != nil {
 		t.Errorf("Expected sync to succeed, but got error: %v", err)
 	}
@@ -695,7 +698,7 @@ func TestSyncHostNCVersionLocalHigherThanDNC(t *testing.T) {
 
 	// This should detect that localNCVersion (3) > dncNCVersion (1) and log error
 	// but since there are no outdated NCs, it should return successfully
-	_, err := svc.syncHostNCVersion(context.Background(), true)
+	_, err := svc.syncHostNCVersion(context.Background(), svc.MarkIpsAsAvailableUntransacted)
 	if err != nil {
 		t.Errorf("Expected no error when localNCVersion > dncNCVersion (no outdated NCs), but got: %v", err)
 	}
@@ -715,75 +718,73 @@ func TestSyncHostNCVersionLocalHigherThanDNC(t *testing.T) {
 }
 
 func TestSyncHostNCVersionIMDSAPIVersionNotSupported(t *testing.T) {
-	for name, markIPsAvailable := range map[string]bool{"version only": false, "version and IPs": true} {
-		t.Run(name, func(t *testing.T) {
-			req := createNCReqeustForSyncHostNCVersion(t)
+	req := createNCReqeustForSyncHostNCVersion(t)
 
-			// Make the NMA NC up-to-date so it doesn't interfere with the test
-			svc.Lock()
-			nmaNCStatus := svc.state.ContainerStatus[req.NetworkContainerid]
-			nmaNCStatus.HostVersion = "0" // Same as Version "0", so not outdated
-			svc.state.ContainerStatus[req.NetworkContainerid] = nmaNCStatus
-			svc.Unlock()
+	// Make the NMA NC up-to-date so it doesn't interfere with the test
+	svc.Lock()
+	nmaNCStatus := svc.state.ContainerStatus[req.NetworkContainerid]
+	nmaNCStatus.HostVersion = "0" // Same as Version "0", so not outdated
+	svc.state.ContainerStatus[req.NetworkContainerid] = nmaNCStatus
+	svc.Unlock()
 
-			// NMAgent mock - not important for this test, just needs to not interfere
-			mnma := &fakes.NMAgentClientFake{
-				GetNCVersionListF: func(_ context.Context) (nma.NCVersionList, error) {
-					return nma.NCVersionList{Containers: []nma.NCVersion{}}, nil
-				},
-			}
-			cleanup := setMockNMAgent(svc, mnma)
-			defer cleanup()
+	// NMAgent mock - not important for this test, just needs to not interfere
+	mnma := &fakes.NMAgentClientFake{
+		GetNCVersionListF: func(_ context.Context) (nma.NCVersionList, error) {
+			return nma.NCVersionList{Containers: []nma.NCVersion{}}, nil
+		},
+	}
+	cleanup := setMockNMAgent(svc, mnma)
+	defer cleanup()
 
-			// Add IMDS NC that is outdated - this is the focus of the test
-			svc.state.ContainerStatus[imdsNCID] = containerstatus{
-				ID:          imdsNCID,
-				VMVersion:   "0",
-				HostVersion: "-1", // Outdated
-				CreateNetworkContainerRequest: cns.CreateNetworkContainerRequest{
-					NetworkContainerid: imdsNCID,
-					Version:            "1", // Higher than HostVersion
-				},
-			}
+	// Add IMDS NC that is outdated - this is the focus of the test
+	svc.state.ContainerStatus[imdsNCID] = containerstatus{
+		ID:          imdsNCID,
+		VMVersion:   "0",
+		HostVersion: "-1", // Outdated
+		CreateNetworkContainerRequest: cns.CreateNetworkContainerRequest{
+			NetworkContainerid: imdsNCID,
+			Version:            "1", // Higher than HostVersion
+		},
+	}
 
-			// Setup IMDS mock that returns API versions WITHOUT the expected version "2025-07-24"
-			mockIMDS := &struct {
-				networkInterfaces func(_ context.Context) ([]imds.NetworkInterface, error)
-				imdsVersions      func(_ context.Context) (*imds.APIVersionsResponse, error)
-			}{
-				networkInterfaces: func(_ context.Context) ([]imds.NetworkInterface, error) {
-					return []imds.NetworkInterface{
-						{InterfaceCompartmentID: imdsNCID},
-					}, nil
-				},
-				imdsVersions: func(_ context.Context) (*imds.APIVersionsResponse, error) {
-					return &imds.APIVersionsResponse{
-						APIVersions: []string{"2017-03-01", "2021-01-01"}, // Missing "2025-07-24"
-					}, nil
-				},
-			}
-			originalIMDS := svc.imdsClient
-			svc.imdsClient = &mockIMDSAdapter{mockIMDS}
-			defer func() { svc.imdsClient = originalIMDS }()
+	// Setup IMDS mock that returns API versions WITHOUT the expected version "2025-07-24"
+	mockIMDS := &struct {
+		networkInterfaces func(_ context.Context) ([]imds.NetworkInterface, error)
+		imdsVersions      func(_ context.Context) (*imds.APIVersionsResponse, error)
+	}{
+		networkInterfaces: func(_ context.Context) ([]imds.NetworkInterface, error) {
+			return []imds.NetworkInterface{
+				{InterfaceCompartmentID: imdsNCID},
+			}, nil
+		},
+		imdsVersions: func(_ context.Context) (*imds.APIVersionsResponse, error) {
+			return &imds.APIVersionsResponse{
+				APIVersions: []string{"2017-03-01", "2021-01-01"}, // Missing "2025-07-24"
+			}, nil
+		},
+	}
+	originalIMDS := svc.imdsClient
+	svc.imdsClient = &mockIMDSAdapter{mockIMDS}
+	defer func() { svc.imdsClient = originalIMDS }()
 
-			// Test should fail because of outdated IMDS NC that can't be updated
-			_, err := svc.syncHostNCVersion(context.Background(), markIPsAvailable)
-			if err == nil {
-				t.Errorf("Expected error when there are outdated IMDS NCs but API version is not supported, but got nil")
-			}
+	// Test should fail because of outdated IMDS NC that can't be updated
+	_, err := svc.syncHostNCVersion(t.Context(), func(string, int) {
+		t.Error("unexpected update for an unprogrammed NC")
+	})
+	if err == nil {
+		t.Errorf("Expected error when there are outdated IMDS NCs but API version is not supported, but got nil")
+	}
 
-			// Verify the error is about being unable to update NCs
-			expectedErrorText := "unable to update some NCs"
-			if !strings.Contains(err.Error(), expectedErrorText) {
-				t.Errorf("Expected error to contain '%s', but got: %v", expectedErrorText, err)
-			}
+	// Verify the error is about being unable to update NCs
+	expectedErrorText := "unable to update some NCs"
+	if !strings.Contains(err.Error(), expectedErrorText) {
+		t.Errorf("Expected error to contain '%s', but got: %v", expectedErrorText, err)
+	}
 
-			// Only verify IMDS NC state - this is the focus of the test
-			imdsContainerStatus := svc.state.ContainerStatus[imdsNCID]
-			if imdsContainerStatus.HostVersion != "-1" {
-				t.Errorf("Expected IMDS NC HostVersion to remain -1, got %s", imdsContainerStatus.HostVersion)
-			}
-		})
+	// Only verify IMDS NC state - this is the focus of the test
+	imdsContainerStatus := svc.state.ContainerStatus[imdsNCID]
+	if imdsContainerStatus.HostVersion != "-1" {
+		t.Errorf("Expected IMDS NC HostVersion to remain -1, got %s", imdsContainerStatus.HostVersion)
 	}
 }
 
@@ -1546,7 +1547,7 @@ func TestCNIConflistGenerationNewNC(t *testing.T) {
 		imdsClient: fakes.NewMockIMDSClient(),
 	}
 
-	service.SyncHostNCVersion(context.Background(), true)
+	service.SyncHostNCVersion(context.Background(), cns.CRD)
 	// CNI conflist gen happens in goroutine so sleep for a second to let it run
 	time.Sleep(time.Second)
 	assert.Equal(t, 1, mockgen.getGeneratedCount())
@@ -1587,7 +1588,7 @@ func TestCNIConflistGenerationExistingNC(t *testing.T) {
 		imdsClient: fakes.NewMockIMDSClient(),
 	}
 
-	service.SyncHostNCVersion(context.Background(), true)
+	service.SyncHostNCVersion(context.Background(), cns.CRD)
 	// CNI conflist gen happens in goroutine so sleep for a second to let it run
 	time.Sleep(time.Second)
 	assert.Equal(t, 1, mockgen.getGeneratedCount())
@@ -1629,12 +1630,12 @@ func TestCNIConflistGenerationNewNCTwice(t *testing.T) {
 		imdsClient: fakes.NewMockIMDSClient(),
 	}
 
-	service.SyncHostNCVersion(context.Background(), true)
+	service.SyncHostNCVersion(context.Background(), cns.CRD)
 	// CNI conflist gen happens in goroutine so sleep for a second to let it run
 	time.Sleep(time.Second)
 	assert.Equal(t, 1, mockgen.getGeneratedCount())
 
-	service.SyncHostNCVersion(context.Background(), true)
+	service.SyncHostNCVersion(context.Background(), cns.CRD)
 	// CNI conflist gen happens in goroutine so sleep for a second to let it run
 	time.Sleep(time.Second)
 	assert.Equal(t, 1, mockgen.getGeneratedCount()) // should still be one
@@ -1668,7 +1669,7 @@ func TestCNIConflistNotGenerated(t *testing.T) {
 		imdsClient: fakes.NewMockIMDSClient(),
 	}
 
-	service.SyncHostNCVersion(context.Background(), true)
+	service.SyncHostNCVersion(context.Background(), cns.CRD)
 	// CNI conflist gen happens in goroutine so sleep for a second to let it run
 	time.Sleep(time.Second)
 	assert.Equal(t, 0, mockgen.getGeneratedCount())
@@ -1711,7 +1712,7 @@ func TestCNIConflistGenerationOnNMAError(t *testing.T) {
 		imdsClient: fakes.NewMockIMDSClient(),
 	}
 
-	service.SyncHostNCVersion(context.Background(), true)
+	service.SyncHostNCVersion(context.Background(), cns.CRD)
 	// CNI conflist gen happens in goroutine so sleep for a second to let it run
 	time.Sleep(time.Second)
 	assert.Equal(t, 1, mockgen.getGeneratedCount())
