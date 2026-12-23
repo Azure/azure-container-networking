@@ -241,12 +241,6 @@ func main() {
 	}
 	logger.Printf("[Azure CNS] Using config: %+v", cnsconfig)
 
-	conflistGenerator, err := newConflistGenerator(cnsconfig, cniConflistFilepathArg, cniConflistScenarioArg)
-	if err != nil {
-		logger.Log.Errorf("%s", err)
-		os.Exit(1)
-	}
-
 	// Get host metadata and attach it to logger(v2) appinsights config.
 	// If this errors, we will not have metadata in the AI logs. Should we exit?
 	metadata, _ := acn.GetHostMetadata(aitelemetry.MetadataFile)
@@ -281,6 +275,19 @@ func main() {
 	if cnsconfig.EnableLoggerV2 {
 		logger.Printf("hotswapping logger v2") //nolint:staticcheck // ignore new deprecation
 		logger.Log = loggerv2.AsV1(z, c)
+	}
+
+	credentials, err := configureIPAM(z, config.IPAMSocket, conflistEnabled(cnsconfig.EnableCNIConflistGeneration), cnsconfig.IPAMTLS)
+	if err != nil {
+		z.Error("invalid IPAM configuration", zap.Error(err))
+		os.Exit(1)
+	}
+	config.IPAMTLS = credentials.Server
+	endpoint := clientEndpoint(config.IPAMSocket, credentials.Client)
+	conflistGenerator, err := newConflistGenerator(cnsconfig, cniConflistFilepathArg, cniConflistScenarioArg, endpoint)
+	if err != nil {
+		z.Error("CNI conflist initialization failed", zap.Error(err))
+		os.Exit(1)
 	}
 
 	// start the healthz/readyz/metrics server
@@ -498,7 +505,7 @@ func main() {
 	}
 
 	if cnsconfig.EnableAsyncPodDelete {
-		startPodDeleteWatcher(rootCtx, z, cnsconfig)
+		startPodDeleteWatcher(rootCtx, z, cnsconfig, endpoint)
 	}
 
 	if !disableTelemetry {
@@ -544,16 +551,13 @@ func main() {
 	logger.Close()
 }
 
-func startPodDeleteWatcher(ctx context.Context, z *zap.Logger, cnsconfig *configuration.CNSConfig) {
+func startPodDeleteWatcher(ctx context.Context, z *zap.Logger, cnsconfig *configuration.CNSConfig, endpoint ipamEndpoint) {
 	z.Info("AsyncPodDelete is enabled")
 	logger.Log.Printf("AsyncPodDelete is enabled")
-	asyncDeleteSocketPath := ""
-	if cnsconfig.EnableIPAMUnixSocket {
-		asyncDeleteSocketPath = restserver.IPAMUnixSocketPath
-	}
-	client, err := cnsclient.NewWithUnixSocket("", asyncDeleteSocketPath, cnsReqTimeout)
+	client, err := cnsclient.NewWithIPAM("", endpoint.path, endpoint.client, cnsReqTimeout)
 	if err != nil {
 		z.Error("failed to create cnsclient", zap.Error(err))
+		return
 	}
 	go func() {
 		_ = retry.Do(func() error {

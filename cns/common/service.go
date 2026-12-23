@@ -4,6 +4,7 @@
 package common
 
 import (
+	cryptotls "crypto/tls"
 	"errors"
 
 	"github.com/Azure/azure-container-networking/cns/logger"
@@ -43,6 +44,7 @@ type ServiceConfig struct {
 	Server      server
 	ChannelMode string
 	IPAMSocket  bool
+	IPAMTLS     *cryptotls.Config
 	TLSSettings tls.TlsSettings
 	Logger      *zap.Logger
 }

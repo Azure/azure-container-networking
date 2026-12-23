@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Azure/azure-container-networking/cns"
+	"github.com/Azure/azure-container-networking/cns/ipamtls"
 	"github.com/Azure/azure-container-networking/cns/restserver"
 	"github.com/Azure/azure-container-networking/cns/types"
 	"github.com/pkg/errors"
@@ -74,8 +75,9 @@ func (t *routeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 // Client specifies a client to connect to Ipam Plugin.
 type Client struct {
-	client do
-	routes map[string]url.URL
+	client   do
+	routes   map[string]url.URL
+	ipamMTLS bool
 }
 
 type ConnectionFailureErr struct {
@@ -111,6 +113,17 @@ func New(baseURL string, requestTimeout time.Duration) (*Client, error) {
 
 // NewWithUnixSocket sends IPAM requests through an absolute Unix socket path. Other requests use TCP.
 func NewWithUnixSocket(baseURL, unixSocketPath string, requestTimeout time.Duration) (*Client, error) {
+	return NewWithIPAM(baseURL, unixSocketPath, nil, requestTimeout)
+}
+
+// NewWithIPAM selects the transport for the four IPAM routes only.
+func NewWithIPAM(baseURL, unixSocketPath string, mtls *ipamtls.ClientConfig, requestTimeout time.Duration) (*Client, error) {
+	if mtls != nil && unixSocketPath == "" {
+		return nil, errors.New("IPAM mTLS requires a Unix socket")
+	}
+	if mtls == nil && unixSocketPath == ipamtls.SocketPath {
+		return nil, errors.New("missing mTLS configuration for the IPAM socket")
+	}
 	client, err := New(baseURL, requestTimeout)
 	if err != nil || unixSocketPath == "" {
 		return client, err
@@ -120,12 +133,31 @@ func NewWithUnixSocket(baseURL, unixSocketPath string, requestTimeout time.Durat
 	if !ok || tcpTransport == nil {
 		return nil, errors.New("cns Unix transport requires http.DefaultTransport to be *http.Transport")
 	}
-	ipamTransport, err := newUnixIPAMTransport(unixSocketPath, tcpTransport)
+	ipamTransport, err := newUnixIPAMTransport(unixSocketPath, mtls)
 	if err != nil {
 		return nil, err
 	}
 
-	client.client = &http.Client{Transport: &routeTransport{tcp: tcpTransport, ipam: ipamTransport}, Timeout: requestTimeout}
+	client.ipamMTLS = mtls != nil
+	if client.ipamMTLS {
+		for path := range ipamPaths {
+			client.routes[path] = url.URL{Scheme: "https", Host: "localhost", Path: path}
+		}
+	}
+	client.client = &http.Client{
+		Transport: &routeTransport{tcp: tcpTransport, ipam: ipamTransport},
+		Timeout:   requestTimeout,
+		CheckRedirect: func(_ *http.Request, via []*http.Request) error {
+			// Do not replay an IPAM POST or redirect it to a TCP route.
+			if _, ok := ipamPaths[via[0].URL.Path]; ok {
+				return http.ErrUseLastResponse
+			}
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			return nil
+		},
+	}
 	return client, nil
 }
 
@@ -407,9 +439,7 @@ func (c *Client) ReleaseIPAddress(ctx context.Context, ipconfig cns.IPConfigRequ
 	req.Header.Set(headerContentType, contentTypeJSON)
 	res, err := c.client.Do(req)
 	if err != nil {
-		return &ConnectionFailureErr{
-			cause: err,
-		}
+		return c.releaseError(err)
 	}
 	defer res.Body.Close()
 
@@ -460,7 +490,7 @@ func (c *Client) RequestIPs(ctx context.Context, ipconfig cns.IPConfigsRequest) 
 	}
 	defer res.Body.Close()
 
-	if res.StatusCode == http.StatusNotFound {
+	if res.StatusCode == http.StatusNotFound && !c.ipamMTLS {
 		return nil, &CNSClientError{
 			Code: types.UnsupportedAPI,
 			Err:  errors.Errorf("Unsupported API"),
@@ -500,14 +530,12 @@ func (c *Client) ReleaseIPs(ctx context.Context, ipconfig cns.IPConfigsRequest) 
 	req.Header.Set(headerContentType, contentTypeJSON)
 	res, err := c.client.Do(req)
 	if err != nil {
-		return &ConnectionFailureErr{
-			cause: err,
-		}
+		return c.releaseError(err)
 	}
 	defer res.Body.Close()
 
 	// if we get a 404 error
-	if res.StatusCode == http.StatusNotFound {
+	if res.StatusCode == http.StatusNotFound && !c.ipamMTLS {
 		return &CNSClientError{
 			Code: types.UnsupportedAPI,
 			Err:  errors.Errorf("Unsupported API"),
@@ -530,6 +558,15 @@ func (c *Client) ReleaseIPs(ctx context.Context, ipconfig cns.IPConfigsRequest) 
 	}
 
 	return nil
+}
+
+func (c *Client) releaseError(err error) error {
+	if c.ipamMTLS {
+		// Only the Unix dial marks a failed connection for deferred DEL.
+		// Do not queue authentication failures or replay a request after a write.
+		return errors.Wrap(err, "releasing IPs over mTLS")
+	}
+	return NewConnectionFailureErr(err)
 }
 
 // GetIPAddressesMatchingStates takes a variadic number of string parameters, to get all IP Addresses matching a number of states
