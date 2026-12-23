@@ -3,7 +3,6 @@
 package main
 
 import (
-	"crypto/tls"
 	"encoding/json"
 	"io"
 	"net"
@@ -14,8 +13,6 @@ import (
 	"time"
 
 	"github.com/Azure/azure-container-networking/cns"
-	"github.com/Azure/azure-container-networking/cns/ipamtls"
-	"github.com/Azure/azure-container-networking/internal/ipamtest"
 	cniTypes "github.com/containernetworking/cni/pkg/types"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
@@ -24,28 +21,12 @@ import (
 const testCNIVersion = "1.0.0"
 
 func TestPluginUnixSocketAddAndDel(t *testing.T) {
-	t.Run("plain", func(t *testing.T) {
-		testSocketAddAndDel(t, ipamtls.Credentials{})
-	})
-	t.Run("mutual TLS", func(t *testing.T) {
-		files, _ := ipamtest.Certificates(t)
-		creds, err := ipamtls.Prepare(files, false)
-		require.NoError(t, err)
-		testSocketAddAndDel(t, creds)
-	})
-}
-
-func testSocketAddAndDel(t *testing.T, creds ipamtls.Credentials) {
-	t.Helper()
 	socketPath := filepath.Join(t.TempDir(), "cns.sock")
 	var requestCount, releaseCount atomic.Int32
 
 	var listenConfig net.ListenConfig
 	listener, err := listenConfig.Listen(t.Context(), "unix", socketPath)
 	require.NoError(t, err)
-	if creds.Server != nil {
-		listener = tls.NewListener(listener, creds.Server)
-	}
 
 	server := &http.Server{
 		ReadHeaderTimeout: time.Second,
@@ -78,7 +59,6 @@ func testSocketAddAndDel(t *testing.T, creds ipamtls.Credentials) {
 			Name:       "cilium",
 		},
 		CNSSocketPath: socketPath,
-		CNSIPAMMTLS:   creds.Client,
 	})
 	require.NoError(t, err)
 	args := buildArgs("unixContainer", happyPodArgs, stdin)

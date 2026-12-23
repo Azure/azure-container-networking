@@ -53,7 +53,12 @@ CNS reads these two environment variables at startup. Both default to `false`.
 | `false` | `true` | CNS requires valid credentials for this boot or the external files below. CNS reads these files without changes. |
 | `true` | `true` | CNS prepares credentials and requires mTLS. |
 
-Before enforcement, install compatible `azure-vnet` and `azure-ipam` binaries.
+For direct IPAM, install an `azure-vnet` binary that reads `cnsIPAMMTLS` before you enable enforcement.
+If Cilium delegates IPAM to `azure-ipam`, keep `CNS_IPAM_ENFORCE_MTLS` off.
+The current `azure-ipam` plugin does not read `cnsIPAMMTLS`. Its ADD and DEL requests cannot use the secure socket.
+Delegated enforcement requires a later `azure-ipam` update that uses the mTLS client from a CNS release.
+Certificate generation alone does not require a plugin update.
+
 Enable the Linux Unix socket and CNS conflist generation.
 Mount `/var/run/azure-cns` at the same path on the host and in CNS.
 If a prerequisite or certificate fails, enforcement stops startup.
@@ -100,9 +105,9 @@ With enforcement, CNS writes these fields to the IPAM consumer in the conflist:
 ```
 
 Make the client and CA files available at the same paths on the host and in CNS.
-The plugins use HTTPS over the Unix socket without a proxy.
-If CNS is down, the plugins can still defer DEL until CNS starts.
-The CNS watcher uses the same transport as the plugins.
+`azure-vnet` uses HTTPS over the Unix socket without a proxy.
+If CNS is down, `azure-vnet` can still defer DEL until CNS starts.
+The CNS watcher uses the same transport as `azure-vnet`.
 
 ## Transitions
 
