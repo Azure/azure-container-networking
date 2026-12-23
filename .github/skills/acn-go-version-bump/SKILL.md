@@ -494,16 +494,16 @@ done
 - List all files modified
 - Highlight FIPS/crypto requirement changes
 
-### Backport to `release/v1.8`
+### Backport to supported release branches (`release/v1.8`, `release/v1.9`)
 
-**Every Go version change on master MUST be backported to `release/v1.8`.**
+**Every Go version change on master MUST be backported to each supported release branch** (the `backport-release` matrix in `go-version-check.yaml`: currently `release/v1.8` and `release/v1.9`).
 
-1. Check out `release/v1.8`
+1. Check out the release branch (one PR per branch)
 2. Apply same version/SHA changes
 3. If release branch is missing GOEXPERIMENT prerequisites, add those too
 4. Do NOT run `go mod tidy` — existing go.sum remains valid for version bumps
 5. Update the `FROM ...@sha` pins directly in the component and `.pipelines/build/dockerfiles/` Dockerfiles (resolve digests with `skopeo`; never guess)
-6. Title: `chore(release/v1.8): upgrade Go <OLD> → <NEW>`
+6. Title: `chore(release/vX.Y): upgrade Go <OLD> → <NEW>`
 
 ### Tier 1/2 Automation (no agent)
 
