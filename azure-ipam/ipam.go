@@ -12,6 +12,7 @@ import (
 	"github.com/Azure/azure-container-networking/cns"
 	cnscli "github.com/Azure/azure-container-networking/cns/client"
 	"github.com/Azure/azure-container-networking/cns/fsnotify"
+	"github.com/Azure/azure-container-networking/cns/ipamtls"
 	cniSkel "github.com/containernetworking/cni/pkg/skel"
 	cniTypes "github.com/containernetworking/cni/pkg/types"
 	types100 "github.com/containernetworking/cni/pkg/types/100"
@@ -39,6 +40,23 @@ type cnsClient interface {
 	RequestIPs(context.Context, cns.IPConfigsRequest) (*cns.IPConfigsResponse, error)
 	ReleaseIPs(context.Context, cns.IPConfigsRequest) error
 	ReleaseIPAddress(context.Context, cns.IPConfigRequest) error
+}
+
+type netConf struct {
+	cniTypes.NetConf
+	CNSSocketPath string                `json:"cnsSocketPath,omitempty"`
+	CNSIPAMMTLS   *ipamtls.ClientConfig `json:"cnsIPAMMTLS,omitempty"`
+}
+
+func (p *IPAMPlugin) clientFor(conf *netConf) (cnsClient, error) {
+	if conf.CNSIPAMMTLS == nil && conf.CNSSocketPath != ipamtls.SocketPath {
+		return p.cnsClient, nil
+	}
+	client, err := cnscli.NewWithIPAM(cnsBaseURL, conf.CNSSocketPath, conf.CNSIPAMMTLS, cnsReqTimeout)
+	if err != nil {
+		return nil, errors.Wrap(err, "configuring CNS IPAM transport")
+	}
+	return client, nil
 }
 
 // NewPlugin constructs a new IPAM plugin instance with given logger and CNS client
@@ -69,6 +87,10 @@ func (p *IPAMPlugin) CmdAdd(args *cniSkel.CmdArgs) error {
 		return cniTypes.NewError(cniTypes.ErrDecodingFailure, err.Error(), "failed to parse CNI network config from stdin")
 	}
 	p.logger.Debug("Parsed network config", zap.Any("netconf", nwCfg))
+	client, err := p.clientFor(nwCfg)
+	if err != nil {
+		return cniTypes.NewError(cniTypes.ErrInvalidNetworkConfig, err.Error(), "cannot configure CNS transport")
+	}
 
 	// Create ip config request from args
 	req, err := ipconfig.CreateIPConfigsReq(args)
@@ -81,7 +103,7 @@ func (p *IPAMPlugin) CmdAdd(args *cniSkel.CmdArgs) error {
 	p.logger.Debug("Making request to CNS")
 	// if this fails, the caller plugin should execute again with cmdDel before returning error.
 	// https://www.cni.dev/docs/spec/#delegated-plugin-execution-procedure
-	resp, err := p.cnsClient.RequestIPs(context.TODO(), req)
+	resp, err := client.RequestIPs(context.TODO(), req)
 	if err != nil {
 		if cnscli.IsUnsupportedAPI(err) {
 			p.logger.Error("Failed to request IPs using RequestIPs from CNS, going to try RequestIPAddress", zap.Error(err), zap.Any("request", req))
@@ -93,7 +115,7 @@ func (p *IPAMPlugin) CmdAdd(args *cniSkel.CmdArgs) error {
 			p.logger.Debug("Created CNS IP config request", zap.Any("request", ipconfigReq))
 
 			p.logger.Debug("Making request to CNS")
-			res, err := p.cnsClient.RequestIPAddress(context.TODO(), ipconfigReq)
+			res, err := client.RequestIPAddress(context.TODO(), ipconfigReq)
 
 			// if the old API fails as well then we just return the error
 			if err != nil {
@@ -186,6 +208,16 @@ func (p *IPAMPlugin) CmdAdd(args *cniSkel.CmdArgs) error {
 func (p *IPAMPlugin) CmdDel(args *cniSkel.CmdArgs) error {
 	var connectionErr *cnscli.ConnectionFailureErr
 	p.logger.Info("DEL called", zap.Any("args", args))
+	nwCfg := &netConf{}
+	if len(args.StdinData) != 0 {
+		if err := json.Unmarshal(args.StdinData, nwCfg); err != nil {
+			return cniTypes.NewError(cniTypes.ErrDecodingFailure, err.Error(), "failed to parse CNI network config from stdin")
+		}
+	}
+	client, err := p.clientFor(nwCfg)
+	if err != nil {
+		return cniTypes.NewError(cniTypes.ErrInvalidNetworkConfig, err.Error(), "cannot configure CNS transport")
+	}
 
 	// Create ip config request from args
 	req, err := ipconfig.CreateIPConfigsReq(args)
@@ -197,7 +229,7 @@ func (p *IPAMPlugin) CmdDel(args *cniSkel.CmdArgs) error {
 
 	p.logger.Debug("Making request to CNS")
 	// cnsClient enforces it own timeout
-	if err := p.cnsClient.ReleaseIPs(context.TODO(), req); err != nil {
+	if err := client.ReleaseIPs(context.TODO(), req); err != nil {
 		// if we fail a request with a 404 error try using the old API
 		if cnscli.IsUnsupportedAPI(err) {
 			p.logger.Error("Failed to release IPs using ReleaseIPs from CNS, going to try ReleaseIPAddress", zap.Error(err), zap.Any("request", req))
@@ -209,7 +241,7 @@ func (p *IPAMPlugin) CmdDel(args *cniSkel.CmdArgs) error {
 			p.logger.Debug("Created CNS IP config request", zap.Any("request", ipconfigReq))
 
 			p.logger.Debug("Making request to CNS")
-			err = p.cnsClient.ReleaseIPAddress(context.TODO(), ipconfigReq)
+			err = client.ReleaseIPAddress(context.TODO(), ipconfigReq)
 
 			if err != nil {
 				if errors.As(err, &connectionErr) {
@@ -253,16 +285,16 @@ func (p *IPAMPlugin) CmdCheck(args *cniSkel.CmdArgs) error {
 }
 
 // Parse network config from given byte array
-func parseNetConf(b []byte) (*cniTypes.NetConf, error) {
-	netConf := &cniTypes.NetConf{}
-	err := json.Unmarshal(b, netConf)
+func parseNetConf(b []byte) (*netConf, error) {
+	cfg := &netConf{}
+	err := json.Unmarshal(b, cfg)
 	if err != nil {
 		return nil, errors.Wrapf(err, "failed to unmarshal net conf")
 	}
 
-	if netConf.CNIVersion == "" {
-		netConf.CNIVersion = "0.2.0" // default CNI version
+	if cfg.CNIVersion == "" {
+		cfg.CNIVersion = "0.2.0" // default CNI version
 	}
 
-	return netConf, nil
+	return cfg, nil
 }

@@ -16,6 +16,7 @@ import (
 	types100 "github.com/containernetworking/cni/pkg/types/100"
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 )
 
 var (
@@ -508,6 +509,25 @@ func TestCmdAdd(t *testing.T) {
 			}
 			if tt.want != nil {
 				require.Equal(t, tt.want, writer.result)
+			}
+		})
+	}
+}
+
+func TestMTLSRejectsIncompleteConfig(t *testing.T) {
+	plugin, err := NewPlugin(zap.NewNop(), &MockCNSClient{}, nil)
+	require.NoError(t, err)
+	for name, conf := range map[string]string{
+		"missing TLS settings": `{"cnsSocketPath":"/var/run/azure-cns/cns-mtls.sock"}`,
+		"missing certificates": `{"cnsSocketPath":"/var/run/azure-cns/cns-mtls.sock","cnsIPAMMTLS":{"serverName":"cns-ipam.local"}}`,
+		"missing socket":       `{"cnsIPAMMTLS":{"serverName":"cns-ipam.local"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			args := buildArgs("happyArgsSingle", happyPodArgs, []byte(conf))
+			for _, cmd := range []func(*cniSkel.CmdArgs) error{plugin.CmdAdd, plugin.CmdDel} {
+				var cniErr *cniTypes.Error
+				require.ErrorAs(t, cmd(args), &cniErr)
+				require.EqualValues(t, cniTypes.ErrInvalidNetworkConfig, cniErr.Code)
 			}
 		})
 	}
