@@ -114,10 +114,12 @@ With enforcement, CNS writes these fields to the IPAM consumer in the conflist:
 
 Make the client and CA files available at the same paths on the host and in CNS.
 `azure-vnet` uses HTTPS over the Unix socket without a proxy.
+The client rejects HTTP redirects to or from IPAM routes on the socket.
 An authenticated HTTP 404 on a plural route lets the plugin use the singular route over the same secure socket.
 The plugin does not switch routes or transports after a TLS failure.
 
-`azure-vnet` connects to the socket before it reads the credentials.
+Each `azure-vnet` command reads the credentials once, after its first successful socket connection.
+If CNS drops an ADD response, the client still attempts to release the IPs with the same credentials.
 With mTLS, only a failed socket connection can defer DEL.
 If deferred deletion is on, the plugin must write the request to `/var/run/azure-vnet/deleteIDs`.
 If the directory is missing or the write fails, DEL returns an error.

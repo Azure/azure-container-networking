@@ -4,6 +4,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io/fs"
@@ -276,7 +277,8 @@ func main() {
 		logger.Log = loggerv2.AsV1(z, c)
 	}
 
-	credentials, err := configureIPAM(z, cnsconfig.EnableIPAMUnixSocket, conflistEnabled(cnsconfig.EnableCNIConflistGeneration), cnsconfig.IPAMTLS, ipamtls.Prepare)
+	generateConflist := conflistEnabled(cnsconfig.EnableCNIConflistGeneration)
+	credentials, err := configureIPAM(z, cnsconfig.EnableIPAMUnixSocket, generateConflist, cnsconfig.IPAMTLS, ipamtls.Prepare)
 	if err != nil {
 		z.Error("invalid IPAM configuration", zap.Error(err))
 		os.Exit(1)
@@ -297,10 +299,15 @@ func main() {
 			releaseClient = endpointmanager.WithPlatformReleaseIPsManager(client)
 		}
 	}
-	conflistGenerator, err := newConflistGenerator(cnsconfig, cniConflistFilepathArg, cniConflistScenarioArg, endpoint)
-	if err != nil {
-		z.Error("CNI conflist initialization failed", zap.Error(err))
-		os.Exit(1)
+	var conflistGenerator restserver.CNIConflistGenerator
+	if generateConflist {
+		path := cmp.Or(cniConflistFilepathArg, cnsconfig.CNIConflistFilepath)
+		scenario := cmp.Or(cniConflistScenarioArg, cnsconfig.CNIConflistScenario)
+		conflistGenerator, err = newConflistGenerator(path, cniConflistScenario(scenario), endpoint)
+		if err != nil {
+			z.Error("CNI conflist initialization failed", zap.Error(err))
+			os.Exit(1)
+		}
 	}
 
 	// start the healthz/readyz/metrics server
