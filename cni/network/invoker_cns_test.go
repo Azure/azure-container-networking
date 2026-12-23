@@ -1870,7 +1870,7 @@ func TestCNSIPAMInvoker_Add_SwiftV2(t *testing.T) {
 				ibMacAddress: {
 					NICType:    cns.BackendNIC,
 					MacAddress: ibParsedMacAddress,
-					PnPID:      pnpID,
+					PnPID:      network.PnPID(pnpID),
 				},
 			},
 			wantErr: false,
@@ -1981,7 +1981,7 @@ func TestCNSIPAMInvoker_Add_SwiftV2(t *testing.T) {
 				ibMacAddress: {
 					NICType:    cns.BackendNIC,
 					MacAddress: ibParsedMacAddress,
-					PnPID:      pnpID,
+					PnPID:      network.PnPID(pnpID),
 				},
 			},
 			wantErr: false,
@@ -2264,7 +2264,7 @@ func TestAddNICsToCNIResult(t *testing.T) {
 			wantSecondaryInterfacesInfo: map[string]network.InterfaceInfo{
 				macAddress: {
 					MacAddress: newParsedMacAddress,
-					PnPID:      newPnpID,
+					PnPID:      network.PnPID(newPnpID),
 					NICType:    cns.BackendNIC,
 				},
 			},
@@ -2401,6 +2401,21 @@ func TestAddNICsToCNIResult(t *testing.T) {
 	}
 }
 
+func TestAddBackendNICToResultRejectsInvalidPnPID(t *testing.T) {
+	for _, tt := range []struct{ name, id string }{
+		{"missing", ""},
+		{"invalid character", `PCI\VEN_15B3"`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			info := IPResultInfo{nicType: cns.BackendNIC, macAddress: "bc:9a:78:56:34:12", pnpID: tt.id}
+			result := IPAMAddResult{interfaceInfo: map[string]network.InterfaceInfo{}}
+			err := addBackendNICToResult(&info, &result, info.macAddress)
+			require.ErrorIs(t, err, network.ErrInvalidPnPID)
+			require.Empty(t, result.interfaceInfo)
+		})
+	}
+}
+
 // Test to add multiple IB NICs to make sure CNI receives all correct IB info from CNS
 func TestMultipleIBNICsToResult(t *testing.T) {
 	require := require.New(t) //nolint further usage of require without passing t
@@ -2533,17 +2548,17 @@ func TestMultipleIBNICsToResult(t *testing.T) {
 			wantSecondaryInterfacesInfo: map[string]network.InterfaceInfo{
 				firstMacAddress: {
 					MacAddress: firstParsedMacAddress,
-					PnPID:      firstNewPnpID,
+					PnPID:      network.PnPID(firstNewPnpID),
 					NICType:    cns.BackendNIC,
 				},
 				secondMacAddress: {
 					MacAddress: secondParsedMacAddress,
-					PnPID:      secondNewPnpID,
+					PnPID:      network.PnPID(secondNewPnpID),
 					NICType:    cns.BackendNIC,
 				},
 				thirdMacAddress: {
 					MacAddress: thirdParsedMacAddress,
-					PnPID:      thirdNewPnpID,
+					PnPID:      network.PnPID(thirdNewPnpID),
 					NICType:    cns.BackendNIC,
 				},
 			},

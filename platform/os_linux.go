@@ -6,9 +6,10 @@ package platform
 import (
 	"bytes"
 	"context"
-	"fmt"
+	"net/netip"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -56,8 +57,7 @@ func GetOSInfo() string {
 
 func GetProcessSupport() error {
 	p := NewExecClient(nil)
-	cmd := fmt.Sprintf("ps -p %v -o comm=", os.Getpid())
-	_, err := p.ExecuteRawCommand(cmd)
+	_, err := p.ExecuteCommand(context.TODO(), "ps", "-p", strconv.Itoa(os.Getpid()), "-o", "comm=")
 	return err
 }
 
@@ -89,33 +89,6 @@ func (p *execClient) GetLastRebootTime() (time.Time, error) {
 	return rebootTime.UTC(), nil
 }
 
-// Deprecated: ExecuteRawCommand is deprecated, it is recommended to use ExecuteCommand when possible
-func (p *execClient) ExecuteRawCommand(command string) (string, error) {
-	if p.logger != nil {
-		p.logger.Info("[Azure-Utils]", zap.String("command", command))
-	} else {
-		log.Printf("[Azure-Utils] %s", command)
-	}
-
-	var stderr bytes.Buffer
-	var out bytes.Buffer
-
-	// Create a new context and add a timeout to it
-	ctx, cancel := context.WithTimeout(context.Background(), p.Timeout)
-	defer cancel() // The cancel should be deferred so resources are cleaned up
-
-	cmd := exec.CommandContext(ctx, "sh", "-c", command)
-	cmd.Stderr = &stderr
-	cmd.Stdout = &out
-
-	err := cmd.Run()
-	if err != nil {
-		return "", fmt.Errorf("%s:%s", err.Error(), stderr.String())
-	}
-
-	return out.String(), nil
-}
-
 // ExecuteCommand passes its parameters to an exec.CommandContext, runs the command, and returns its output, or an error if the command fails or times out
 func (p *execClient) ExecuteCommand(ctx context.Context, command string, args ...string) (string, error) {
 	if p.logger != nil {
@@ -143,16 +116,11 @@ func (p *execClient) ExecuteCommand(ctx context.Context, command string, args ..
 	return out.String(), nil
 }
 
-func SetOutboundSNAT(subnet string) error {
-	p := NewExecClient(nil)
-	cmd := fmt.Sprintf("iptables -t nat -A POSTROUTING -m iprange ! --dst-range 168.63.129.16 -m addrtype ! --dst-type local ! -d %v -j MASQUERADE",
-		subnet)
-	_, err := p.ExecuteRawCommand(cmd)
-	if err != nil {
-		log.Printf("SNAT Iptable rule was not set")
-		return err
-	}
-	return nil
+func SetOutboundSNAT(ctx context.Context, subnet netip.Prefix) error {
+	_, err := NewExecClient(nil).ExecuteCommand(ctx, "iptables", "-t", "nat", "-A", "POSTROUTING",
+		"-m", "iprange", "!", "--dst-range", "168.63.129.16", "-m", "addrtype", "!", "--dst-type", "local",
+		"!", "-d", subnet.String(), "-j", "MASQUERADE")
+	return err
 }
 
 // ClearNetworkConfiguration clears the azure-vnet.json contents.
@@ -172,8 +140,7 @@ func (p *execClient) ExecutePowershellCommandWithContext(_ context.Context, _ st
 }
 
 func (p *execClient) KillProcessByName(processName string) error {
-	cmd := fmt.Sprintf("pkill -f %v", processName)
-	_, err := p.ExecuteRawCommand(cmd)
+	_, err := p.ExecuteCommand(context.TODO(), "pkill", "-f", processName)
 	return err
 }
 
@@ -203,9 +170,11 @@ func GetOSDetails() (map[string]string, error) {
 
 func GetProcessNameByID(pidstr string) (string, error) {
 	p := NewExecClient(nil)
-	pidstr = strings.Trim(pidstr, "\n")
-	cmd := fmt.Sprintf("ps -p %s -o comm=", pidstr)
-	out, err := p.ExecuteRawCommand(cmd)
+	pid, err := strconv.Atoi(strings.TrimSpace(pidstr))
+	if err != nil {
+		return "", errors.Wrapf(err, "invalid pid %q", pidstr)
+	}
+	out, err := p.ExecuteCommand(context.TODO(), "ps", "-p", strconv.Itoa(pid), "-o", "comm=")
 	if err != nil {
 		log.Printf("GetProcessNameByID returned error: %v", err)
 		return "", err
@@ -219,7 +188,7 @@ func GetProcessNameByID(pidstr string) (string, error) {
 
 func PrintDependencyPackageDetails() {
 	p := NewExecClient(nil)
-	out, err := p.ExecuteRawCommand("iptables --version")
+	out, err := p.ExecuteCommand(context.TODO(), "iptables", "--version")
 	out = strings.TrimSuffix(out, "\n")
 	log.Printf("[cni-net] iptable version:%s, err:%v", out, err)
 }
