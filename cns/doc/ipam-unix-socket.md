@@ -56,7 +56,11 @@ Both environment variables default to `false`. CNS reads them at startup.
 
 Before enforcement, enable the Linux Unix socket and CNS conflist generation.
 Use CNI binaries that support `cnsIPAMMTLS`. Unix socket support alone does not suffice.
-Both `azure-vnet` and `azure-ipam` use the shared CNS client for ADD and DEL.
+`azure-vnet` uses the shared CNS client for ADD and DEL.
+
+If the CNI delegates IPAM to `azure-ipam`, keep enforcement off.
+Delegated enforcement requires a later `azure-ipam` update that uses the client from a CNS release with mTLS support.
+The Cilium conflist includes the mTLS fields, but the current plugin cannot use them.
 
 Mount `/var/run/azure-cns` at the same path in CNS and on the host.
 CNS creates a local certificate authority (CA) once per boot and discards its private key.
