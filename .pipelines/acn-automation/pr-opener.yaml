@@ -12,6 +12,15 @@
 # open issues labeled copilot-assign (assign-copilot.sh). That needs a user
 # identity, so it uses the App acting as a user (refresh token in Key Vault),
 # because GitHub rejects App installation tokens.
+#
+# Setup beyond the App key:
+# - Service connection checks: Branch control (refs/heads/master) and Exclusive Lock. The lock,
+#   together with lockBehavior below, keeps runs from overlapping; without it overlapping runs
+#   invalidate each other's user tokens and authorize-app-user.sh must be re-run.
+# - App permissions: Actions, Contents, Issues and Pull requests read/write (Copilot assignment
+#   needs Actions), with Device Flow enabled.
+# - Pipeline identity: Key Vault Secrets Officer on the acn-automation-user-refresh-token secret;
+#   then run authorize-app-user.sh once.
 
 pr: none
 # With the service connection's Exclusive Lock check, master runs take turns: refreshing the App

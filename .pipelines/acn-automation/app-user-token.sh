@@ -22,7 +22,7 @@ for attempt in 1 2; do
   echo "##vso[task.setsecret]$refresh" >&2
   resp=$(curl -fsS -X POST -H "Accept: application/json" https://github.com/login/oauth/access_token \
     --data-urlencode "client_id=$APP_CLIENT_ID" \
-    --data-urlencode grant_type=refresh_token --data-urlencode "refresh_token=$refresh")
+    --data-urlencode grant_type=refresh_token --data-urlencode "refresh_token=$refresh") || resp='{}'
   access=$(jq -r '.access_token // empty' <<<"$resp")
   new_refresh=$(jq -r '.refresh_token // empty' <<<"$resp")
   if [ -n "$access" ] && [ -n "$new_refresh" ]; then break; fi

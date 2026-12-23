@@ -84,12 +84,12 @@ while IFS= read -r issue; do
     req=$(jq -nc --arg r "$REPO" --arg b "$base" \
       '{assignees:["copilot-swe-agent[bot]"],agent_assignment:{target_repo:$r,base_branch:$b}}')
     if ! resp=$(gh_api -X POST "https://api.github.com/repos/$REPO/issues/$n/assignees" -d "$req"); then
-      echo "##vso[task.logissue type=error]#$n: assignment request failed"
+      echo "##vso[task.logissue type=error]#$n: assignment request failed (a 403 usually means the App lacks Actions read/write)"
       failed=1
       continue
     fi
     if ! jq -e '.assignees | map(.login | ascii_downcase) | any(startswith("copilot"))' <<<"$resp" >/dev/null; then
-      echo "##vso[task.logissue type=error]#$n: Copilot not in assignees after request (is cloud agent enabled for $user?)"
+      echo "##vso[task.logissue type=error]#$n: Copilot not in assignees after request (is cloud agent enabled for $user, and does the App have Actions read/write?)"
       failed=1
       continue
     fi
