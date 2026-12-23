@@ -8,7 +8,6 @@ import (
 	"os"
 
 	"github.com/Azure/azure-container-networking/cns/cniconflist"
-	"github.com/Azure/azure-container-networking/cns/configuration"
 	"github.com/Azure/azure-container-networking/cns/restserver"
 	acnfs "github.com/Azure/azure-container-networking/internal/fs"
 	"github.com/pkg/errors"
@@ -35,21 +34,12 @@ func conflistEnabled(configured bool) bool {
 	return configured || enabled
 }
 
-func newConflistGenerator(cnsconfig *configuration.CNSConfig, path, scenario string, endpoint ipamEndpoint) (restserver.CNIConflistGenerator, error) {
-	if !conflistEnabled(cnsconfig.EnableCNIConflistGeneration) {
-		return nil, nil
-	}
-	if path == "" {
-		path = cnsconfig.CNIConflistFilepath
-	}
+func newConflistGenerator(path string, scenario cniConflistScenario, endpoint ipamEndpoint) (restserver.CNIConflistGenerator, error) {
 	writer, err := acnfs.NewAtomicWriter(path)
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to create atomic writer to generate cni conflist")
 	}
-	if scenario == "" {
-		scenario = cnsconfig.CNIConflistScenario
-	}
-	switch cniConflistScenario(scenario) {
+	switch scenario {
 	case scenarioOverlay, scenarioV4Overlay, scenarioDualStackOverlay:
 		return &cniconflist.OverlayGenerator{Writer: writer, CNSSocketPath: endpoint.path, CNSIPAMMTLS: endpoint.client}, nil
 	case scenarioCilium:

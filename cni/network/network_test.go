@@ -90,6 +90,10 @@ func TestIPAMClientSelection(t *testing.T) {
 			}
 			cfg := nwCfg
 			cfg.MultiTenancy = tc.multiTenancy
+			// An injected invoker needs neither the IPAM socket nor a TCP client for this endpoint.
+			if tc.injected && !tc.multiTenancy {
+				cfg.CNSUrl = "http://invalid%url"
+			}
 			// A consumer of the secure socket must reject missing credentials.
 			cfg.CNSSocketPath = ipamtls.SocketPath
 			cmd := *args

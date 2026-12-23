@@ -140,7 +140,7 @@ func TestIPAMConflist(t *testing.T) {
 	for _, scenario := range []string{"overlay", "v4overlay", "dualStackOverlay", "swift", "cilium", "azurecni-chained-cilium"} {
 		t.Run(scenario, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "azure.conflist")
-			generator, err := newConflistGenerator(cfg, path, scenario, clientEndpoint(true, creds.Client))
+			generator, err := newConflistGenerator(path, cniConflistScenario(scenario), clientEndpoint(true, creds.Client))
 			require.NoError(t, err)
 			require.NoError(t, generator.Generate())
 			require.NoError(t, generator.Close())

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"time"
 )
 
 var errRelativeUnixSocket = stderrors.New("cns Unix socket path must be absolute")
@@ -24,7 +25,11 @@ func newUnixIPAMTransport(socketPath string, loadTLS tlsLoader) (*http.Transport
 	}
 	// Do not inherit proxies or custom TLS dialers from the TCP transport.
 	if loadTLS == nil {
-		return &http.Transport{DialContext: dial}, nil
+		return &http.Transport{
+			DialContext:         dial,
+			IdleConnTimeout:     90 * time.Second,
+			TLSHandshakeTimeout: 10 * time.Second,
+		}, nil
 	}
 	return &http.Transport{
 		DisableKeepAlives: true,

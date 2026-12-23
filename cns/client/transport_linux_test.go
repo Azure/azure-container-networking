@@ -135,6 +135,93 @@ func TestIPAMMTLSDeferredDelete(t *testing.T) {
 	require.ErrorAs(t, client.ReleaseIPAddress(t.Context(), cns.IPConfigRequest{}), &deferred)
 }
 
+func TestIPAMMTLSAddCleanup(t *testing.T) {
+	for _, tc := range []struct {
+		name, request, release string
+	}{
+		{"plural", cns.RequestIPConfigs, cns.ReleaseIPConfigs},
+		{"legacy", cns.RequestIPConfig, cns.ReleaseIPConfig},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files, _ := ipamtest.Certificates(t)
+			creds, err := ipamtls.Prepare(files, false)
+			require.NoError(t, err)
+			path := filepath.Join(t.TempDir(), "ipam.sock")
+			var listen net.ListenConfig
+			l, err := listen.Listen(t.Context(), "unix", path)
+			require.NoError(t, err)
+			var adds, releases atomic.Int32
+			s := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case tc.request:
+					adds.Add(1)
+					_, _ = io.Copy(io.Discard, r.Body)
+					// A lost response triggers cleanup in the same CNI invocation.
+					assert.NoError(t, os.Remove(files.TLSClientCertificatePath))
+					panic(http.ErrAbortHandler)
+				case tc.release:
+					releases.Add(1)
+					_, _ = io.WriteString(w, `{}`)
+				default:
+					t.Errorf("unexpected IPAM request: %s", r.URL.Path)
+				}
+			})}
+			go func() { _ = s.Serve(tls.NewListener(l, creds.Server)) }()
+			t.Cleanup(func() { _ = s.Close() })
+			client, err := NewWithIPAM("", path, creds.Client, time.Second)
+			require.NoError(t, err)
+			if tc.request == cns.RequestIPConfigs {
+				_, err = client.RequestIPs(t.Context(), cns.IPConfigsRequest{})
+			} else {
+				_, err = client.RequestIPAddress(t.Context(), cns.IPConfigRequest{})
+			}
+			require.Error(t, err)
+			require.EqualValues(t, 1, adds.Load())
+			require.EqualValues(t, 1, releases.Load())
+
+			next, err := NewWithIPAM("", path, creds.Client, time.Second)
+			require.NoError(t, err)
+			require.ErrorIs(t, next.ReleaseIPs(t.Context(), cns.IPConfigsRequest{}), os.ErrNotExist)
+		})
+	}
+}
+
+func TestUnixClientRejectsRedirectIntoIPAM(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ipam.sock")
+	var unix atomic.Int32
+	startUnixHTTPServer(t, path, ipConfigsHandler(&unix))
+	tcp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case cns.EndpointAPI:
+			http.Redirect(w, r, cns.RequestIPConfigs, http.StatusTemporaryRedirect)
+		case cns.GetAllNetworkContainers:
+			http.Redirect(w, r, cns.GetNetworkContainerByOrchestratorContext, http.StatusTemporaryRedirect)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	t.Cleanup(tcp.Close)
+	client, err := NewWithUnixSocket(tcp.URL, path, time.Second)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, route string
+		wantStatus  int
+	}{
+		{"TCP to IPAM", cns.EndpointAPI, http.StatusTemporaryRedirect},
+		{"TCP to TCP", cns.GetAllNetworkContainers, http.StatusNoContent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, tcp.URL+tc.route, http.NoBody)
+			require.NoError(t, err)
+			resp, err := client.client.Do(req)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+			require.Equal(t, tc.wantStatus, resp.StatusCode)
+			require.Zero(t, unix.Load())
+		})
+	}
+}
+
 func TestNewWithUnixSocketPrefersUnixSocket(t *testing.T) {
 	socketPath := filepath.Join(t.TempDir(), "cns.sock")
 	var unixRequests atomic.Int32

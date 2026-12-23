@@ -536,7 +536,8 @@ func (plugin *NetPlugin) Add(args *cniSkel.CmdArgs) error {
 	}
 
 	var cnsClient *cnscli.Client
-	if nwCfg.MultiTenancy || (plugin.ipamInvoker == nil && nwCfg.IPAM.Type == network.AzureCNS) {
+	needCNSInvoker := plugin.ipamInvoker == nil && nwCfg.IPAM.Type == network.AzureCNS
+	if nwCfg.MultiTenancy || needCNSInvoker {
 		cnsClient, err = cnscli.NewWithIPAM(nwCfg.CNSUrl, nwCfg.CNSSocketPath, nwCfg.CNSIPAMMTLS, defaultRequestTimeout)
 		if err != nil {
 			return fmt.Errorf("failed to create cns client with error: %w", err)
@@ -578,16 +579,11 @@ func (plugin *NetPlugin) Add(args *cniSkel.CmdArgs) error {
 			return plugin.Errorf("%s", errMsg)
 		}
 	} else {
-		// when nwcfg.multitenancy (use multitenancy flag for swift v1 only) is false
-		if plugin.ipamInvoker == nil {
-			switch nwCfg.IPAM.Type {
-			case network.AzureCNS:
-				plugin.ipamInvoker = NewCNSInvoker(k8sPodName, k8sNamespace, cnsClient, util.ExecutionMode(nwCfg.ExecutionMode), util.IpamMode(nwCfg.IPAM.Mode))
-			default:
-				// legacy
-				nwInfo := plugin.getNetworkInfo(args.Netns, nil, nwCfg)
-				plugin.ipamInvoker = NewAzureIpamInvoker(plugin, &nwInfo)
-			}
+		if needCNSInvoker {
+			plugin.ipamInvoker = NewCNSInvoker(k8sPodName, k8sNamespace, cnsClient, util.ExecutionMode(nwCfg.ExecutionMode), util.IpamMode(nwCfg.IPAM.Mode))
+		} else if plugin.ipamInvoker == nil {
+			nwInfo := plugin.getNetworkInfo(args.Netns, nil, nwCfg)
+			plugin.ipamInvoker = NewAzureIpamInvoker(plugin, &nwInfo)
 		}
 
 		ipamAddResult, err = plugin.addIpamInvoker(ipamAddConfig)
@@ -654,8 +650,10 @@ func (plugin *NetPlugin) Add(args *cniSkel.CmdArgs) error {
 		//	ipamAddResult.interfaceInfo[ifIndex].IPConfigs, epInfo.Data[network.VlanIDKey], k8sPodName, k8sNamespace, plugin.nm.GetNumberOfEndpoints("", nwCfg.Name)))
 		endpointIndex++
 	}
-	if cnsClient == nil {
-		// Endpoint creation uses the non-IPAM CNS routes.
+	// Only host connectivity needs a CNS client when another invoker handles IPAM.
+	if cnsClient == nil && slices.ContainsFunc(epInfos, func(ep *network.EndpointInfo) bool {
+		return ep.NICType == cns.ApipaNIC || ep.AllowInboundFromHostToNC || ep.AllowInboundFromNCToHost
+	}) {
 		cnsClient, err = cnscli.New(nwCfg.CNSUrl, defaultRequestTimeout)
 		if err != nil {
 			return errors.Wrap(err, "failed to create cns client")
