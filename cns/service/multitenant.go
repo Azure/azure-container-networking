@@ -19,7 +19,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 )
 
-func InitializeMultiTenantController(ctx context.Context, httpRestServiceImpl *restserver.HTTPRestService, cnsconfig configuration.CNSConfig) error {
+func InitializeMultiTenantController(ctx context.Context, httpRestServiceImpl *restserver.HTTPRestService, enableIPv6 bool, syncInterval time.Duration) error {
 	var multiTenantController multitenantcontroller.RequestController
 	kubeConfig, err := ctrl.GetConfig()
 	kubeConfig.UserAgent = "azure-cns-" + version
@@ -34,7 +34,7 @@ func InitializeMultiTenantController(ctx context.Context, httpRestServiceImpl *r
 	httpRestServiceImpl.SetNodeOrchestrator(&orchestrator)
 
 	// Create multiTenantController.
-	multiTenantController, err = multitenantoperator.New(httpRestServiceImpl, kubeConfig, cnsconfig.EnableIPv6Multitenancy)
+	multiTenantController, err = multitenantoperator.New(httpRestServiceImpl, kubeConfig, enableIPv6)
 	if err != nil {
 		logger.Log.Errorf("Failed to create multiTenantController:%v", err)
 		return err //nolint:wrapcheck // The caller logs the controller startup error.
@@ -66,20 +66,9 @@ func InitializeMultiTenantController(ctx context.Context, httpRestServiceImpl *r
 
 	// TODO: do we need this to be running?
 	logger.Log.Printf("Starting SyncHostNCVersion")
-	go func() {
-		// Periodically poll vfp programmed NC version from NMAgent
-		tickerChannel := time.Tick(time.Duration(cnsconfig.SyncHostNCVersionIntervalMs) * time.Millisecond)
-		for {
-			select {
-			case <-tickerChannel:
-				timedCtx, cancel := context.WithTimeout(ctx, time.Duration(cnsconfig.SyncHostNCVersionIntervalMs)*time.Millisecond)
-				httpRestServiceImpl.SyncHostNCVersion(timedCtx, cnsconfig.ChannelMode)
-				cancel()
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
+	go pollHostNCVersion(ctx, syncInterval, func(ctx context.Context) {
+		httpRestServiceImpl.SyncHostNCVersion(ctx, false)
+	})
 
 	return nil
 }

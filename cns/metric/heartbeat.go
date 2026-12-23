@@ -11,12 +11,11 @@ import (
 	"github.com/Azure/azure-container-networking/aitelemetry"
 	"github.com/Azure/azure-container-networking/cns"
 	"github.com/Azure/azure-container-networking/cns/logger"
-	"github.com/Azure/azure-container-networking/cns/restserver"
 	"github.com/Azure/azure-container-networking/cns/types"
 )
 
-// SendHeartBeat emits node metrics periodically
-func SendHeartBeat(ctx context.Context, heartbeatInterval time.Duration, nmagentMonitor *restserver.NMAgentMonitor, channelMode string) {
+// SendHeartBeat emits node metrics and includes HomeAZ when a reader is available.
+func SendHeartBeat(ctx context.Context, heartbeatInterval time.Duration, getHomeAZ func(context.Context) cns.GetHomeAzResponse) {
 	ticker := time.NewTicker(heartbeatInterval)
 	defer ticker.Stop()
 	for {
@@ -30,9 +29,8 @@ func SendHeartBeat(ctx context.Context, heartbeatInterval time.Duration, nmagent
 				Value:            1.0,
 				CustomDimensions: make(map[string]string),
 			}
-			// add azr metrics when channel mode is direct
-			if channelMode == cns.Direct {
-				getHomeAzResp := nmagentMonitor.GetHomeAz(ctx)
+			if getHomeAZ != nil {
+				getHomeAzResp := getHomeAZ(ctx)
 				switch getHomeAzResp.Response.ReturnCode { //nolint:exhaustive // ignore exhaustive types check
 				case types.Success:
 					metric.CustomDimensions[logger.IsAZRSupportedStr] = strconv.FormatBool(getHomeAzResp.HomeAzResponse.IsSupported)

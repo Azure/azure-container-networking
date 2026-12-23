@@ -11,6 +11,7 @@ import (
 	"github.com/Azure/azure-container-networking/cns/configuration"
 	"github.com/Azure/azure-container-networking/cns/fakes"
 	"github.com/Azure/azure-container-networking/cns/logger"
+	"github.com/Azure/azure-container-networking/cns/restserver"
 	mtv1alpha1 "github.com/Azure/azure-container-networking/crd/multitenancy/api/v1alpha1"
 	"github.com/Azure/azure-container-networking/nmagent"
 	"github.com/pkg/errors"
@@ -292,6 +293,56 @@ func TestBuildAndCreateNodeInfo_MultiTenantCRD(t *testing.T) {
 
 func TestResolveChannel(t *testing.T) {
 	t.Parallel()
+	for _, tt := range []struct {
+		mode          string
+		managed       bool
+		wantMode      string
+		monitorHomeAZ bool
+		disableAPIPA  bool
+		before, after bool
+	}{
+		{mode: cns.Direct, wantMode: cns.Direct, monitorHomeAZ: true, before: true},
+		{mode: cns.Direct, managed: true, wantMode: cns.Managed, monitorHomeAZ: true, before: true, after: true},
+		{mode: cns.CRD, wantMode: cns.CRD, disableAPIPA: true, before: true},
+		{mode: cns.CRD, managed: true, wantMode: cns.Managed, after: true},
+		{mode: cns.Managed, wantMode: cns.Managed, after: true},
+		{mode: cns.Managed, managed: true, wantMode: cns.Managed, after: true},
+		{mode: cns.AzureHost, wantMode: cns.AzureHost, before: true, after: true},
+		{mode: cns.AzureHost, managed: true, wantMode: cns.Managed, after: true},
+		{mode: cns.MultiTenantCRD, wantMode: cns.MultiTenantCRD, before: true},
+		{mode: cns.MultiTenantCRD, managed: true, wantMode: cns.Managed, after: true},
+		{mode: "", wantMode: ""},
+	} {
+		name := tt.mode
+		if tt.managed {
+			name += " with --managed"
+		}
+		t.Run(name, func(t *testing.T) {
+			cfg := &configuration.CNSConfig{ChannelMode: tt.mode}
+			got := resolveChannel(cfg, tt.managed, configuration.ManagedSettings{}, nil, nil)
+			assert.Equal(t, tt.wantMode, got.mode)
+			assert.Equal(t, tt.monitorHomeAZ, got.monitorHomeAZ)
+			assert.Equal(t, tt.disableAPIPA, got.disableHostNCApipa)
+			assert.Equal(t, tt.before, got.beforeListeners != nil)
+			assert.Equal(t, tt.after, got.afterListeners != nil)
+		})
+	}
+}
+
+func TestChannelDefersValidationUntilItsListenerPhase(t *testing.T) {
+	t.Parallel()
+	cfg := &configuration.CNSConfig{ChannelMode: cns.AzureHost}
+	service := &restserver.HTTPRestService{}
+	host := resolveChannel(cfg, false, configuration.ManagedSettings{}, nil, nil)
+	managed := resolveChannel(cfg, true, configuration.ManagedSettings{}, nil, nil)
+
+	require.ErrorContains(t, host.beforeListeners(t.Context(), service), "ManageEndpointState")
+	require.Nil(t, managed.beforeListeners)
+	require.ErrorIs(t, managed.afterListeners(t.Context(), service), errMissingManagedSettings)
+}
+
+func TestManagedSettings(t *testing.T) {
+	t.Parallel()
 	settings := configuration.ManagedSettings{
 		PrivateEndpoint: "config-endpoint", InfrastructureNetworkID: "config-network", NodeID: "config-node",
 		NodeSyncIntervalInSeconds: 42,
@@ -302,44 +353,7 @@ func TestResolveChannel(t *testing.T) {
 	override := flags
 	override.NodeSyncIntervalInSeconds = settings.NodeSyncIntervalInSeconds
 
-	for _, tt := range []struct {
-		name       string
-		mode       string
-		managed    bool
-		wantMode   string
-		wantDirect bool
-		wantValues configuration.ManagedSettings
-	}{
-		{"Direct", cns.Direct, false, cns.Direct, true, settings},
-		{"Direct with --managed", cns.Direct, true, cns.Managed, true, override},
-		{"CRD with --managed", cns.CRD, true, cns.Managed, false, override},
-		{"Managed", cns.Managed, false, cns.Managed, false, settings},
-		{"Managed with --managed", cns.Managed, true, cns.Managed, false, settings},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			got := resolveChannel(tt.mode, tt.managed, settings, flags)
-			assert.Equal(t, tt.wantMode, got.mode)
-			assert.Equal(t, tt.wantDirect, got.direct)
-			assert.Equal(t, tt.wantValues, got.managed)
-		})
-	}
-}
-
-func TestShouldDisableHostNCApipaEndpointAPIs(t *testing.T) {
-	tests := []struct {
-		channelMode string
-		want        bool
-	}{
-		{channelMode: cns.CRD, want: true},
-		{channelMode: cns.Direct, want: false},
-		{channelMode: cns.Managed, want: false},
-		{channelMode: cns.AzureHost, want: false},
-		{channelMode: cns.MultiTenantCRD, want: false},
-		{channelMode: "", want: false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.channelMode, func(t *testing.T) {
-			assert.Equal(t, tt.want, shouldDisableHostNCApipaEndpointAPIs(tt.channelMode))
-		})
-	}
+	assert.Equal(t, settings, managedSettings(cns.Managed, settings, flags))
+	assert.Equal(t, override, managedSettings(cns.Direct, settings, flags))
+	assert.Equal(t, override, managedSettings(cns.CRD, settings, flags))
 }

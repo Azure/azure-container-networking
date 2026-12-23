@@ -198,9 +198,10 @@ func InitializeCRDState(ctx context.Context, z *zap.Logger, httpRestService *res
 		return errors.Wrap(err, "failed to initialize ip state")
 	}
 
+	swiftV2, prefixClamp := cnsconfig.EnableSwiftV2, cnsconfig.IPv6PrefixClamp
 	initializerWrapper := func(nnc *v1alpha.NodeNetworkConfig) error {
 		logger.Log.Printf("Reconciling initial CNS state")
-		if initErr := reconcileInitialCNSState(nnc, httpRestService, podInfoByIPProvider, cnsconfig.EnableSwiftV2, cnsconfig.IPv6PrefixClamp); initErr != nil {
+		if initErr := reconcileInitialCNSState(nnc, httpRestService, podInfoByIPProvider, swiftV2, prefixClamp); initErr != nil {
 			return initErr
 		}
 		hasNNCInitialized.Set(1)
@@ -271,7 +272,7 @@ func InitializeCRDState(ctx context.Context, z *zap.Logger, httpRestService *res
 	nodeIP := configuration.NodeIP()
 	nncReconciler := nncctrl.NewReconciler(
 		httpRestService, initializerWrapper, nncCh, nodeIP,
-		cnsconfig.EnableSwiftV2, cnsconfig.IPv6PrefixClamp, cnsconfig.EnableOverlayBlackholeRoutes,
+		swiftV2, prefixClamp, cnsconfig.EnableOverlayBlackholeRoutes,
 	)
 	// Publish the overlay pod CIDRs to the CiliumNode in the background. Reads use the
 	// uncached API reader: the CiliumNode CRD may not exist yet, and an informer on it
@@ -300,7 +301,7 @@ func InitializeCRDState(ctx context.Context, z *zap.Logger, httpRestService *res
 		return errors.Wrapf(err, "failed to setup pod watcher with manager")
 	}
 
-	if cnsconfig.EnableSwiftV2 {
+	if swiftV2 {
 		if err := mtpncctrl.SetupWithManager(manager); err != nil {
 			return errors.Wrapf(err, "failed to setup mtpnc reconciler with manager")
 		}
@@ -377,21 +378,13 @@ func InitializeCRDState(ctx context.Context, z *zap.Logger, httpRestService *res
 		break
 	}
 
+	syncInterval := time.Duration(cnsconfig.SyncHostNCVersionIntervalMs) * time.Millisecond
 	go func() {
 		logger.Log.Printf("Starting SyncHostNCVersion loop.")
-		// Periodically poll vfp programmed NC version from NMAgent
-		tickerChannel := time.Tick(time.Duration(cnsconfig.SyncHostNCVersionIntervalMs) * time.Millisecond)
-		for {
-			select {
-			case <-tickerChannel:
-				timedCtx, cancel := context.WithTimeout(ctx, time.Duration(cnsconfig.SyncHostNCVersionIntervalMs)*time.Millisecond)
-				httpRestService.SyncHostNCVersion(timedCtx, cnsconfig.ChannelMode)
-				cancel()
-			case <-ctx.Done():
-				logger.Log.Printf("Stopping SyncHostNCVersion loop.")
-				return
-			}
-		}
+		pollHostNCVersion(ctx, syncInterval, func(ctx context.Context) {
+			httpRestService.SyncHostNCVersion(ctx, true)
+		})
+		logger.Log.Printf("Stopping SyncHostNCVersion loop.")
 	}()
 	logger.Log.Printf("Initialized SyncHostNCVersion loop.")
 	return nil

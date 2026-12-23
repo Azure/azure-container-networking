@@ -160,12 +160,12 @@ func (service *HTTPRestService) SyncNodeStatus(dncEP, infraVnet, nodeID string, 
 }
 
 // SyncHostNCVersion will check NC version from NMAgent and save it as host NC version in container status.
-// If NMAgent NC version got updated, CNS will refresh the pending programming IP status.
-func (service *HTTPRestService) SyncHostNCVersion(ctx context.Context, channelMode string) {
+// If markIPsAvailable is true, CNS also updates pending IPs when NMAgent programs the NC.
+func (service *HTTPRestService) SyncHostNCVersion(ctx context.Context, markIPsAvailable bool) {
 	service.Lock()
 	defer service.Unlock()
 	start := time.Now()
-	programmedNCCount, err := service.syncHostNCVersion(ctx, channelMode)
+	programmedNCCount, err := service.syncHostNCVersion(ctx, markIPsAvailable)
 	// even if we get an error, we want to write the CNI conflist if we have any NC programmed to any version
 	if programmedNCCount > 0 {
 		// This will only be done once per lifetime of the CNS process. This function is threadsafe and will panic
@@ -185,7 +185,7 @@ var errNonExistentContainerStatus = errors.New("nonExistantContainerstatus")
 // does not match the version that DNC claims to have published, this function will call NMAgent and list the latest programmed versions of
 // all NCs and update the CNS state accordingly. This function returns the the total number of NCs on this VM that have been programmed to
 // some version, NOT the number of NCs that are up-to-date.
-func (service *HTTPRestService) syncHostNCVersion(ctx context.Context, channelMode string) (int, error) {
+func (service *HTTPRestService) syncHostNCVersion(ctx context.Context, markIPsAvailable bool) (int, error) {
 	outdatedNCs := map[string]struct{}{}
 	programmedNCs := map[string]struct{}{}
 	for idx := range service.state.ContainerStatus {
@@ -279,7 +279,7 @@ func (service *HTTPRestService) syncHostNCVersion(ctx context.Context, channelMo
 			logger.Errorf("NC version from consolidated sources is decreasing: have %d, got %d", localNCVersion, nmaProgrammedNCVersion)
 			continue
 		}
-		if channelMode == cns.CRD {
+		if markIPsAvailable {
 			service.MarkIpsAsAvailableUntransacted(ncInfo.ID, nmaProgrammedNCVersion)
 		}
 		//nolint:staticcheck // SA1019: suppress deprecated logger.Printf usage. Todo: legacy logger usage is consistent in cns repo. Migrates when all logger usage is migrated

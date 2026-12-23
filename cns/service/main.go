@@ -96,15 +96,6 @@ func init() {
 	}()
 }
 
-// shouldDisableHostNCApipaEndpointAPIs reports whether the host-NC APIPA endpoint create/delete APIs must be
-// disabled for the given channel mode. In CRD mode (AKS), NCs are sourced from the NodeNetworkConfig CRD
-// and the NNC->NC conversion never sets AllowHostToNCCommunication/AllowNCToHostCommunication, and the
-// AKS SwiftV2 path has no APIPA support either, so no legitimate NC can use these APIs. The only consumers
-// (SwiftV1 multitenancy and standalone SwiftV2 ApipaNIC) run in Direct/Managed mode and are unaffected.
-func shouldDisableHostNCApipaEndpointAPIs(channelMode string) bool {
-	return channelMode == cns.CRD
-}
-
 func startTelemetryService(ctx context.Context) {
 	var config aitelemetry.AIConfig
 
@@ -316,13 +307,15 @@ func main() {
 	}
 
 	managed, _ := acn.GetArg(acn.OptManaged).(bool)
-	channel := resolveChannel(cnsconfig.ChannelMode, managed, cnsconfig.ManagedSettings, managedFlags)
+	channel := resolveChannel(cnsconfig, managed, managedFlags, z, nmaClient)
 	config.ChannelMode = channel.mode
 
 	nmagentMonitor := restserver.NewNMAgentMonitor(nmaClient, time.Duration(cnsconfig.AZRSettings.PopulateHomeAzCacheRetryIntervalSecs)*time.Second)
-	if channel.direct {
+	var getHomeAZ func(context.Context) cns.GetHomeAzResponse
+	if channel.monitorHomeAZ {
 		nmagentMonitor.Start()
 		defer nmagentMonitor.Stop()
+		getHomeAZ = nmagentMonitor.GetHomeAz
 	}
 
 	if telemetryDaemonEnabled {
@@ -409,10 +402,11 @@ func main() {
 	httpRemoteRestService.SetOption(acn.OptManageEndpointState, cnsconfig.ManageEndpointState)
 	httpRemoteRestService.SetOption(acn.OptEnableStaleHNSCleanupOnNCCreate, cnsconfig.EnableStaleHNSCleanupOnNCCreate)
 	httpRemoteRestService.SetOption(acn.OptVFPPendingRetryTimeoutMs, cnsconfig.VFPPendingRetryTimeoutMs)
-	httpRemoteRestService.SetOption(acn.OptDisableHostNCApipaEndpointAPIs, shouldDisableHostNCApipaEndpointAPIs(config.ChannelMode))
+	httpRemoteRestService.SetOption(acn.OptDisableHostNCApipaEndpointAPIs, channel.disableHostNCApipa)
 
 	// Create default ext network if commandline option is set
-	if len(strings.TrimSpace(createDefaultExtNetworkType)) > 0 {
+	createExtNetwork := strings.TrimSpace(createDefaultExtNetworkType) != ""
+	if createExtNetwork {
 		if err := hnsclient.CreateDefaultExtNetwork(createDefaultExtNetworkType); err == nil {
 			logger.Printf("[Azure CNS] Successfully created default ext network")
 		} else {
@@ -455,33 +449,10 @@ func main() {
 	}
 
 	// Restore state and install middleware before the listeners accept requests.
-	if channel.direct {
-		initializeDirect(rootCtx, httpRemoteRestService, cnsconfig.MellanoxMonitorIntervalSecs)
-	}
-	switch config.ChannelMode {
-	case cns.CRD:
-		if err = initializeCRD(rootCtx, z, httpRemoteRestService, cnsconfig); err != nil {
+	if channel.beforeListeners != nil {
+		if err = channel.beforeListeners(rootCtx, httpRemoteRestService); err != nil {
 			logger.Log.Errorf("%s", err)
 			return
-		}
-	case cns.AzureHost:
-		if err = initializeAzureHost(rootCtx, httpRemoteRestService, cnsconfig.ManageEndpointState); err != nil {
-			logger.Log.Errorf("%s", err)
-			return
-		}
-	case cns.MultiTenantCRD:
-		err = InitializeMultiTenantController(rootCtx, httpRemoteRestService, *cnsconfig)
-		if err != nil {
-			logger.Errorf("Failed to start multiTenantController, err:%v.\n", err)
-			return
-		}
-
-		if cnsconfig.EnableHomeAZMultitenancy {
-			// Populate the NodeInfo CRD with HomeAZ for multi-tenant nodes
-			if err = createOrUpdateNodeInfoCRDForMultiTenant(rootCtx); err != nil {
-				z.Error("Failed to create or update NodeInfo CRD for multi-tenant", zap.Error(err))
-				return
-			}
 		}
 	}
 
@@ -502,19 +473,15 @@ func main() {
 	}
 
 	if !disableTelemetry {
-		go metric.SendHeartBeat(rootCtx, time.Minute*time.Duration(cnsconfig.TelemetrySettings.HeartBeatIntervalInMins), nmagentMonitor, cnsconfig.ChannelMode)
+		go metric.SendHeartBeat(rootCtx, time.Minute*time.Duration(cnsconfig.TelemetrySettings.HeartBeatIntervalInMins), getHomeAZ)
 		go httpRemoteRestService.SendNCSnapShotPeriodically(rootCtx, cnsconfig.TelemetrySettings.SnapshotIntervalInMins)
 	}
 
-	switch config.ChannelMode {
-	case cns.Managed:
-		if err = startManaged(rootCtx, httpRemoteRestService, nmaClient, channel.managed); err != nil {
+	if channel.afterListeners != nil {
+		if err = channel.afterListeners(rootCtx, httpRemoteRestService); err != nil {
 			logger.Log.Errorf("%s", err)
 			return
 		}
-	case cns.AzureHost:
-		// Fetch IPs and publish the conflist only after CNS can serve CNI requests.
-		httpRemoteRestService.StartNodeSubnet(rootCtx)
 	}
 
 	// mark the service as "ready"
@@ -522,7 +489,7 @@ func main() {
 	// block until process exiting
 	<-rootCtx.Done()
 
-	if len(strings.TrimSpace(createDefaultExtNetworkType)) > 0 {
+	if createExtNetwork {
 		if err := hnsclient.DeleteDefaultExtNetwork(); err == nil {
 			logger.Printf("[Azure CNS] Successfully deleted default ext network")
 		} else {

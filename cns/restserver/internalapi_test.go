@@ -463,10 +463,15 @@ func TestCreateAndUpdateNCWithSecondaryIPNCVersion(t *testing.T) {
 }
 
 func TestSyncHostNCVersion(t *testing.T) {
-	// cns.KubernetesCRD has one more logic compared to other orchestrator type, so test both of them
-	orchestratorTypes := []string{cns.Kubernetes, cns.KubernetesCRD}
-	for _, orchestratorType := range orchestratorTypes {
-		t.Run(orchestratorType, func(t *testing.T) {
+	for _, tt := range []struct {
+		name             string
+		markIPsAvailable bool
+		wantState        types.IPState
+	}{
+		{"version only", false, types.PendingProgramming},
+		{"version and IPs", true, types.Available},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
 			req := createNCReqeustForSyncHostNCVersion(t)
 			containerStatus := svc.state.ContainerStatus[req.NetworkContainerid]
 			if containerStatus.HostVersion != "-1" {
@@ -506,8 +511,12 @@ func TestSyncHostNCVersion(t *testing.T) {
 			cleanupIMDS := setupIMDSMockAPIsWithCustomIDs(svc, []string{imdsNCID, "nc2"})
 			defer cleanupIMDS()
 
-			// When syncing the host NC version, it will use the orchestratorType passed in.
-			svc.SyncHostNCVersion(context.Background(), orchestratorType)
+			svc.SyncHostNCVersion(context.Background(), tt.markIPsAvailable)
+			require.NotEmpty(t, req.SecondaryIPConfigs)
+			for id := range req.SecondaryIPConfigs {
+				ip := svc.PodIPConfigState[id]
+				assert.Equal(t, tt.wantState, ip.GetState())
+			}
 			containerStatus = svc.state.ContainerStatus[req.NetworkContainerid]
 			if containerStatus.HostVersion != "0" {
 				t.Errorf("Unexpected containerStatus.HostVersion %s, expected host version should be 0 in string", containerStatus.HostVersion)
@@ -558,7 +567,7 @@ func TestPendingIPsGotUpdatedWhenSyncHostNCVersion(t *testing.T) {
 	cleanup := setMockNMAgent(svc, mnma)
 	defer cleanup()
 
-	svc.SyncHostNCVersion(context.Background(), cns.CRD)
+	svc.SyncHostNCVersion(context.Background(), true)
 	containerStatus = svc.state.ContainerStatus[req.NetworkContainerid]
 
 	receivedSecondaryIPConfigs = containerStatus.CreateNetworkContainerRequest.SecondaryIPConfigs
@@ -598,7 +607,7 @@ func TestSyncHostNCVersionErrorMissingNC(t *testing.T) {
 	cleanup := setMockNMAgent(svc, mnma)
 	defer cleanup()
 
-	_, err := svc.syncHostNCVersion(context.Background(), cns.KubernetesCRD)
+	_, err := svc.syncHostNCVersion(context.Background(), true)
 	if err == nil {
 		t.Errorf("Expected error when NC is missing from both NMAgent and IMDS, but got nil")
 	}
@@ -643,7 +652,7 @@ func TestSyncHostNCVersionLocalVersionHigher(t *testing.T) {
 	cleanup := setMockNMAgent(svc, mnma)
 	defer cleanup()
 
-	_, err := svc.syncHostNCVersion(context.Background(), cns.KubernetesCRD)
+	_, err := svc.syncHostNCVersion(context.Background(), true)
 	if err != nil {
 		t.Errorf("Expected sync to succeed, but got error: %v", err)
 	}
@@ -686,7 +695,7 @@ func TestSyncHostNCVersionLocalHigherThanDNC(t *testing.T) {
 
 	// This should detect that localNCVersion (3) > dncNCVersion (1) and log error
 	// but since there are no outdated NCs, it should return successfully
-	_, err := svc.syncHostNCVersion(context.Background(), cns.KubernetesCRD)
+	_, err := svc.syncHostNCVersion(context.Background(), true)
 	if err != nil {
 		t.Errorf("Expected no error when localNCVersion > dncNCVersion (no outdated NCs), but got: %v", err)
 	}
@@ -706,9 +715,8 @@ func TestSyncHostNCVersionLocalHigherThanDNC(t *testing.T) {
 }
 
 func TestSyncHostNCVersionIMDSAPIVersionNotSupported(t *testing.T) {
-	orchestratorTypes := []string{cns.Kubernetes, cns.KubernetesCRD}
-	for _, orchestratorType := range orchestratorTypes {
-		t.Run(orchestratorType, func(t *testing.T) {
+	for name, markIPsAvailable := range map[string]bool{"version only": false, "version and IPs": true} {
+		t.Run(name, func(t *testing.T) {
 			req := createNCReqeustForSyncHostNCVersion(t)
 
 			// Make the NMA NC up-to-date so it doesn't interfere with the test
@@ -759,7 +767,7 @@ func TestSyncHostNCVersionIMDSAPIVersionNotSupported(t *testing.T) {
 			defer func() { svc.imdsClient = originalIMDS }()
 
 			// Test should fail because of outdated IMDS NC that can't be updated
-			_, err := svc.syncHostNCVersion(context.Background(), orchestratorType)
+			_, err := svc.syncHostNCVersion(context.Background(), markIPsAvailable)
 			if err == nil {
 				t.Errorf("Expected error when there are outdated IMDS NCs but API version is not supported, but got nil")
 			}
@@ -1538,7 +1546,7 @@ func TestCNIConflistGenerationNewNC(t *testing.T) {
 		imdsClient: fakes.NewMockIMDSClient(),
 	}
 
-	service.SyncHostNCVersion(context.Background(), cns.CRD)
+	service.SyncHostNCVersion(context.Background(), true)
 	// CNI conflist gen happens in goroutine so sleep for a second to let it run
 	time.Sleep(time.Second)
 	assert.Equal(t, 1, mockgen.getGeneratedCount())
@@ -1579,7 +1587,7 @@ func TestCNIConflistGenerationExistingNC(t *testing.T) {
 		imdsClient: fakes.NewMockIMDSClient(),
 	}
 
-	service.SyncHostNCVersion(context.Background(), cns.CRD)
+	service.SyncHostNCVersion(context.Background(), true)
 	// CNI conflist gen happens in goroutine so sleep for a second to let it run
 	time.Sleep(time.Second)
 	assert.Equal(t, 1, mockgen.getGeneratedCount())
@@ -1621,12 +1629,12 @@ func TestCNIConflistGenerationNewNCTwice(t *testing.T) {
 		imdsClient: fakes.NewMockIMDSClient(),
 	}
 
-	service.SyncHostNCVersion(context.Background(), cns.CRD)
+	service.SyncHostNCVersion(context.Background(), true)
 	// CNI conflist gen happens in goroutine so sleep for a second to let it run
 	time.Sleep(time.Second)
 	assert.Equal(t, 1, mockgen.getGeneratedCount())
 
-	service.SyncHostNCVersion(context.Background(), cns.CRD)
+	service.SyncHostNCVersion(context.Background(), true)
 	// CNI conflist gen happens in goroutine so sleep for a second to let it run
 	time.Sleep(time.Second)
 	assert.Equal(t, 1, mockgen.getGeneratedCount()) // should still be one
@@ -1660,7 +1668,7 @@ func TestCNIConflistNotGenerated(t *testing.T) {
 		imdsClient: fakes.NewMockIMDSClient(),
 	}
 
-	service.SyncHostNCVersion(context.Background(), cns.CRD)
+	service.SyncHostNCVersion(context.Background(), true)
 	// CNI conflist gen happens in goroutine so sleep for a second to let it run
 	time.Sleep(time.Second)
 	assert.Equal(t, 0, mockgen.getGeneratedCount())
@@ -1703,7 +1711,7 @@ func TestCNIConflistGenerationOnNMAError(t *testing.T) {
 		imdsClient: fakes.NewMockIMDSClient(),
 	}
 
-	service.SyncHostNCVersion(context.Background(), cns.CRD)
+	service.SyncHostNCVersion(context.Background(), true)
 	// CNI conflist gen happens in goroutine so sleep for a second to let it run
 	time.Sleep(time.Second)
 	assert.Equal(t, 1, mockgen.getGeneratedCount())
