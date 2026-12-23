@@ -32,6 +32,49 @@ func (m *MockHTTPClient) Do(_ *http.Request) (*http.Response, error) {
 	return m.Response, m.Err
 }
 
+type nodeProbe struct {
+	done <-chan struct{}
+}
+
+func (p *nodeProbe) SupportedAPIs(ctx context.Context) ([]string, error) {
+	p.done = ctx.Done()
+	return nil, nil
+}
+
+type cancelRegistration struct {
+	cancel context.CancelFunc
+	calls  int
+}
+
+func (c *cancelRegistration) Do(req *http.Request) (*http.Response, error) {
+	c.calls++
+	if c.calls > 1 {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewBufferString(`{}`))}, nil
+	}
+	c.cancel()
+	return nil, req.Context().Err()
+}
+
+func TestRegisterNodeUsesCallerContext(t *testing.T) {
+	logger.InitLogger("testlogs", 0, 0, "./")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	probe := &nodeProbe{}
+	client := &cancelRegistration{cancel: cancel}
+	err := registerNode(
+		ctx,
+		client,
+		fakes.NewHTTPServiceFake(),
+		"https://localhost:9000",
+		"vnet",
+		"node",
+		probe,
+	)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, ctx.Done(), probe.done)
+	require.Equal(t, 1, client.calls)
+}
+
 func TestSendRegisterNodeRequest_StatusOK(t *testing.T) {
 	ctx := context.Background()
 	logger.InitLogger("testlogs", 0, 0, "./")
