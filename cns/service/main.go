@@ -4,6 +4,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io/fs"
@@ -209,6 +210,10 @@ func main() {
 		os.Exit(1)
 	}
 	config.IPAMSocket = cnsconfig.EnableIPAMUnixSocket
+	var ipamSocketPath string
+	if config.IPAMSocket {
+		ipamSocketPath = restserver.IPAMUnixSocketPath
+	}
 
 	disableTelemetry := cnsconfig.TelemetrySettings.DisableAll
 	if !disableTelemetry {
@@ -240,10 +245,17 @@ func main() {
 	}
 	logger.Printf("[Azure CNS] Using config: %+v", cnsconfig)
 
-	conflistGenerator, err := newConflistGenerator(cnsconfig, cniConflistFilepathArg, cniConflistScenarioArg)
-	if err != nil {
-		logger.Log.Errorf("%s", err)
-		os.Exit(1)
+	var conflistGenerator restserver.CNIConflistGenerator
+	if _, enabled := os.LookupEnv(envVarEnableCNIConflistGeneration); cnsconfig.EnableCNIConflistGeneration || enabled {
+		conflistGenerator, err = newConflistGenerator(
+			cmp.Or(cniConflistFilepathArg, cnsconfig.CNIConflistFilepath),
+			cmp.Or(cniConflistScenarioArg, cnsconfig.CNIConflistScenario),
+			ipamSocketPath,
+		)
+		if err != nil {
+			logger.Log.Errorf("%s", err)
+			os.Exit(1)
+		}
 	}
 
 	// Get host metadata and attach it to logger(v2) appinsights config.
@@ -490,7 +502,19 @@ func main() {
 	}
 
 	if cnsconfig.EnableAsyncPodDelete {
-		startPodDeleteWatcher(rootCtx, z, cnsconfig)
+		z.Info("AsyncPodDelete is enabled")
+		logger.Log.Printf("AsyncPodDelete is enabled")
+		client, clientErr := cnsclient.NewWithUnixSocket("", ipamSocketPath, cnsReqTimeout)
+		if clientErr != nil {
+			z.Error("failed to create cnsclient", zap.Error(clientErr))
+		} else {
+			startPodDeleteWatcher(
+				rootCtx,
+				z,
+				endpointmanager.WithPlatformReleaseIPsManager(client),
+				cnsconfig.AsyncPodDeletePath,
+			)
+		}
 	}
 
 	if !disableTelemetry {
@@ -536,23 +560,12 @@ func main() {
 	logger.Close()
 }
 
-func startPodDeleteWatcher(ctx context.Context, z *zap.Logger, cnsconfig *configuration.CNSConfig) {
-	z.Info("AsyncPodDelete is enabled")
-	logger.Log.Printf("AsyncPodDelete is enabled")
-	asyncDeleteSocketPath := ""
-	if cnsconfig.EnableIPAMUnixSocket {
-		asyncDeleteSocketPath = restserver.IPAMUnixSocketPath
-	}
-	client, err := cnsclient.NewWithUnixSocket("", asyncDeleteSocketPath, cnsReqTimeout)
-	if err != nil {
-		z.Error("failed to create cnsclient", zap.Error(err))
-	}
+func startPodDeleteWatcher(ctx context.Context, z *zap.Logger, releaseIPs fsnotify.ReleaseIPsClient, path string) {
 	go func() {
 		_ = retry.Do(func() error {
 			z.Info("starting fsnotify watcher to process missed Pod deletes")
 			logger.Log.Printf("starting fsnotify watcher to process missed Pod deletes")
-			endpointCleanup := endpointmanager.WithPlatformReleaseIPsManager(client)
-			w, err := fsnotify.New(endpointCleanup, cnsconfig.AsyncPodDeletePath, z)
+			w, err := fsnotify.New(releaseIPs, path, z)
 			if err != nil {
 				z.Error("failed to create fsnotify watcher", zap.Error(err))
 				return errors.Wrap(err, "failed to create fsnotify watcher, will retry")
