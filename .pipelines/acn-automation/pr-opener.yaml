@@ -10,7 +10,8 @@
 #
 # Master runs (pushed, scheduled or manual) also assign Copilot cloud agent to
 # open issues labeled copilot-assign (assign-copilot.sh). That needs a user
-# token, read from Key Vault, because GitHub rejects App installation tokens.
+# identity, so it uses the App acting as a user (refresh token in Key Vault),
+# because GitHub rejects App installation tokens.
 
 pr: none
 trigger:
@@ -126,6 +127,6 @@ extends:
                           scriptPath: .pipelines/acn-automation/assign-copilot.sh
                         env:
                           KV_NAME: GH-AzureNetworking-KV
-                          KV_SECRET_NAME: copilot-assign-token
+                          APP_CLIENT_ID: Iv23liNkk2XaNRlwqOXN
                           REPO: Azure/azure-container-networking
                           DRY_RUN: ${{ parameters.dryRun }}
