@@ -16,6 +16,7 @@ import (
 	types100 "github.com/containernetworking/cni/pkg/types/100"
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 )
 
 var (
@@ -563,6 +564,19 @@ func TestCmdDel(t *testing.T) {
 				require.NoError(t, err)
 			}
 		})
+	}
+}
+
+func TestIncompleteMTLSConfiguration(t *testing.T) {
+	plugin, err := NewPlugin(zap.NewNop(), &MockCNSClient{}, &cniResultsWriter{})
+	require.NoError(t, err)
+	for _, stdin := range []string{
+		`{"cniVersion":"1.0.0","cnsIPAMMTLS":{}}`,
+		`{"cniVersion":"1.0.0","cnsSocketPath":"/var/run/azure-cns/cns-mtls.sock"}`,
+	} {
+		args := buildArgs("happyArgsDual", happyPodArgs, []byte(stdin))
+		require.ErrorContains(t, plugin.CmdAdd(args), "IPAM mTLS")
+		require.ErrorContains(t, plugin.CmdDel(args), "IPAM mTLS")
 	}
 }
 
