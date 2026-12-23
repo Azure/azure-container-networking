@@ -1051,8 +1051,10 @@ func TestCreateOrUpdateNetworkContainer(t *testing.T) {
 			&RequestCapture{
 				Next: &mockdo{
 					errToReturn: nil,
-					objToReturn: cns.Response{
-						ReturnCode: types.MalformedSubnet,
+					objToReturn: cns.CreateNetworkContainerResponse{
+						Response: cns.Response{
+							ReturnCode: types.MalformedSubnet,
+						},
 					},
 					httpStatusCodeToReturn: http.StatusBadRequest,
 				},
@@ -1071,6 +1073,28 @@ func TestCreateOrUpdateNetworkContainer(t *testing.T) {
 				NetworkContainerid:   "4815162342",
 				OrchestratorContext:  json.RawMessage("null"),
 			},
+			true,
+		},
+		{
+			"rejected",
+			&RequestCapture{
+				Next: &mockdo{
+					objToReturn: cns.CreateNetworkContainerResponse{
+						Response: cns.Response{
+							ReturnCode: types.InvalidRequest,
+							Message:    "POST /network/createorupdatenetworkcontainer is disabled in CRD channel mode",
+						},
+					},
+					httpStatusCodeToReturn: http.StatusForbidden,
+				},
+			},
+			cns.CreateNetworkContainerRequest{
+				Version:              "12345",
+				NetworkContainerType: "blah",
+				NetworkContainerid:   "4815162342",
+				OrchestratorContext:  json.RawMessage("null"),
+			},
+			nil,
 			true,
 		},
 	}
@@ -2640,6 +2664,23 @@ func TestPostAllNetworkContainers(t *testing.T) {
 			postAllNcsRequests,
 			&postAllNcsRequests,
 			false,
+		},
+		{
+			"Rejected",
+			&RequestCapture{
+				Next: &mockdo{
+					objToReturn: cns.PostNetworkContainersResponse{
+						Response: cns.Response{
+							ReturnCode: types.InvalidRequest,
+							Message:    "POST /network/networkcontainers is disabled in CRD channel mode",
+						},
+					},
+					httpStatusCodeToReturn: http.StatusForbidden,
+				},
+			},
+			postAllNcsRequests,
+			nil,
+			true,
 		},
 	}
 
