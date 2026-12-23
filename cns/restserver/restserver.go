@@ -281,6 +281,9 @@ func NewHTTPRestService(config *common.ServiceConfig, wscli interfaceGetter, wsp
 
 // Init starts the CNS listener.
 func (service *HTTPRestService) Init(config *common.ServiceConfig) error {
+	if config.IPAMTLS != nil && !config.IPAMSocket {
+		return errors.New("IPAM mTLS requires a Unix socket")
+	}
 	err := service.Initialize(config)
 	if err != nil {
 		logger.Errorf("[Azure CNS]  Failed to initialize base service, err:%v.", err)
@@ -405,7 +408,8 @@ func (service *HTTPRestService) Start(config *common.ServiceConfig) error {
 	}
 
 	if config.IPAMSocket {
-		ipamServer, err := startIPAMServer(IPAMUnixSocketPath, service, config.ErrChan)
+		socketPath := IPAMSocketPath(config.IPAMSocket, config.IPAMTLS != nil)
+		ipamServer, err := startIPAMServer(socketPath, config.IPAMTLS, service, config.ErrChan)
 		if err != nil {
 			return err
 		}

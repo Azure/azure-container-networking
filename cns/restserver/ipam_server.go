@@ -1,6 +1,7 @@
 package restserver
 
 import (
+	"crypto/tls"
 	stderrors "errors"
 	"fmt"
 	"net"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Azure/azure-container-networking/cns"
+	"github.com/Azure/azure-container-networking/cns/ipamtls"
 )
 
 // IPAMUnixSocketPath is the path of the CNS IPAM Unix socket.
@@ -20,10 +22,24 @@ type ipamServer struct {
 	listener net.Listener
 }
 
-func startIPAMServer(socketPath string, service *HTTPRestService, errChan chan<- error) (*ipamServer, error) {
+// IPAMSocketPath selects the same endpoint for the listener, CNI and deferred deletes.
+func IPAMSocketPath(enabled, enforce bool) string {
+	if enforce {
+		return ipamtls.SocketPath
+	}
+	if enabled {
+		return IPAMUnixSocketPath
+	}
+	return ""
+}
+
+func startIPAMServer(socketPath string, tlsConfig *tls.Config, service *HTTPRestService, errChan chan<- error) (*ipamServer, error) {
 	listener, err := listenIPAMSocket(socketPath)
 	if err != nil {
 		return nil, fmt.Errorf("starting CNS IPAM Unix listener: %w", err)
+	}
+	if tlsConfig != nil {
+		listener = tls.NewListener(listener, tlsConfig)
 	}
 
 	mux := http.NewServeMux()

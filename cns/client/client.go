@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"time"
 
 	"github.com/Azure/azure-container-networking/cns"
+	"github.com/Azure/azure-container-networking/cns/ipamtls"
 	"github.com/Azure/azure-container-networking/cns/restserver"
 	"github.com/Azure/azure-container-networking/cns/types"
 	"github.com/pkg/errors"
@@ -111,21 +113,68 @@ func New(baseURL string, requestTimeout time.Duration) (*Client, error) {
 
 // NewWithUnixSocket sends IPAM requests through an absolute Unix socket path. Other requests use TCP.
 func NewWithUnixSocket(baseURL, unixSocketPath string, requestTimeout time.Duration) (*Client, error) {
+	return NewWithIPAM(baseURL, unixSocketPath, nil, requestTimeout)
+}
+
+// NewWithIPAM selects the IPAM transport without changing other CNS routes.
+func NewWithIPAM(baseURL, unixSocketPath string, mtls *ipamtls.ClientConfig, requestTimeout time.Duration) (*Client, error) {
 	client, err := New(baseURL, requestTimeout)
-	if err != nil || unixSocketPath == "" {
+	if err != nil || (unixSocketPath == "" && mtls == nil) {
 		return client, err
 	}
+	return client.withUnixSocket(unixSocketPath, mtls)
+}
 
+// WithIPAMMTLS lets delegated plugins pass the conflist object without importing
+// IPAM types that are absent from earlier versions of the client module.
+func (c *Client) WithIPAMMTLS(socketPath string, settings json.RawMessage) (*Client, error) {
+	var mtls ipamtls.ClientConfig
+	if err := json.Unmarshal(settings, &mtls); err != nil {
+		return nil, fmt.Errorf("decoding cnsIPAMMTLS: %w", err)
+	}
+	return c.withUnixSocket(socketPath, &mtls)
+}
+
+func (c *Client) withUnixSocket(unixSocketPath string, mtls *ipamtls.ClientConfig) (*Client, error) {
+	if mtls != nil && unixSocketPath == "" {
+		return nil, errors.New("IPAM mTLS requires a Unix socket")
+	}
+	if unixSocketPath == ipamtls.SocketPath && mtls == nil {
+		return nil, errors.New("missing credentials for the IPAM mTLS socket")
+	}
+	base, ok := c.client.(*http.Client)
+	if !ok {
+		return nil, errors.New("CNS Unix transport requires an HTTP client")
+	}
 	tcpTransport, ok := http.DefaultTransport.(*http.Transport)
 	if !ok || tcpTransport == nil {
 		return nil, errors.New("cns Unix transport requires http.DefaultTransport to be *http.Transport")
 	}
-	ipamTransport, err := newUnixIPAMTransport(unixSocketPath, tcpTransport)
+	ipamTransport, err := newUnixIPAMTransport(unixSocketPath, tcpTransport, mtls)
 	if err != nil {
 		return nil, err
 	}
 
-	client.client = &http.Client{Transport: &routeTransport{tcp: tcpTransport, ipam: ipamTransport}, Timeout: requestTimeout}
+	httpClient := &http.Client{Transport: &routeTransport{tcp: tcpTransport, ipam: ipamTransport}, Timeout: base.Timeout}
+	client := &Client{client: httpClient, routes: c.routes}
+	if mtls != nil {
+		client.routes = maps.Clone(c.routes)
+		for path := range ipamPaths {
+			client.routes[path] = url.URL{Scheme: "https", Host: mtls.ServerName, Path: path}
+		}
+		httpClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			// Never replay an IPAM POST or follow a redirect across transports.
+			_, fromIPAM := ipamPaths[via[0].URL.Path]
+			_, toIPAM := ipamPaths[req.URL.Path]
+			if fromIPAM || toIPAM {
+				return http.ErrUseLastResponse
+			}
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			return nil
+		}
+	}
 	return client, nil
 }
 

@@ -35,6 +35,7 @@ import (
 	"github.com/Azure/azure-container-networking/cns/ipampool"
 	"github.com/Azure/azure-container-networking/cns/ipampool/metrics"
 	ipampoolv2 "github.com/Azure/azure-container-networking/cns/ipampool/v2"
+	"github.com/Azure/azure-container-networking/cns/ipamtls"
 	"github.com/Azure/azure-container-networking/cns/kubecontroller/ciliumnode"
 	cssctrl "github.com/Azure/azure-container-networking/cns/kubecontroller/clustersubnetstate"
 	mtpncctrl "github.com/Azure/azure-container-networking/cns/kubecontroller/multitenantpodnetworkconfig"
@@ -504,6 +505,28 @@ func startTelemetryService(ctx context.Context) {
 	tb.PushData(ctx)
 }
 
+func configureIPAMTLS(settings ipamtls.Settings, socket, conflist bool, runtimeDir string) (ipamtls.Credentials, error) {
+	generate, enforce, err := configuration.IPAMTLSFlags()
+	if err != nil || (!generate && !enforce) {
+		return ipamtls.Credentials{}, err
+	}
+	if enforce && (!socket || !conflist) {
+		return ipamtls.Credentials{}, errors.New("IPAM mTLS requires a Unix socket and CNS conflist generation")
+	}
+	if err := settings.Validate(generate); err != nil {
+		return ipamtls.Credentials{}, err
+	}
+	credentials, err := ipamtls.Prepare(settings, generate, runtimeDir)
+	if enforce {
+		return credentials, err
+	}
+	if err != nil {
+		//nolint:staticcheck // Startup reads the configuration before it starts the structured logger.
+		logger.Warnf("IPAM certificate generation failed: %v", err)
+	}
+	return ipamtls.Credentials{}, nil
+}
+
 // Main is the entry point for CNS.
 func main() {
 	// Initialize and parse command line arguments.
@@ -616,8 +639,17 @@ func main() {
 	logger.Printf("[Azure CNS] Using config: %+v", cnsconfig)
 
 	_, envEnableConflistGeneration := os.LookupEnv(envVarEnableCNIConflistGeneration)
+	generateConflist := cnsconfig.EnableCNIConflistGeneration || envEnableConflistGeneration
+	ipamTLS, err := configureIPAMTLS(cnsconfig.IPAMTLS, config.IPAMSocket, generateConflist, ipamtls.RuntimeDir)
+	if err != nil {
+		//nolint:staticcheck // The structured logger is not ready.
+		logger.Errorf("fatal: cannot configure IPAM mTLS: %v", err)
+		os.Exit(1)
+	}
+	config.IPAMTLS = ipamTLS.Server
+	cnsSocketPath := restserver.IPAMSocketPath(config.IPAMSocket, config.IPAMTLS != nil)
 	var conflistGenerator restserver.CNIConflistGenerator
-	if cnsconfig.EnableCNIConflistGeneration || envEnableConflistGeneration {
+	if generateConflist {
 		conflistFilepath := cnsconfig.CNIConflistFilepath
 		if cniConflistFilepathArg != "" {
 			// allow the filepath to get overidden by command line arg
@@ -635,24 +667,19 @@ func main() {
 			scenarioString = cniConflistScenarioArg
 		}
 
-		cnsSocketPath := ""
-		if cnsconfig.EnableIPAMUnixSocket {
-			cnsSocketPath = restserver.IPAMUnixSocketPath
-		}
-
 		switch scenario := cniConflistScenario(scenarioString); scenario {
 		case scenarioV4Overlay:
-			conflistGenerator = &cniconflist.V4OverlayGenerator{Writer: writer, CNSSocketPath: cnsSocketPath}
+			conflistGenerator = &cniconflist.V4OverlayGenerator{Writer: writer, CNSSocketPath: cnsSocketPath, CNSIPAMMTLS: ipamTLS.Client}
 		case scenarioDualStackOverlay:
-			conflistGenerator = &cniconflist.DualStackOverlayGenerator{Writer: writer, CNSSocketPath: cnsSocketPath}
+			conflistGenerator = &cniconflist.DualStackOverlayGenerator{Writer: writer, CNSSocketPath: cnsSocketPath, CNSIPAMMTLS: ipamTLS.Client}
 		case scenarioOverlay:
-			conflistGenerator = &cniconflist.OverlayGenerator{Writer: writer, CNSSocketPath: cnsSocketPath}
+			conflistGenerator = &cniconflist.OverlayGenerator{Writer: writer, CNSSocketPath: cnsSocketPath, CNSIPAMMTLS: ipamTLS.Client}
 		case scenarioCilium:
-			conflistGenerator = &cniconflist.CiliumGenerator{Writer: writer, CNSSocketPath: cnsSocketPath}
+			conflistGenerator = &cniconflist.CiliumGenerator{Writer: writer, CNSSocketPath: cnsSocketPath, CNSIPAMMTLS: ipamTLS.Client}
 		case scenarioSWIFT:
-			conflistGenerator = &cniconflist.SWIFTGenerator{Writer: writer, CNSSocketPath: cnsSocketPath}
+			conflistGenerator = &cniconflist.SWIFTGenerator{Writer: writer, CNSSocketPath: cnsSocketPath, CNSIPAMMTLS: ipamTLS.Client}
 		case scenarioAzurecniChainedCilium:
-			conflistGenerator = &cniconflist.AzureCNIChainedCiliumGenerator{Writer: writer, CNSSocketPath: cnsSocketPath}
+			conflistGenerator = &cniconflist.AzureCNIChainedCiliumGenerator{Writer: writer, CNSSocketPath: cnsSocketPath, CNSIPAMMTLS: ipamTLS.Client}
 		default:
 			logger.Errorf("unable to generate cni conflist for unknown scenario: %s", scenario)
 			os.Exit(1)
@@ -1101,13 +1128,9 @@ func main() {
 		// Start fs watcher here
 		z.Info("AsyncPodDelete is enabled")
 		logger.Printf("AsyncPodDelete is enabled")
-		asyncDeleteSocketPath := ""
-		if cnsconfig.EnableIPAMUnixSocket {
-			asyncDeleteSocketPath = restserver.IPAMUnixSocketPath
-		}
-		cnsclient, err := cnsclient.NewWithUnixSocket("", asyncDeleteSocketPath, cnsReqTimeout) // nolint
+		cnsclient, err := cnsclient.NewWithIPAM("", cnsSocketPath, ipamTLS.Client, cnsReqTimeout)
 		if err != nil {
-			z.Error("failed to create cnsclient", zap.Error(err))
+			z.Fatal("cannot create CNS client for deferred deletes", zap.Error(err))
 		}
 		go func() {
 			_ = retry.Do(func() error {

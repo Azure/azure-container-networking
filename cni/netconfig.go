@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/Azure/azure-container-networking/cns/ipamtls"
 	"github.com/Azure/azure-container-networking/network/policy"
 	cniTypes "github.com/containernetworking/cni/pkg/types"
 )
@@ -87,6 +88,8 @@ type NetworkConfig struct {
 	//   "test"  - test environment
 	// The JSON tag is "env" so conflist files can set: "env": "test"
 	Env string `json:"env,omitempty"`
+
+	CNSIPAMMTLS *ipamtls.ClientConfig `json:"cnsIPAMMTLS,omitempty"`
 }
 
 type WindowsSettings struct {

@@ -152,7 +152,7 @@ func TestIPAMServerExposesOnlyIPAMRoutes(t *testing.T) {
 	requireRootSocketTests(t)
 	initSocketTestLogger(t)
 	socketPath := filepath.Join(socketTestDirectory(t), "cns.sock")
-	server, err := startIPAMServer(socketPath, &HTTPRestService{}, make(chan error, 1))
+	server, err := startIPAMServer(socketPath, nil, &HTTPRestService{}, make(chan error, 1))
 	require.NoError(t, err)
 	t.Cleanup(server.stop)
 
@@ -191,7 +191,7 @@ func TestIPAMServerExposesOnlyIPAMRoutes(t *testing.T) {
 	_, err = os.Lstat(socketPath)
 	require.ErrorIs(t, err, os.ErrNotExist)
 
-	restarted, err := startIPAMServer(socketPath, &HTTPRestService{}, make(chan error, 1))
+	restarted, err := startIPAMServer(socketPath, nil, &HTTPRestService{}, make(chan error, 1))
 	require.NoError(t, err)
 	restarted.stop()
 	_, err = os.Lstat(socketPath)
