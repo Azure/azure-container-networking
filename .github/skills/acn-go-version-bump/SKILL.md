@@ -6,7 +6,7 @@ license: MIT
 compatibility: Designed for GitHub Copilot Coding Agent and Claude Code.
 metadata:
   author: behzad-mir
-  version: "4.6.0"
+  version: "4.7.0"
 allowed-tools: Read Edit Write Glob Grep Bash(go:*) Bash(make:*) Bash(skopeo:*) Bash(git:*) Bash(gh:*) Agent
 ---
 
@@ -494,16 +494,26 @@ done
 - List all files modified
 - Highlight FIPS/crypto requirement changes
 
-### Backport to `release/v1.8`
+### Backport to supported release branches (`release/v1.8`, `release/v1.9`)
 
-**Every Go version change on master MUST be backported to `release/v1.8`.**
+**Every Go version change on master MUST be backported to each supported release branch** (the `backport-release` matrix in `go-version-check.yaml`: currently `release/v1.8` and `release/v1.9`).
 
-1. Check out `release/v1.8`
+1. Check out the release branch (one PR per branch)
 2. Apply same version/SHA changes
 3. If release branch is missing GOEXPERIMENT prerequisites, add those too
 4. Do NOT run `go mod tidy` — existing go.sum remains valid for version bumps
 5. Update the `FROM ...@sha` pins directly in the component and `.pipelines/build/dockerfiles/` Dockerfiles (resolve digests with `skopeo`; never guess)
-6. Title: `chore(release/v1.8): upgrade Go <OLD> → <NEW>`
+6. Title: `chore(release/vX.Y): upgrade Go <OLD> → <NEW>`
+
+### Tier 1/2 Automation (no agent)
+
+Digest refreshes and patch bumps are not done by an agent. Each week `go-version-check.yaml` runs
+`.github/scripts/go-bump-push.sh`, which applies `.github/scripts/go-bump.sh` within the branch's
+current Go minor. It runs on master and on each release branch in the `backport-release` matrix,
+then pushes `auto/go-bump-<patch>-<digest>` (master) or
+`auto/backport/go-bump-<patch>-<digest>/<release-branch>`. The `acn-automation` ADO pipeline
+(`.pipelines/acn-automation/pr-opener.yaml`) opens the PR as `acn-automation[bot]`. Only minor
+upgrades (tier 3) and FIPS prerequisites become issues.
 
 ---
 
