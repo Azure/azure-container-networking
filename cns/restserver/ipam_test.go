@@ -2504,6 +2504,46 @@ func ipamMarkIPCountAsPending(t *testing.T, ncStates []ncState) {
 	}
 }
 
+func TestPreparePoolRelease(t *testing.T) {
+	svc := getTestService(cns.KubernetesCRD)
+	addIP := func(id, ncID string, state types.IPState) {
+		ip := cns.IPConfigurationStatus{ID: id, NCID: ncID}
+		ip.SetState(state)
+		svc.PodIPConfigState[id] = ip
+	}
+	for i := range 32 {
+		state := types.Available
+		if i < 5 {
+			state = types.Assigned
+		}
+		addIP(strconv.Itoa(i), testNCID, state)
+	}
+	addIP("static", "overlay", types.PendingProgramming)
+	ncIDs := []string{testNCID}
+	first, err := svc.PreparePoolRelease(16, ncIDs)
+	require.NoError(t, err)
+	require.Len(t, first, 16)
+	assert.NotContains(t, first, "static")
+	assert.Len(t, svc.GetAssignedIPConfigs(), 5)
+
+	// A failed patch leaves only 11 available IPs. A retry must not reserve another 16.
+	retry, err := svc.PreparePoolRelease(16, ncIDs)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, first, retry)
+	svc.Lock()
+	delete(svc.PodIPConfigState, first[0])
+	svc.Unlock()
+	retry, err = svc.PreparePoolRelease(16, ncIDs)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, first[1:], retry)
+
+	// Additional demand must not make an IP available while its release is in flight.
+	retry, err = svc.PreparePoolRelease(32, ncIDs)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, first[1:], retry)
+	require.Len(t, svc.GetAvailableIPConfigs(), 11)
+}
+
 func TestIPAMMarkIPAsPendingWithPendingProgrammingIPs(t *testing.T) {
 	svc := getTestService(cns.KubernetesCRD)
 

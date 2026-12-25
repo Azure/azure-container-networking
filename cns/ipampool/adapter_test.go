@@ -1,7 +1,9 @@
 package ipampool
 
 import (
+	"context"
 	"testing"
+	"testing/synctest"
 
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -85,7 +87,7 @@ func TestPodIPDemandListener(t *testing.T) {
 			ch := make(chan int, 1)
 			listener := PodIPDemandListener(ch)
 
-			listener(tt.pods)
+			listener(t.Context(), tt.pods)
 
 			select {
 			case result := <-ch:
@@ -97,4 +99,25 @@ func TestPodIPDemandListener(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPodIPDemandListenerStopsOnCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		listener := PodIPDemandListener(make(chan int))
+		done := make(chan struct{})
+		go func() {
+			listener(ctx, nil)
+			close(done)
+		}()
+		synctest.Wait()
+		select {
+		case <-done:
+			t.Fatal("listener dropped the update before cancellation")
+		default:
+		}
+		cancel()
+		<-done
+	})
 }
