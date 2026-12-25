@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Azure/azure-container-networking/npm/metrics"
+	"github.com/Azure/azure-container-networking/npm/pkg/dataplane/ipsets"
 	"github.com/Azure/azure-container-networking/npm/pkg/dataplane/policies"
 	"github.com/Azure/azure-container-networking/npm/util"
 	npmerrors "github.com/Azure/azure-container-networking/npm/util/errors"
@@ -158,7 +159,7 @@ func (dp *DataPlane) updatePod(pod *updateNPMPod) error {
 	defer dp.endpointCache.Unlock()
 
 	// Check if pod is already present in cache
-	endpoint, ok := dp.endpointCache.cache[pod.PodIP]
+	endpoint, ok := dp.endpointCache.cache[ipsets.PodMemberKey(pod.PodIP)]
 	if !ok {
 		// ignore this err and pod endpoint will be deleted in ApplyDP
 		// if the endpoint is not found, it means the pod is not part of this node or pod got deleted.
@@ -333,9 +334,14 @@ func (dp *DataPlane) getEndpointsToApplyPolicies(netPols []*policies.NPMNetworkP
 		}
 
 		if endpoint.podKey != podKey {
-			// in case the pod controller hasn't updated the dp yet that the IP's pod owner has changed
-			klog.Infof("[DataPlane] ignoring selector IP since the endpoint is assigned to a different podKey. ip: %s. podKey: %s. endpoint: %+v", ip, podKey, endpoint)
-			continue
+			// The local endpoint may belong to a different matching owner of this IP.
+			matches, err := dp.ipsetMgr.DoesIPSatisfySelectorIPSets(ip, endpoint.podKey, selectorIPSets)
+			if err != nil {
+				return nil, fmt.Errorf("checking endpoint selector membership: %w", err)
+			}
+			if !matches {
+				continue
+			}
 		}
 
 		endpointList[ip] = endpoint.id

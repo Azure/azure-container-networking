@@ -1163,6 +1163,85 @@ func TestRemoveFromSetMissing(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestSharedIPOwners(t *testing.T) {
+	const (
+		ownerA = "ns/a"
+		ownerB = "ns/b"
+		ownerC = "ns/c"
+	)
+	metrics.ReinitializeAll()
+	mgr := NewIPSetManager(applyAlwaysCfg, common.NewMockIOShim(nil))
+	sets := []*IPSetMetadata{namespaceSet, keyLabelOfPodSet}
+	require.NoError(t, mgr.AddToSets(sets, testPodIP, ownerA))
+	for _, metadata := range sets {
+		require.Nil(t, mgr.GetIPSet(metadata.GetPrefixName()).additionalIPPodKeys)
+	}
+	mgr.clearDirtyCache()
+
+	for _, key := range []string{ownerC, ownerB, ownerA, ownerC} {
+		require.NoError(t, mgr.AddToSets(sets, testPodIP, key))
+	}
+	for _, key := range []string{"ns/unknown", ownerA, ownerA, ownerC} {
+		require.NoError(t, mgr.RemoveFromSets(sets, testPodIP, key))
+	}
+	require.Zero(t, mgr.dirtyCache.numSetsToAddOrUpdate())
+	for _, metadata := range sets {
+		set := mgr.GetIPSet(metadata.GetPrefixName())
+		require.Equal(t, map[string]string{testPodIP: ownerB}, set.IPPodKey)
+		require.Nil(t, set.additionalIPPodKeys)
+		count, err := metrics.GetNumEntriesForIPSet(set.Name)
+		require.NoError(t, err)
+		require.Equal(t, 1, count)
+	}
+
+	require.NoError(t, mgr.RemoveFromSets(sets, testPodIP, ownerB))
+	require.Equal(t, len(sets), mgr.dirtyCache.numSetsToAddOrUpdate())
+	count, err := metrics.GetNumIPSetEntries()
+	require.NoError(t, err)
+	require.Zero(t, count)
+	mgr.Reconcile()
+	require.Empty(t, mgr.GetAllIPSets())
+}
+
+func TestSharedIPHostPrefix(t *testing.T) {
+	mgr := NewIPSetManager(applyOnNeedCfg, common.NewMockIOShim(nil))
+	cidr := NewIPSetMetadata("policy", CIDRBlocks)
+	sets := []*IPSetMetadata{cidr, namespaceSet}
+	const prefix = "10.224.0.23/32"
+	require.NoError(t, mgr.AddToSets(sets, prefix, ""))
+	require.NoError(t, mgr.AddToSets(sets, prefix, ""))
+	require.Equal(t, map[string]string{prefix: ""}, mgr.GetIPSet(cidr.GetPrefixName()).IPPodKey)
+	require.Equal(t, map[string]string{"10.224.0.23": ""}, mgr.GetIPSet(namespaceSet.GetPrefixName()).IPPodKey)
+	require.NoError(t, mgr.RemoveFromSets(sets, prefix, ""))
+	for _, metadata := range sets {
+		require.Empty(t, mgr.GetIPSet(metadata.GetPrefixName()).IPPodKey)
+	}
+}
+
+func BenchmarkIPSetSingleOwner(b *testing.B) {
+	set := NewIPSet(namespaceSet)
+	b.ReportAllocs()
+	for b.Loop() {
+		set.addPodOwner(testPodIP, testPodKey)
+		set.removePodOwner(testPodIP, testPodKey)
+	}
+}
+
+func BenchmarkIPSetManagerSingleOwner(b *testing.B) {
+	mgr := NewIPSetManager(applyOnNeedCfg, common.NewMockIOShim(nil))
+	sets := []*IPSetMetadata{namespaceSet}
+	mgr.CreateIPSets(sets)
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := mgr.AddToSets(sets, testPodIP, testPodKey); err != nil {
+			b.Fatal(err)
+		}
+		if err := mgr.RemoveFromSets(sets, testPodIP, testPodKey); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func TestAddToListMissing(t *testing.T) {
 	iMgr := NewIPSetManager(applyOnNeedCfg, common.NewMockIOShim([]testutils.TestCmd{}))
 	setMetadata := NewIPSetMetadata(testSetName, Namespace)

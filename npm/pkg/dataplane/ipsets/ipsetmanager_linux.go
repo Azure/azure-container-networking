@@ -637,7 +637,8 @@ func (iMgr *IPSetManager) updateDirtyKernelSets(setsToAddOrUpdate map[string]str
 				line, readIndex = nextCreateLine(readIndex, saveFile)
 				break
 			}
-			member := spaceSplitLineAfterAdd[1]
+			// parse.Line can include the final newline of ipset save in the member.
+			member := strings.TrimSuffix(spaceSplitLineAfterAdd[1], "\n")
 
 			_, shouldKeep := membersToAdd[member]
 			if shouldKeep {

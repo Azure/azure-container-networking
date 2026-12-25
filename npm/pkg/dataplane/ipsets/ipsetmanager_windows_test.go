@@ -68,6 +68,44 @@ func TestGetIPsFromSelectorIPSets(t *testing.T) {
 	require.Equal(t, expectedintersection, ips)
 }
 
+func TestSharedIPSelectors(t *testing.T) {
+	mgr := NewIPSetManager(applyOnNeedCfg, common.NewMockIOShim(nil))
+	left := NewIPSetMetadata("left", KeyValueLabelOfPod)
+	right := NewIPSetMetadata("right", KeyValueLabelOfPod)
+	other := NewIPSetMetadata("other", KeyValueLabelOfPod)
+	list1 := NewIPSetMetadata("list1", NestedLabelOfPod)
+	list2 := NewIPSetMetadata("list2", NestedLabelOfPod)
+	require.NoError(t, mgr.AddToLists([]*IPSetMetadata{list1}, []*IPSetMetadata{left, other}))
+	require.NoError(t, mgr.AddToLists([]*IPSetMetadata{list2}, []*IPSetMetadata{right}))
+	require.NoError(t, mgr.AddToSets([]*IPSetMetadata{left, right}, testPodIP, "ns/c"))
+	require.NoError(t, mgr.AddToSets([]*IPSetMetadata{other, right}, testPodIP, "ns/b"))
+	require.NoError(t, mgr.AddToSets([]*IPSetMetadata{left}, testPodIP, "ns/a"))
+	require.NoError(t, mgr.AddToSets([]*IPSetMetadata{right}, testPodIP, "ns/d"))
+
+	check := func(first, second *IPSetMetadata, want string) {
+		t.Helper()
+		selector := map[string]struct{}{first.GetPrefixName(): {}, second.GetPrefixName(): {}}
+		got, err := mgr.GetIPsFromSelectorIPSets(selector)
+		require.NoError(t, err)
+		require.Equal(t, map[string]string{testPodIP: want}, got)
+		ok, err := mgr.DoesIPSatisfySelectorIPSets(testPodIP+"/32", "ns/c", selector)
+		require.NoError(t, err)
+		require.True(t, ok)
+		ok, err = mgr.DoesIPSatisfySelectorIPSets(testPodIP, "ns/a", selector)
+		require.NoError(t, err)
+		require.False(t, ok)
+	}
+	check(left, right, "ns/c")
+	check(right, list1, "ns/b")
+	check(list1, list2, "ns/b")
+	require.NoError(t, mgr.RemoveFromSets([]*IPSetMetadata{right}, testPodIP, "ns/b"))
+	check(list1, list2, "ns/c")
+	require.NoError(t, mgr.RemoveFromSets([]*IPSetMetadata{right}, testPodIP, "ns/c"))
+	got, err := mgr.GetIPsFromSelectorIPSets(map[string]struct{}{list1.GetPrefixName(): {}, list2.GetPrefixName(): {}})
+	require.NoError(t, err)
+	require.Empty(t, got)
+}
+
 func TestAddToSetWindows(t *testing.T) {
 	hns := GetHNSFake(t, "azure")
 	io := common.NewMockIOShimWithFakeHNS(hns)

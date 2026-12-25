@@ -166,6 +166,37 @@ func TestAddToSets(t *testing.T) {
 	assert.Equal(t, 2, len(sets))
 }
 
+func TestSharedIPOwnerUpdates(t *testing.T) {
+	dp, err := NewDPSim(t.Context().Done())
+	require.NoError(t, err)
+	sets := []*ipsets.IPSetMetadata{testKeyPodSet}
+	first := dataplane.NewPodMetadata("ns/b", "10.224.0.23", "node-b")
+	second := dataplane.NewPodMetadata("ns/a", "10.224.0.23/32", "node-a")
+	require.NoError(t, dp.AddToSets(sets, first))
+	dp.dirtyCache.clearCache()
+
+	// The kernel member is unchanged, but the daemon needs the new owner.
+	require.NoError(t, dp.AddToSets(sets, second))
+	change, err := dp.processIPSetsApply()
+	require.NoError(t, err)
+	require.NotNil(t, change)
+	payload, err := controlplane.DecodeControllerIPSets(bytes.NewBuffer(change.GetData()))
+	require.NoError(t, err)
+	require.Len(t, payload, 1)
+	require.Equal(t, dataplane.NewPodMetadata(second.PodKey, first.PodIP, second.NodeName), payload[0].IPPodMetadata[first.PodIP])
+	require.Equal(t, []*dataplane.PodMetadata{first}, payload[0].AdditionalIPPodMetadata[first.PodIP])
+	dp.dirtyCache.clearCache()
+
+	require.NoError(t, dp.AddToSets(sets, first))
+	require.NoError(t, dp.RemoveFromSets(sets, dataplane.NewPodMetadata("ns/missing", first.PodIP, "")))
+	require.False(t, dp.dirtyCache.hasContents())
+	require.NoError(t, dp.RemoveFromSets(sets, second))
+	require.True(t, dp.dirtyCache.hasContents())
+	cached := dp.getCachedIPSet(testKeyPodSet.GetPrefixName())
+	require.Equal(t, first, cached.IPPodMetadata[first.PodIP])
+	require.Nil(t, cached.AdditionalIPPodMetadata)
+}
+
 func TestRemoveFromSet(t *testing.T) {
 	dp, err := NewDPSim(nil)
 	require.NoError(t, err)
