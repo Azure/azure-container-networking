@@ -25,6 +25,7 @@ import (
 	"github.com/Azure/azure-container-networking/cns/types"
 	acncommon "github.com/Azure/azure-container-networking/common"
 	"github.com/Azure/azure-container-networking/log"
+	"github.com/Azure/azure-container-networking/store"
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -161,8 +162,13 @@ func runTestMain(m *testing.M) int {
 	logger.InitLogger(logName, 0, 0, tmpLogDir+"/")
 	config := common.ServiceConfig{}
 
+	endpoints := store.NewMockStore("")
+	if err = endpoints.Write(restserver.EndpointStoreKey, map[string]*restserver.EndpointInfo{}); err != nil {
+		fmt.Println(err)
+		return 1
+	}
 	httpRestService, err := restserver.NewHTTPRestService(&config, &fakes.WireserverClientFake{},
-		&fakes.WireserverProxyFake{}, &restserver.IPtablesProvider{}, &fakes.NMAgentClientFake{}, nil, nil, nil,
+		&fakes.WireserverProxyFake{}, &restserver.IPtablesProvider{}, &fakes.NMAgentClientFake{}, endpoints, nil, nil,
 		fakes.NewMockIMDSClient())
 	if err != nil {
 		logger.Errorf("Failed to create CNS object, err:%v.\n", err)
@@ -227,17 +233,9 @@ func TestCNSClientRequestAndRelease(t *testing.T) {
 
 	addTestStateToRestServer(t, secondaryIps)
 
-	podInfo := cns.NewPodInfo("some-guid-1", "abc-eth0", podName, podNamespace)
+	podInfo := cns.NewPodInfo(uuid.NewString(), "abc-eth0", podName, podNamespace)
 	orchestratorContext, err := json.Marshal(podInfo)
 	require.NoError(t, err)
-
-	// no IP reservation found with that context, expect no failure.
-	err = cnsClient.ReleaseIPAddress(context.TODO(), cns.IPConfigRequest{
-		PodInterfaceID:      podInfo.InterfaceID(),
-		InfraContainerID:    podInfo.InfraContainerID(),
-		OrchestratorContext: orchestratorContext,
-	})
-	require.NoError(t, err, "Release ip idempotent call failed")
 
 	// request IP address
 	resp, err := cnsClient.RequestIPAddress(context.TODO(), cns.IPConfigRequest{
@@ -276,13 +274,14 @@ func TestCNSClientRequestAndRelease(t *testing.T) {
 	}
 
 	// release requested IP address, expect success
-	err = cnsClient.ReleaseIPAddress(context.TODO(), cns.IPConfigRequest{
+	release := cns.IPConfigRequest{
 		DesiredIPAddress:    ipaddresses[0].IPAddress,
 		PodInterfaceID:      podInfo.InterfaceID(),
 		InfraContainerID:    podInfo.InfraContainerID(),
 		OrchestratorContext: orchestratorContext,
-	})
-	require.NoError(t, err, "Expected to not fail when releasing IP reservation found with context")
+	}
+	require.NoError(t, cnsClient.ReleaseIPAddress(t.Context(), release))
+	require.NoError(t, cnsClient.ReleaseIPAddress(t.Context(), release), "repeat release")
 }
 
 func TestCNSClientPodContextApi(t *testing.T) {
@@ -294,7 +293,7 @@ func TestCNSClientPodContextApi(t *testing.T) {
 
 	addTestStateToRestServer(t, secondaryIps)
 
-	podInfo := cns.NewPodInfo("some-guid-1", "abc-eth0", testpodname, testpodnamespace)
+	podInfo := cns.NewPodInfo(uuid.NewString(), "abc-eth0", testpodname, testpodnamespace)
 	orchestratorContext, err := json.Marshal(podInfo)
 	require.NoError(t, err)
 
@@ -333,7 +332,7 @@ func TestCNSClientDebugAPI(t *testing.T) {
 
 	addTestStateToRestServer(t, secondaryIps)
 
-	podInfo := cns.NewPodInfo("some-guid-1", "abc-eth0", podName, podNamespace)
+	podInfo := cns.NewPodInfo(uuid.NewString(), "abc-eth0", podName, podNamespace)
 	orchestratorContext, err := json.Marshal(podInfo)
 	require.NoError(t, err)
 
@@ -349,7 +348,7 @@ func TestCNSClientDebugAPI(t *testing.T) {
 	inmemory, err := cnsClient.GetHTTPServiceData(context.TODO())
 	require.NoError(t, err, "Get in-memory http REST Struct failed")
 
-	assert.NotEmpty(t, inmemory.HTTPRestServiceData.PodIPIDByPodInterfaceKey, "OrchestratorContext map is expected but not returned")
+	assert.Contains(t, inmemory.HTTPRestServiceData.PodIPIDByPodInterfaceKey, podInfo.InfraContainerID())
 
 	// testing Pod IP Configuration Status values set for test
 	podConfig := inmemory.HTTPRestServiceData.PodIPConfigState

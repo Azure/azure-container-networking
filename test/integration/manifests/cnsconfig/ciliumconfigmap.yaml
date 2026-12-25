@@ -27,8 +27,5 @@ data:
       "CNIConflistScenario": "cilium",
       "EnableAsyncPodDelete": true,
       "EnableCNIConflistGeneration": true,
-      "EnableStateMigration": false,
-      "InitializeFromCNI": false,
-      "ManageEndpointState": true,
       "ProgramSNATIPTables": true
     }

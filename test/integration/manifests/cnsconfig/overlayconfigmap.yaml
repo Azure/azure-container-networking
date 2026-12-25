@@ -28,8 +28,5 @@ data:
       "EnableAsyncPodDelete": true,
       "EnableCNIConflistGeneration": true,
       "EnableOverlayBlackholeRoutes": true,
-      "EnableStateMigration": false,
-      "InitializeFromCNI": false,
-      "ManageEndpointState": true,
       "ProgramSNATIPTables": false
     }
