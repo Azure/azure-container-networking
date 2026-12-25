@@ -433,10 +433,12 @@ func TestNew(t *testing.T) {
 			got, err := New(tt.url, tt.timeout)
 			if tt.wantErr {
 				require.Error(t, err)
-			} else {
-				require.NoError(t, err)
+				require.Nil(t, got)
+				return
 			}
-			assert.Equal(t, tt.want, got)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want.routes, got.routes)
+			assert.Equal(t, tt.want.client, got.client)
 		})
 	}
 }
@@ -1682,8 +1684,9 @@ func TestRequestIPAddress(t *testing.T) {
 		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			client := &Client{
-				client: tt.mockdo,
-				routes: tt.routes,
+				client:       tt.mockdo,
+				routes:       tt.routes,
+				releaseError: legacyReleaseError,
 			}
 			got, err := client.RequestIPAddress(tt.ctx, tt.ipconfig)
 			if tt.wantErr {
@@ -1801,8 +1804,9 @@ func TestReleaseIPAddress(t *testing.T) {
 		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			client := &Client{
-				client: tt.mockdo,
-				routes: tt.routes,
+				client:       tt.mockdo,
+				routes:       tt.routes,
+				releaseError: legacyReleaseError,
 			}
 			err := client.ReleaseIPAddress(tt.ctx, tt.ipconfig)
 			if tt.wantErr {
@@ -1958,8 +1962,9 @@ func TestRequestIPs(t *testing.T) {
 		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			client := &Client{
-				client: tt.mockdo,
-				routes: tt.routes,
+				client:       tt.mockdo,
+				routes:       tt.routes,
+				releaseError: legacyReleaseError,
 			}
 			got, err := client.RequestIPs(tt.ctx, tt.ipconfig)
 			if tt.wantErr {
@@ -2105,8 +2110,9 @@ func TestReleaseIPs(t *testing.T) {
 		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			client := &Client{
-				client: tt.mockdo,
-				routes: tt.routes,
+				client:       tt.mockdo,
+				routes:       tt.routes,
+				releaseError: legacyReleaseError,
 			}
 			err := client.ReleaseIPs(tt.ctx, tt.ipconfig)
 			if tt.wantErr {

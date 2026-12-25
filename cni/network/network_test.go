@@ -12,6 +12,7 @@ import (
 	"github.com/Azure/azure-container-networking/cni/api"
 	"github.com/Azure/azure-container-networking/cni/util"
 	"github.com/Azure/azure-container-networking/cns"
+	"github.com/Azure/azure-container-networking/cns/ipamtls"
 	"github.com/Azure/azure-container-networking/common"
 	acnnetwork "github.com/Azure/azure-container-networking/network"
 	"github.com/Azure/azure-container-networking/network/networkutils"
@@ -71,6 +72,40 @@ func GetTestResources() *NetPlugin {
 	plugin.nm = mockNetworkManager
 	plugin.ipamInvoker = NewMockIpamInvoker(isIPv6, false, false, false, false)
 	return plugin
+}
+
+func TestIPAMClientSelection(t *testing.T) {
+	for _, tc := range []struct {
+		name                            string
+		multiTenancy, injected, wantErr bool
+	}{
+		{"injected invoker", false, true, false},
+		{"direct CNS", false, false, true},
+		{"multitenancy with injected invoker", true, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plugin := GetTestResources()
+			if !tc.injected {
+				plugin.ipamInvoker = nil
+			}
+			cfg := nwCfg
+			cfg.MultiTenancy = tc.multiTenancy
+			// An injected invoker needs neither the IPAM socket nor a TCP client for this endpoint.
+			if tc.injected && !tc.multiTenancy {
+				cfg.CNSUrl = "http://invalid%url"
+			}
+			// A consumer of the secure socket must reject missing credentials.
+			cfg.CNSSocketPath = ipamtls.SocketPath
+			cmd := *args
+			cmd.StdinData = cfg.Serialize()
+			err := plugin.Add(&cmd)
+			if tc.wantErr {
+				require.ErrorContains(t, err, "missing mTLS configuration")
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
 }
 
 // Happy path scenario for add and delete

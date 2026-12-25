@@ -4,6 +4,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io/fs"
@@ -17,7 +18,6 @@ import (
 
 	"github.com/Azure/azure-container-networking/aitelemetry"
 	"github.com/Azure/azure-container-networking/cns"
-	cnsclient "github.com/Azure/azure-container-networking/cns/client"
 	cnscli "github.com/Azure/azure-container-networking/cns/cmd/cli"
 	"github.com/Azure/azure-container-networking/cns/common"
 	"github.com/Azure/azure-container-networking/cns/configuration"
@@ -26,6 +26,7 @@ import (
 	"github.com/Azure/azure-container-networking/cns/healthserver"
 	"github.com/Azure/azure-container-networking/cns/hnsclient"
 	"github.com/Azure/azure-container-networking/cns/imds"
+	"github.com/Azure/azure-container-networking/cns/ipamtls"
 	"github.com/Azure/azure-container-networking/cns/logger"
 	loggerv2 "github.com/Azure/azure-container-networking/cns/logger/v2"
 	"github.com/Azure/azure-container-networking/cns/metric"
@@ -209,7 +210,6 @@ func main() {
 		logger.Errorf("fatal: failed to read IPAM Unix socket setting: %v", err)
 		os.Exit(1)
 	}
-	config.IPAMSocket = cnsconfig.EnableIPAMUnixSocket
 
 	disableTelemetry := cnsconfig.TelemetrySettings.DisableAll
 	if !disableTelemetry {
@@ -240,12 +240,6 @@ func main() {
 		}
 	}
 	logger.Printf("[Azure CNS] Using config: %+v", cnsconfig)
-
-	conflistGenerator, err := newConflistGenerator(cnsconfig, cniConflistFilepathArg, cniConflistScenarioArg)
-	if err != nil {
-		logger.Log.Errorf("%s", err)
-		os.Exit(1)
-	}
 
 	// Get host metadata and attach it to logger(v2) appinsights config.
 	// If this errors, we will not have metadata in the AI logs. Should we exit?
@@ -281,6 +275,39 @@ func main() {
 	if cnsconfig.EnableLoggerV2 {
 		logger.Printf("hotswapping logger v2") //nolint:staticcheck // ignore new deprecation
 		logger.Log = loggerv2.AsV1(z, c)
+	}
+
+	generateConflist := conflistEnabled(cnsconfig.EnableCNIConflistGeneration)
+	credentials, err := configureIPAM(z, cnsconfig.EnableIPAMUnixSocket, generateConflist, cnsconfig.IPAMTLS, ipamtls.Prepare)
+	if err != nil {
+		z.Error("invalid IPAM configuration", zap.Error(err))
+		os.Exit(1)
+	}
+	endpoint := clientEndpoint(cnsconfig.EnableIPAMUnixSocket, credentials.Client)
+	config.IPAMSocketPath = endpoint.path
+	config.IPAMTLS = credentials.Server
+	var releaseClient fsnotify.ReleaseIPsClient
+	if cnsconfig.EnableAsyncPodDelete {
+		client, err := newPodDeleteClient(endpoint.path, credentials.ClientTLS)
+		if err != nil {
+			z.Error("failed to create pod delete client", zap.Error(err))
+			os.Exit(1)
+		}
+		releaseClient = client
+		// Stateless CNI also removes the HNS endpoint when it releases IPs.
+		if cnsconfig.IsStalessCNIWindows() {
+			releaseClient = endpointmanager.WithPlatformReleaseIPsManager(client)
+		}
+	}
+	var conflistGenerator restserver.CNIConflistGenerator
+	if generateConflist {
+		path := cmp.Or(cniConflistFilepathArg, cnsconfig.CNIConflistFilepath)
+		scenario := cmp.Or(cniConflistScenarioArg, cnsconfig.CNIConflistScenario)
+		conflistGenerator, err = newConflistGenerator(path, cniConflistScenario(scenario), endpoint)
+		if err != nil {
+			z.Error("CNI conflist initialization failed", zap.Error(err))
+			os.Exit(1)
+		}
 	}
 
 	// start the healthz/readyz/metrics server
@@ -497,8 +524,8 @@ func main() {
 		return
 	}
 
-	if cnsconfig.EnableAsyncPodDelete {
-		startPodDeleteWatcher(rootCtx, z, cnsconfig)
+	if releaseClient != nil {
+		startPodDeleteWatcher(rootCtx, z, releaseClient, cnsconfig.AsyncPodDeletePath)
 	}
 
 	if !disableTelemetry {
@@ -544,27 +571,14 @@ func main() {
 	logger.Close()
 }
 
-func startPodDeleteWatcher(ctx context.Context, z *zap.Logger, cnsconfig *configuration.CNSConfig) {
+func startPodDeleteWatcher(ctx context.Context, z *zap.Logger, client fsnotify.ReleaseIPsClient, path string) {
 	z.Info("AsyncPodDelete is enabled")
 	logger.Log.Printf("AsyncPodDelete is enabled")
-	asyncDeleteSocketPath := ""
-	if cnsconfig.EnableIPAMUnixSocket {
-		asyncDeleteSocketPath = restserver.IPAMUnixSocketPath
-	}
-	client, err := cnsclient.NewWithUnixSocket("", asyncDeleteSocketPath, cnsReqTimeout)
-	if err != nil {
-		z.Error("failed to create cnsclient", zap.Error(err))
-	}
 	go func() {
 		_ = retry.Do(func() error {
 			z.Info("starting fsnotify watcher to process missed Pod deletes")
 			logger.Log.Printf("starting fsnotify watcher to process missed Pod deletes")
-			var endpointCleanup fsnotify.ReleaseIPsClient = client
-			// Stateless CNI also removes the HNS endpoint when it releases IPs.
-			if cnsconfig.IsStalessCNIWindows() {
-				endpointCleanup = endpointmanager.WithPlatformReleaseIPsManager(client)
-			}
-			w, err := fsnotify.New(endpointCleanup, cnsconfig.AsyncPodDeletePath, z)
+			w, err := fsnotify.New(client, path, z)
 			if err != nil {
 				z.Error("failed to create fsnotify watcher", zap.Error(err))
 				return errors.Wrap(err, "failed to create fsnotify watcher, will retry")
