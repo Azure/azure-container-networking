@@ -1,0 +1,198 @@
+name: Backport merged pull request
+
+# Cherry-picks merged master PRs labeled needs-backport + release/X.Y onto release/vX.Y and pushes
+# auto/backport/<PR>/release/vX.Y. The acn-automation ADO pipeline
+# (.pipelines/acn-automation/pr-opener.yaml) then opens the PR, taking the title and body from the
+# commit message. No PR code is checked out or executed.
+
+on:
+  push:
+    branches:
+      - master
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Source PR number to backport (optional; default scans recent merges)"
+        required: false
+        type: string
+
+permissions: {}
+
+jobs:
+  backport:
+    name: Cherry-pick labeled PRs to release branches
+    permissions:
+      contents: write # push auto/backport/* branches
+      issues: write # fallback issue
+      pull-requests: read # list merged PRs and existing backports
+    runs-on: ubuntu-latest
+    concurrency:
+      group: backport-scan
+      cancel-in-progress: false
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Backport
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ONLY_PR: ${{ github.event.inputs.pr }}
+        run: |
+          set -euo pipefail
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::${auth}"
+          # The PR opener ignores branches whose committer is anyone else.
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+          fields=number,title,url,mergeCommit,labels
+          if [ -n "${ONLY_PR:-}" ]; then
+            [[ $ONLY_PR =~ ^[0-9]+$ ]] || { echo "::error::pr must be a number"; exit 1; }
+            pulls=$(gh pr view "$ONLY_PR" --json "$fields,state,baseRefName" |
+              jq -c 'select(.state == "MERGED" and .baseRefName == "master") | [.]')
+            [ -n "$pulls" ] || { echo "::error::#$ONLY_PR is not a PR merged into master"; exit 1; }
+          else
+            since=$(date -u --date='2 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+            pulls=$(gh pr list --state merged --base master --label needs-backport \
+              --search "updated:>=$since" --limit 100 --json "$fields")
+          fi
+
+          issues=$(gh issue list --state all --label Agent-Generated --limit 500 --json number,body)
+
+          failed=0
+          while IFS= read -r pull; do
+            n=$(jq -r .number <<<"$pull")
+            title=$(jq -r .title <<<"$pull")
+            url=$(jq -r .url <<<"$pull")
+            sha=$(jq -r .mergeCommit.oid <<<"$pull")
+
+            mapfile -t targets < <(jq -r '.labels[].name
+              | capture("^release/v?(?<v>[0-9]+\\.[0-9]+)$") | "release/v\(.v)"' <<<"$pull" | sort -u)
+            [ ${#targets[@]} -gt 0 ] || { echo "::notice::#$n has no release/X.Y label"; continue; }
+
+            for target in "${targets[@]}"; do
+              branch="auto/backport/${n}/${target}"
+              marker="backport-agent:${n}:${target}"
+
+              if ! git rev-parse -q --verify "refs/remotes/origin/${target}" >/dev/null; then
+                echo "::error::#$n: target branch $target does not exist"
+                failed=1
+                continue
+              fi
+              if git rev-parse -q --verify "refs/remotes/origin/${branch}" >/dev/null; then
+                echo "::notice::#$n → $target: $branch already exists"
+                continue
+              fi
+              candidates=$(gh pr list --state all --base "$target" \
+                --search "\"Backport of #$n\" in:body" --json number,body)
+              existing=$(jq -r --arg n "$n" \
+                'map(select((.body // "") | test("Backport of #" + $n + "\\b"))) | .[0].number // empty' \
+                <<<"$candidates")
+              if [ -n "$existing" ]; then
+                echo "::notice::#$n → $target: backport PR #$existing already exists"
+                continue
+              fi
+              existing=$(jq -r --arg m "<!-- $marker -->" \
+                'map(select((.body // "") | contains($m))) | .[0].number // empty' <<<"$issues")
+              if [ -n "$existing" ]; then
+                echo "::notice::#$n → $target: backport issue #$existing already exists"
+                continue
+              fi
+              # ADO reads the trigger from the pushed branch, so without this file no PR is opened
+              # and the leftover branch would block later runs.
+              if ! git cat-file -e "origin/${target}:.pipelines/acn-automation/pr-opener.yaml" 2>/dev/null; then
+                echo "::error::#$n → $target: $target has no .pipelines/acn-automation/pr-opener.yaml"
+                failed=1
+                continue
+              fi
+
+              git checkout -q --detach "origin/${target}"
+              parents=$(git rev-list --parents -n1 "$sha")
+              mainline=()
+              if [ "$(wc -w <<<"$parents")" -gt 2 ]; then mainline=(-m 1); fi
+
+              reason=""
+              files=$(git diff --name-only --no-renames "${sha}^1" "$sha")
+              if grep -q '^\.github/workflows/' <<<"$files"; then
+                reason="the change touches .github/workflows, which GITHUB_TOKEN cannot push."
+              elif ! output=$(git cherry-pick -x "${mainline[@]}" "$sha" 2>&1); then
+                conflicts=$(git diff --name-only --diff-filter=U)
+                if [ -n "$conflicts" ]; then
+                  # shellcheck disable=SC2016 # literal Markdown backticks
+                  conflicts=$(sed 's/^/- `/; s/$/`/' <<<"$conflicts")
+                  reason=$(printf 'cherry-pick conflicts in:\n\n%s' "$conflicts")
+                  git cherry-pick --abort
+                elif git rev-parse -q --verify CHERRY_PICK_HEAD >/dev/null && git diff --cached --quiet; then
+                  git cherry-pick --abort
+                  echo "::notice::#$n → $target: already applied"
+                  continue
+                else
+                  echo "::error::#$n → $target: cherry-pick failed: ${output//$'\n'/ }"
+                  git cherry-pick --abort 2>/dev/null || true
+                  failed=1
+                  continue
+                fi
+              fi
+
+              if [ -z "$reason" ]; then
+                git commit -q --amend -F - <<MSG
+          [Backport ${target}] ${title}
+
+          Backport of #${n} to \`${target}\`.
+
+          Source PR: ${url}
+          The change applied cleanly with no manual edits.
+
+          (cherry picked from commit ${sha})
+          MSG
+                if git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" \
+                  push -q origin "HEAD:refs/heads/${branch}"; then
+                  echo "::notice::#$n → $target: pushed $branch; acn-automation opens the PR"
+                  continue
+                fi
+                reason="pushing ${branch} was refused."
+              fi
+
+              gh label create Agent-Generated --description "Created by automation" --color ededed 2>/dev/null || true
+              if ! gh issue create --label Agent-Generated --title "[Backport ${target}] ${title}" --body-file - <<BODY
+          ## Automated backport needs help
+
+          | Input | Value |
+          | --- | --- |
+          | Source PR | ${url} |
+          | Source merge commit | \`${sha}\` |
+          | Source branch | \`master\` |
+          | Target branch | \`${target}\` |
+
+          Automatic cherry-pick was not possible: ${reason}
+
+          ### Instructions for Copilot
+
+          Use the \`acn-backport\` skill. Backport #${n} to \`${target}\`, adapting only what the
+          target branch requires. The PR must target \`${target}\`, be titled
+          \`[Backport ${target}] ${title}\`, and include \`Backport of #${n}\` in its body.
+
+          ### Maintainer action required
+
+          Assign this issue to Copilot and pick \`${target}\` as the base branch, or backport by hand.
+
+          ---
+          <!-- ${marker} -->
+          BODY
+              then
+                echo "::error::#$n → $target: could not create the fallback issue"
+                failed=1
+                continue
+              fi
+              echo "::warning::#$n → $target: created a fallback issue"
+            done
+          done < <(jq -c '.[]' <<<"$pulls")
+
+          exit "$failed"
