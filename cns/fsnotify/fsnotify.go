@@ -3,7 +3,6 @@ package fsnotify
 import (
 	"context"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
@@ -32,8 +31,7 @@ type watcher struct {
 // Create the AsyncDelete watcher.
 func New(cli ReleaseIPsClient, path string, logger *zap.Logger) (*watcher, error) { //nolint
 	// Add directory where intended deletes are kept
-	if err := os.Mkdir(path, 0o755); err != nil && !errors.Is(err, fs.ErrExist) { //nolint
-		logger.Error("error making directory", zap.String("path", path), zap.Error(err))
+	if err := os.MkdirAll(path, 0o755); err != nil {
 		return nil, errors.Wrapf(err, "failed to create dir %s", path)
 	}
 	return &watcher{

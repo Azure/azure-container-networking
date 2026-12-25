@@ -9,8 +9,6 @@ data:
       "CNIConflistFilepath": "/etc/cni/net.d/05-azure-chained-cilium.conflist",
       "CNIConflistScenario": "azurecni-chained-cilium",
       "ChannelMode": "CRD",
-      "EnableAsyncPodDelete": true,
-      "EnableCNIConflistGeneration": true,
       "EnableK8sDevicePlugin": true,
       "EnableLoggerV2": true,
       "EnableStateMigration": true,

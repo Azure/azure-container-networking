@@ -25,8 +25,6 @@ data:
       "ChannelMode": "CRD",
       "CNIConflistFilepath": "/etc/cni/net.d/05-cilium.conflist",
       "CNIConflistScenario": "cilium",
-      "EnableAsyncPodDelete": true,
-      "EnableCNIConflistGeneration": true,
       "EnableStateMigration": false,
       "InitializeFromCNI": false,
       "ManageEndpointState": true,
