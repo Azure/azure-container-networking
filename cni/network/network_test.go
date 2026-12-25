@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/Azure/azure-container-networking/cni"
 	"github.com/Azure/azure-container-networking/cni/api"
@@ -1932,6 +1933,25 @@ func TestWireServerAddressForEnv(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.expected, wireServerAddressForEnv(tt.env))
+		})
+	}
+}
+
+func TestCNSRequestTimeout(t *testing.T) {
+	zero, thirty := 0, 30
+	tests := []struct {
+		name     string
+		seconds  *int
+		expected time.Duration
+	}{
+		{name: "unset uses default", seconds: nil, expected: defaultRequestTimeout},
+		{name: "zero disables timeout", seconds: &zero, expected: 0},
+		{name: "configured value is used", seconds: &thirty, expected: 30 * time.Second},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.expected, cnsRequestTimeout(tt.seconds))
 		})
 	}
 }
