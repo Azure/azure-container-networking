@@ -1,9 +1,10 @@
 package log
 
 import (
-	"errors"
 	"fmt"
 	"io"
+
+	"github.com/Azure/azure-container-networking/internal/errutils"
 )
 
 type ErrorWithoutStackTrace struct {
@@ -11,7 +12,7 @@ type ErrorWithoutStackTrace struct {
 }
 
 func (l *ErrorWithoutStackTrace) Error() string {
-	if l.error == nil {
+	if l == nil || l.error == nil {
 		return ""
 	}
 	return l.error.Error()
@@ -19,7 +20,7 @@ func (l *ErrorWithoutStackTrace) Error() string {
 
 func (l *ErrorWithoutStackTrace) Format(s fmt.State, verb rune) {
 	// if the error is nil, nothing should happen
-	if l.error == nil {
+	if l == nil || l.error == nil {
 		return
 	}
 	v := verb
@@ -27,9 +28,9 @@ func (l *ErrorWithoutStackTrace) Format(s fmt.State, verb rune) {
 	if v == 'v' {
 		v = 's'
 	}
-	// if the error implements formatter (which it should)
-	var formatter fmt.Formatter
-	if errors.As(l.error, &formatter) {
+	// Only use a formatter implemented by the top-level error. Traversing to a
+	// child formatter can discard the normalized error's outer context.
+	if formatter, ok := l.error.(fmt.Formatter); ok {
 		formatter.Format(s, v)
 	} else {
 		_, _ = io.WriteString(s, l.error.Error())
@@ -37,9 +38,12 @@ func (l *ErrorWithoutStackTrace) Format(s fmt.State, verb rune) {
 }
 
 func (l *ErrorWithoutStackTrace) Unwrap() error {
+	if l == nil {
+		return nil
+	}
 	return l.error
 }
 
 func NewErrorWithoutStackTrace(err error) *ErrorWithoutStackTrace {
-	return &ErrorWithoutStackTrace{err}
+	return &ErrorWithoutStackTrace{errutils.Normalize(err)}
 }

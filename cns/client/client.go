@@ -13,6 +13,7 @@ import (
 	"github.com/Azure/azure-container-networking/cns"
 	"github.com/Azure/azure-container-networking/cns/restserver"
 	"github.com/Azure/azure-container-networking/cns/types"
+	"github.com/Azure/azure-container-networking/internal/errutils"
 	"github.com/pkg/errors"
 )
 
@@ -83,11 +84,14 @@ type ConnectionFailureErr struct {
 }
 
 func (e *ConnectionFailureErr) Error() string {
+	if e == nil || e.cause == nil {
+		return nilErrorString
+	}
 	return e.cause.Error()
 }
 
 func NewConnectionFailureErr(cause error) *ConnectionFailureErr {
-	return &ConnectionFailureErr{cause: cause}
+	return &ConnectionFailureErr{cause: errutils.Normalize(cause)}
 }
 
 // New returns a new CNS client configured with the passed URL and timeout.
@@ -407,9 +411,7 @@ func (c *Client) ReleaseIPAddress(ctx context.Context, ipconfig cns.IPConfigRequ
 	req.Header.Set(headerContentType, contentTypeJSON)
 	res, err := c.client.Do(req)
 	if err != nil {
-		return &ConnectionFailureErr{
-			cause: err,
-		}
+		return NewConnectionFailureErr(err)
 	}
 	defer res.Body.Close()
 
@@ -500,9 +502,7 @@ func (c *Client) ReleaseIPs(ctx context.Context, ipconfig cns.IPConfigsRequest) 
 	req.Header.Set(headerContentType, contentTypeJSON)
 	res, err := c.client.Do(req)
 	if err != nil {
-		return &ConnectionFailureErr{
-			cause: err,
-		}
+		return NewConnectionFailureErr(err)
 	}
 	defer res.Body.Close()
 
@@ -1123,7 +1123,7 @@ func (c *Client) GetEndpoint(ctx context.Context, endpointID string) (*restserve
 	res, err := c.client.Do(req)
 	if err != nil {
 		response.Response.ReturnCode = types.ConnectionError
-		return &response, &ConnectionFailureErr{cause: err}
+		return &response, NewConnectionFailureErr(err)
 	}
 
 	defer res.Body.Close()
@@ -1163,7 +1163,7 @@ func (c *Client) UpdateEndpoint(ctx context.Context, endpointID string, ipInfo m
 	req.Header.Set(headerContentType, contentTypeJSON)
 	res, err := c.client.Do(req)
 	if err != nil {
-		return nil, &ConnectionFailureErr{cause: err}
+		return nil, NewConnectionFailureErr(err)
 	}
 
 	defer res.Body.Close()
@@ -1198,7 +1198,7 @@ func (c *Client) DeleteEndpointState(ctx context.Context, endpointID string) (*c
 	req.Header.Set(headerContentType, contentTypeJSON)
 	res, err := c.client.Do(req)
 	if err != nil {
-		return nil, &ConnectionFailureErr{cause: err}
+		return nil, NewConnectionFailureErr(err)
 	}
 
 	defer res.Body.Close()
