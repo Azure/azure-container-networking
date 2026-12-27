@@ -2,7 +2,7 @@ module github.com/Azure/azure-container-networking/cilium-log-collector
 
 go 1.26.1
 
-toolchain go1.26.7
+toolchain go1.26.12
 
 require (
 	github.com/Azure/azure-container-networking v1.8.12
