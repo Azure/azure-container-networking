@@ -362,17 +362,12 @@ func addNatIPV6SubnetInfo(nwCfg *cni.NetworkConfig,
 	}
 }
 
-func (plugin *NetPlugin) initCNSInvoker(nwCfg *cni.NetworkConfig, baseURL, podName, namespace string) error {
-	if plugin.ipamInvoker != nil || nwCfg.IPAM.Type != network.AzureCNS {
-		return nil
-	}
-
+func newCNSIPAMInvoker(baseURL, podName, namespace string, nwCfg *cni.NetworkConfig) (*CNSIPAMInvoker, error) {
 	client, err := cnscli.NewWithIPAM(baseURL, nwCfg.CNSSocketPath, nwCfg.CNSIPAMMTLS, defaultRequestTimeout)
 	if err != nil {
-		return errors.Wrap(err, "failed to create cns client")
+		return nil, errors.Wrap(err, "failed to create cns client")
 	}
-	plugin.ipamInvoker = NewCNSInvoker(podName, namespace, client, util.ExecutionMode(nwCfg.ExecutionMode), util.IpamMode(nwCfg.IPAM.Mode))
-	return nil
+	return NewCNSInvoker(podName, namespace, client, util.ExecutionMode(nwCfg.ExecutionMode), util.IpamMode(nwCfg.IPAM.Mode)), nil
 }
 
 func (plugin *NetPlugin) addIpamInvoker(ipamAddConfig IPAMAddConfig) (IPAMAddResult, error) {
@@ -590,12 +585,20 @@ func (plugin *NetPlugin) Add(args *cniSkel.CmdArgs) error {
 			return plugin.Errorf("%s", errMsg)
 		}
 	} else {
-		if err = plugin.initCNSInvoker(nwCfg, nwCfg.CNSUrl, k8sPodName, k8sNamespace); err != nil {
-			return err
-		}
 		if plugin.ipamInvoker == nil {
-			nwInfo := plugin.getNetworkInfo(args.Netns, nil, nwCfg)
-			plugin.ipamInvoker = NewAzureIpamInvoker(plugin, &nwInfo)
+			switch nwCfg.IPAM.Type {
+			case network.AzureCNS:
+				var invoker *CNSIPAMInvoker
+				invoker, err = newCNSIPAMInvoker(nwCfg.CNSUrl, k8sPodName, k8sNamespace, nwCfg)
+				if err != nil {
+					return err
+				}
+				plugin.ipamInvoker = invoker
+			default:
+				// legacy
+				nwInfo := plugin.getNetworkInfo(args.Netns, nil, nwCfg)
+				plugin.ipamInvoker = NewAzureIpamInvoker(plugin, &nwInfo)
+			}
 		}
 
 		ipamAddResult, err = plugin.addIpamInvoker(ipamAddConfig)
@@ -1056,6 +1059,29 @@ func (plugin *NetPlugin) Get(args *cniSkel.CmdArgs) error {
 	return nil
 }
 
+type ipamRelease struct {
+	endpoint  *network.EndpointInfo
+	infraVnet bool
+}
+
+func ipamReleases(epInfos []*network.EndpointInfo, multiTenancy bool) []ipamRelease {
+	var releases []ipamRelease
+	for _, ep := range epInfos {
+		// Stateless CNI also reports addresses that IPAM did not allocate.
+		if ep.NICType == cns.DelegatedVMNIC || ep.NICType == cns.NodeNetworkInterfaceFrontendNIC || ep.NICType == cns.ApipaNIC {
+			continue
+		}
+		if !multiTenancy && ep.NICType.IsInfraOrLegacy() {
+			if len(ep.IPAddresses) > 0 {
+				releases = append(releases, ipamRelease{endpoint: ep})
+			}
+		} else if ep.EnableInfraVnet {
+			releases = append(releases, ipamRelease{endpoint: ep, infraVnet: true})
+		}
+	}
+	return releases
+}
+
 // Delete handles CNI delete commands.
 func (plugin *NetPlugin) Delete(args *cniSkel.CmdArgs) error {
 	var (
@@ -1117,23 +1143,6 @@ func (plugin *NetPlugin) Delete(args *cniSkel.CmdArgs) error {
 		}
 	}
 
-	initInvoker := func() error {
-		if err := plugin.initCNSInvoker(nwCfg, "", k8sPodName, k8sNamespace); err != nil {
-			return err
-		}
-		if plugin.ipamInvoker == nil {
-			// nwInfo gets populated later in the function
-			plugin.ipamInvoker = NewAzureIpamInvoker(plugin, &nwInfo)
-		}
-		return nil
-	}
-	// Multitenant DEL only releases an address for the infra VNet.
-	if !nwCfg.MultiTenancy {
-		if err = initInvoker(); err != nil {
-			return err
-		}
-	}
-
 	// Loop through all the networks that are created for the given Netns. In case of multi-nic scenario ( currently supported
 	// scenario is dual-nic ), single container may have endpoints created in multiple networks. As all the endpoints are
 	// deleted, getNetworkName will return error of the type NetworkNotFoundError which will result in nil error as compliance
@@ -1188,19 +1197,35 @@ func (plugin *NetPlugin) Delete(args *cniSkel.CmdArgs) error {
 		epInfos = plugin.nm.GetEndpointInfosFromContainerID(args.ContainerID)
 	}
 
+	// Validate the selected IPAM client before deleting any endpoints.
+	releases := ipamReleases(epInfos, nwCfg.MultiTenancy)
+	releaseByContainerID := len(epInfos) == 0 && !nwCfg.MultiTenancy
+	invoker := plugin.ipamInvoker
+	if invoker == nil && (releaseByContainerID || len(releases) > 0) {
+		switch nwCfg.IPAM.Type {
+		case network.AzureCNS:
+			invoker, err = newCNSIPAMInvoker("", k8sPodName, k8sNamespace, nwCfg)
+			if err != nil {
+				return err
+			}
+		default:
+			invoker = NewAzureIpamInvoker(plugin, &nwInfo)
+		}
+	}
+
 	// for when the endpoint is not created, but the ips are already allocated (only works if single network, single infra)
 	// this block applies to stateless CNI if either endpoint state is not found or there is a CNS connection failure
 	// if there is a connection failure to CNS, IP release will be handled asynchronously by the CNS invoker (via ipamInvoker.Delete)
 	if len(epInfos) == 0 {
 		endpointID := plugin.nm.GetEndpointID(args.ContainerID, args.IfName)
-		if !nwCfg.MultiTenancy {
+		if releaseByContainerID {
 			logger.Warn("Could not query endpoint",
 				zap.String("endpoint", endpointID),
 				zap.Error(err))
 
 			logger.Warn("Release ip by ContainerID (endpoint not found)",
 				zap.String("containerID", args.ContainerID))
-			if err = plugin.ipamInvoker.Delete(nil, nwCfg, args, nwInfo.Options); err != nil {
+			if err = invoker.Delete(nil, nwCfg, args, nwInfo.Options); err != nil {
 				return plugin.RetriableError(fmt.Errorf("failed to release address(no endpoint): %w", err))
 			}
 		}
@@ -1223,38 +1248,26 @@ func (plugin *NetPlugin) Delete(args *cniSkel.CmdArgs) error {
 	}
 	logger.Info("Deleting the endpoints from the ipam")
 	// delete endpoint state in cns and in statefile
-	for _, epInfo := range epInfos {
-		// Skip known non-Infra NIC types: their IPs are not allocated by ipamInvoker.Add
-		// (they come from the host APIPA range or SwiftV2 static allocation), so the invoker
-		// has no record to release. Stateless CNI populates IPAddresses for every NIC type,
-		// so this guard is what stops Delete from leaking into ipamInvoker paths.
-		if epInfo.NICType == cns.DelegatedVMNIC ||
-			epInfo.NICType == cns.NodeNetworkInterfaceFrontendNIC ||
-			epInfo.NICType == cns.ApipaNIC {
-			continue
-		}
-
+	for _, release := range releases {
+		epInfo := release.endpoint
 		logger.Info("Deleting endpoint",
 			zap.String("endpointID", epInfo.EndpointID))
 		telemetryClient.SendEvent("Deleting endpoint: " + epInfo.EndpointID)
 
-		if !nwCfg.MultiTenancy && epInfo.NICType.IsInfraOrLegacy() {
+		if !release.infraVnet {
 			// Call into IPAM plugin to release the endpoint's addresses.
 			for i := range epInfo.IPAddresses {
 				logger.Info("Release ip", zap.String("ip", epInfo.IPAddresses[i].IP.String()))
 				telemetryClient.SendEvent(fmt.Sprintf("Release ip: %s container id: %s endpoint id: %s", epInfo.IPAddresses[i].IP.String(), args.ContainerID, epInfo.EndpointID))
-				err = plugin.ipamInvoker.Delete(&epInfo.IPAddresses[i], nwCfg, args, nwInfo.Options)
+				err = invoker.Delete(&epInfo.IPAddresses[i], nwCfg, args, nwInfo.Options)
 				if err != nil {
 					return plugin.RetriableError(fmt.Errorf("failed to release address: %w", err))
 				}
 			}
-		} else if epInfo.EnableInfraVnet { // remove in future PR
-			if err = initInvoker(); err != nil {
-				return err
-			}
+		} else { // remove in future PR
 			nwCfg.IPAM.Subnet = nwInfo.Subnets[0].Prefix.String()
 			nwCfg.IPAM.Address = epInfo.InfraVnetIP.IP.String()
-			err = plugin.ipamInvoker.Delete(nil, nwCfg, args, nwInfo.Options)
+			err = invoker.Delete(nil, nwCfg, args, nwInfo.Options)
 			if err != nil {
 				return plugin.RetriableError(fmt.Errorf("failed to release address: %w", err))
 			}
