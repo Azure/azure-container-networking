@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"github.com/Azure/azure-container-networking/cns/cniconflist"
+	"github.com/Azure/azure-container-networking/cns/configuration"
 	"github.com/Azure/azure-container-networking/cns/restserver"
 	acnfs "github.com/Azure/azure-container-networking/internal/fs"
 	"github.com/pkg/errors"
@@ -29,25 +30,35 @@ const (
 	scenarioAzurecniChainedCilium cniConflistScenario = "azurecni-chained-cilium"
 )
 
-func conflistEnabled(configured bool) bool {
+func newConflistGenerator(cnsconfig *configuration.CNSConfig, path, scenario string) (restserver.CNIConflistGenerator, error) {
 	_, enabled := os.LookupEnv(envVarEnableCNIConflistGeneration)
-	return configured || enabled
-}
-
-func newConflistGenerator(path string, scenario cniConflistScenario, endpoint ipamEndpoint) (restserver.CNIConflistGenerator, error) {
+	if !cnsconfig.EnableCNIConflistGeneration && !enabled {
+		return nil, nil
+	}
+	if path == "" {
+		path = cnsconfig.CNIConflistFilepath
+	}
 	writer, err := acnfs.NewAtomicWriter(path)
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to create atomic writer to generate cni conflist")
 	}
-	switch scenario {
+	if scenario == "" {
+		scenario = cnsconfig.CNIConflistScenario
+	}
+	cnsSocketPath := ""
+	if cnsconfig.EnableIPAMUnixSocket {
+		cnsSocketPath = restserver.IPAMUnixSocketPath
+	}
+
+	switch cniConflistScenario(scenario) {
 	case scenarioOverlay, scenarioV4Overlay, scenarioDualStackOverlay:
-		return &cniconflist.OverlayGenerator{Writer: writer, CNSSocketPath: endpoint.path, CNSIPAMMTLS: endpoint.client}, nil
+		return &cniconflist.OverlayGenerator{Writer: writer, CNSSocketPath: cnsSocketPath}, nil
 	case scenarioCilium:
-		return &cniconflist.CiliumGenerator{Writer: writer, CNSSocketPath: endpoint.path, CNSIPAMMTLS: endpoint.client}, nil
+		return &cniconflist.CiliumGenerator{Writer: writer, CNSSocketPath: cnsSocketPath}, nil
 	case scenarioSWIFT:
-		return &cniconflist.SWIFTGenerator{Writer: writer, CNSSocketPath: endpoint.path, CNSIPAMMTLS: endpoint.client}, nil
+		return &cniconflist.SWIFTGenerator{Writer: writer, CNSSocketPath: cnsSocketPath}, nil
 	case scenarioAzurecniChainedCilium:
-		return &cniconflist.AzureCNIChainedCiliumGenerator{Writer: writer, CNSSocketPath: endpoint.path, CNSIPAMMTLS: endpoint.client}, nil
+		return &cniconflist.AzureCNIChainedCiliumGenerator{Writer: writer, CNSSocketPath: cnsSocketPath}, nil
 	default:
 		return nil, fmt.Errorf("%w: %s", errUnknownConflistScenario, scenario)
 	}

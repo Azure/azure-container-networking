@@ -9,6 +9,6 @@ import (
 
 var errUnsupportedUnixSocket = errors.New("CNS Unix sockets are not supported on this platform")
 
-func newUnixIPAMTransport(string, tlsLoader) (*http.Transport, error) {
+func newUnixIPAMTransport(string, *http.Transport) (http.RoundTripper, error) {
 	return nil, errUnsupportedUnixSocket
 }

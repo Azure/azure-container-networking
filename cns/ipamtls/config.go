@@ -13,14 +13,10 @@ import (
 	"slices"
 	"strings"
 
-	localtls "github.com/Azure/azure-container-networking/server/tls"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
-const (
-	SocketPath        = "/var/run/azure-cns/cns-mtls.sock"
-	defaultServerName = "cns-ipam.local"
-)
+const defaultServerName = "cns-ipam.local"
 
 // Files contains the optional IPAMTLS settings in the CNS configuration.
 type Files struct {
@@ -30,7 +26,7 @@ type Files struct {
 	ServerName               string
 }
 
-// ClientConfig is the only part of the credentials that CNS writes to the conflist.
+// ClientConfig identifies the client credentials and the expected server name.
 type ClientConfig struct {
 	ClientCertPath string `json:"clientCertPath"`
 	CAFilePath     string `json:"caFilePath"`
@@ -75,9 +71,9 @@ func (c ClientConfig) TLSConfig() (*tls.Config, error) {
 }
 
 func (c ClientConfig) parse(ca, data []byte) (*tls.Config, error) {
-	roots, err := localtls.RootCAsFromPEM(ca)
-	if err != nil {
-		return nil, err
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(ca) {
+		return nil, errors.New("IPAM CA file contains no valid PEM certificates")
 	}
 	client, err := parseEndpoint(data, roots, x509.ExtKeyUsageClientAuth, "")
 	if err != nil {
@@ -96,6 +92,9 @@ func (f Files) clientConfig() ClientConfig {
 }
 
 func (f Files) load() (Credentials, error) {
+	if f.ServerName == "" {
+		f.ServerName = defaultServerName
+	}
 	if !filepath.IsAbs(f.TLSCertificatePath) {
 		return Credentials{}, errors.New("IPAM server certificate path must be absolute")
 	}

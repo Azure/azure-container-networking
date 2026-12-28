@@ -288,15 +288,12 @@ func NewHTTPRestService(config *common.ServiceConfig, wscli interfaceGetter, wsp
 
 // Init starts the CNS listener.
 func (service *HTTPRestService) Init(config *common.ServiceConfig) error {
-	if config.IPAMTLS != nil && config.IPAMSocketPath == "" {
-		return errors.New("IPAM mTLS requires a Unix socket")
-	}
 	err := service.Initialize(config)
 	if err != nil {
 		logger.Errorf("[Azure CNS]  Failed to initialize base service, err:%v.", err)
 		return err
 	}
-	service.ipamSocket = config.IPAMSocketPath != ""
+	service.ipamSocket = config.IPAMSocket
 
 	if err = service.restoreState(); err != nil {
 		return fmt.Errorf("restoring state: %w", err)
@@ -329,7 +326,7 @@ func (service *HTTPRestService) Init(config *common.ServiceConfig) error {
 	listener.AddHandler(cns.DeleteHostNCApipaEndpointPath, service.DeleteHostNCApipaEndpoint)
 	listener.AddHandler(cns.PublishNetworkContainer, service.publishNetworkContainer)
 	listener.AddHandler(cns.UnpublishNetworkContainer, service.unpublishNetworkContainer)
-	if !service.ipamSocket {
+	if !config.IPAMSocket {
 		listener.AddHandler(cns.RequestIPConfig, NewIPAMHandler(service.RequestIPConfigHandler, "tcp"))
 		listener.AddHandler(cns.RequestIPConfigs, NewIPAMHandler(service.RequestIPConfigsHandler, "tcp"))
 		listener.AddHandler(cns.ReleaseIPConfig, NewIPAMHandler(service.ReleaseIPConfigHandler, "tcp"))
@@ -416,8 +413,8 @@ func (service *HTTPRestService) Start(config *common.ServiceConfig) error {
 		return err
 	}
 
-	if config.IPAMSocketPath != "" {
-		ipamServer, err := startIPAMServer(config.IPAMSocketPath, service, config.ErrChan, config.IPAMTLS)
+	if config.IPAMSocket {
+		ipamServer, err := startIPAMServer(IPAMUnixSocketPath, service, config.ErrChan)
 		if err != nil {
 			return err
 		}

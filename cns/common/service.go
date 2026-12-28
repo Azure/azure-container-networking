@@ -4,7 +4,6 @@
 package common
 
 import (
-	cryptotls "crypto/tls"
 	"errors"
 
 	"github.com/Azure/azure-container-networking/cns/logger"
@@ -36,17 +35,16 @@ type ServiceAPI interface {
 
 // ServiceConfig specifies common configuration.
 type ServiceConfig struct {
-	Name           string
-	Version        string
-	Listener       *acn.Listener
-	ErrChan        chan<- error
-	Store          store.KeyValueStore
-	Server         server
-	ChannelMode    string
-	IPAMSocketPath string
-	IPAMTLS        *cryptotls.Config
-	TLSSettings    tls.TlsSettings
-	Logger         *zap.Logger
+	Name        string
+	Version     string
+	Listener    *acn.Listener
+	ErrChan     chan<- error
+	Store       store.KeyValueStore
+	Server      server
+	ChannelMode string
+	IPAMSocket  bool
+	TLSSettings tls.TlsSettings
+	Logger      *zap.Logger
 }
 
 // server struct to store primaryInterfaceIP from VM, port where customer provides by -p and temporary flag EnableLocalServer
