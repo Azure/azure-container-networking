@@ -30,8 +30,8 @@ const (
 	EnvInstallAzilium            CNSScenario = "INSTALL_AZILIUM"
 	EnvInstallAzureVnet          CNSScenario = "INSTALL_AZURE_VNET"
 	EnvInstallAzureVnetStateless CNSScenario = "INSTALL_AZURE_VNET_STATELESS"
-	// EnvInstallAzureVnetStatelessSwift installs Swift (podsubnet) with the stateless azure-vnet CNI,
-	// where CNS owns endpoint state (ManageEndpointState). On Linux, CNS also writes the Swift conflist.
+	// EnvInstallAzureVnetStatelessSwift installs Swift (podsubnet) with the stateless azure-vnet CNI.
+	// CNS owns endpoint state and writes the Swift conflist on Linux.
 	EnvInstallAzureVnetStatelessSwift CNSScenario = "INSTALL_AZURE_VNET_STATELESS_SWIFT"
 	EnvInstallOverlay                 CNSScenario = "INSTALL_OVERLAY"
 	EnvInstallAzureCNIOverlay         CNSScenario = "INSTALL_AZURE_CNI_OVERLAY"
@@ -528,7 +528,7 @@ func initCNSScenarioVars() (map[CNSScenario]map[corev1.OSName]cnsDetails, error)
 				initContainerName:         initContainerNameCNI,
 				volumes:                   volumesForAzureCNIOverlayLinux(),
 				initContainerVolumeMounts: dropgzVolumeMountsForAzureCNIOverlayLinux(),
-				containerVolumeMounts:     cnsVolumeMountsForSwiftStatelessLinux(),
+				containerVolumeMounts:     cnsVolumeMountsForAzureCNIOverlayLinux(),
 				configMapPath:             cnsSwiftStatelessLinuxConfigMapPath,
 				installIPMasqAgent:        false,
 			},
@@ -872,15 +872,6 @@ func volumesForAzureCNIOverlayLinux() []corev1.Volume {
 			},
 		},
 		{
-			Name: "legacy-cni-state",
-			VolumeSource: corev1.VolumeSource{
-				HostPath: &corev1.HostPathVolumeSource{
-					Path: "/var/run/azure-vnet.json",
-					Type: hostPathTypePtr(corev1.HostPathFileOrCreate),
-				},
-			},
-		},
-		{
 			Name: "cni-conflist",
 			VolumeSource: corev1.VolumeSource{
 				HostPath: &corev1.HostPathVolumeSource{
@@ -974,6 +965,10 @@ func dropgzVolumeMountsForAzureCNIOverlayWindows() []corev1.VolumeMount {
 func cnsVolumeMountsForAzureCNIOverlayLinux() []corev1.VolumeMount {
 	return []corev1.VolumeMount{
 		{
+			Name:      "azure-endpoints",
+			MountPath: "/var/run/azure-cns/",
+		},
+		{
 			Name:      "log",
 			MountPath: "/var/log",
 		},
@@ -998,26 +993,10 @@ func cnsVolumeMountsForAzureCNIOverlayLinux() []corev1.VolumeMount {
 			MountPath: "/var/lock/azure-vnet",
 		},
 		{
-			Name:      "legacy-cni-state",
-			MountPath: "/var/run/azure-vnet.json",
-		},
-		{
 			Name:      "cni-conflist",
 			MountPath: "/etc/cni/net.d",
 		},
 	}
-}
-
-// cnsVolumeMountsForSwiftStatelessLinux mirrors cnsVolumeMountsForAzureCNIOverlayLinux but also
-// mounts the azure-endpoints hostPath into the CNS container. In stateless mode CNS owns the
-// endpoint state (ManageEndpointState=true) and persists it to /var/run/azure-cns/azure-endpoints.json.
-// Without this hostPath mount CNS writes the file to its own container filesystem, so the sidecar
-// debug container that validation execs into cannot read it and state-file validation fails.
-func cnsVolumeMountsForSwiftStatelessLinux() []corev1.VolumeMount {
-	return append(cnsVolumeMountsForAzureCNIOverlayLinux(), corev1.VolumeMount{
-		Name:      "azure-endpoints",
-		MountPath: "/var/run/azure-cns/",
-	})
 }
 
 func cnsVolumeMountsForAzureCNIOverlayWindows() []corev1.VolumeMount {

@@ -83,6 +83,7 @@ func TestUpdateNetworkContainerIPv6Configuration(t *testing.T) {
 	persisted := service.store
 	service = getTestService(cns.Kubernetes)
 	service.store = persisted
+	service.EndpointStateStore = newTestEndpointStore(t)
 	require.NoError(t, service.restoreState())
 	want := existing
 
@@ -110,6 +111,7 @@ func TestUpdateNetworkContainerIPv6Configuration(t *testing.T) {
 
 			restored := getTestService(cns.Kubernetes)
 			restored.store = service.store
+			restored.EndpointStateStore = service.EndpointStateStore
 			require.NoError(t, restored.restoreState())
 			require.Equal(t, want, restored.state.ContainerStatus[ncID])
 			require.Equal(t, existing, restored.state.ContainerStatus["other-nc"])
@@ -1053,7 +1055,7 @@ func TestReconcileCNSIPAMWithMultipleIPsPerFamilyPerPod(t *testing.T) {
 	require.Equal(t, types.UnexpectedError, returnCode)
 }
 
-func TestPodIPsIndexedByInterface(t *testing.T) {
+func TestPodIPsIndexedByInfraContainerID(t *testing.T) {
 	tests := []struct {
 		name           string
 		input          map[string]cns.PodInfo
@@ -1069,12 +1071,12 @@ func TestPodIPsIndexedByInterface(t *testing.T) {
 				"fe80::7":  cns.NewPodInfo("some-guid-2", "def-eth0", "reconcilePod2", "PodNS2"),
 			},
 			expectedOutput: map[string]podIPs{
-				"abc-eth0": {
+				"some-guid-1": {
 					PodInfo: cns.NewPodInfo("some-guid-1", "abc-eth0", "reconcilePod1", "PodNS1"),
 					v4IP:    net.IPv4(10, 0, 0, 6),
 					v6IP:    []byte{0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x06},
 				},
-				"def-eth0": {
+				"some-guid-2": {
 					PodInfo: cns.NewPodInfo("some-guid-2", "def-eth0", "reconcilePod2", "PodNS2"),
 					v4IP:    net.IPv4(10, 0, 0, 7),
 					v6IP:    []byte{0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x07},
@@ -1139,11 +1141,10 @@ func TestPodIPsIndexedByInterface(t *testing.T) {
 	}
 }
 
-func TestReconcileNCWithExistingStateFromInterfaceID(t *testing.T) {
+func TestReconcileNCWithExistingStateFromInfraContainerID(t *testing.T) {
 	restartService()
 	setEnv(t)
 	setOrchestratorTypeInternal(cns.KubernetesCRD)
-	cns.GlobalPodInfoScheme = cns.InterfaceIDPodInfoScheme
 
 	secondaryIPConfigs := make(map[string]cns.SecondaryIPConfig)
 

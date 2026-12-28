@@ -26,8 +26,5 @@ data:
       "CNIConflistFilepath": "/etc/cni/net.d/15-azure-swift-overlay.conflist",
       "CNIConflistScenario": "overlay",
       "EnableOverlayBlackholeRoutes": true,
-      "EnableStateMigration": false,
-      "InitializeFromCNI": true,
-      "ManageEndpointState": false,
       "ProgramSNATIPTables": false
     }

@@ -9,7 +9,6 @@
 # Non-ready pods on failure
 # -- Controled by --
 # CNI and OS | ${{ parameters.cni }} and ${{ parameters.os }}
-# CNS ConfigMap | "ManageEndpointState"
 # -- Generates --
 # Logs on a per-node basis
 # Outputs a singluar unique artifact per template call | ${{ parameters.clusterName }}_${{ parameters.jobName }}_Attempt_#$(System.StageAttempt)
@@ -192,7 +191,6 @@ steps:
               echo "Capture State Files from CNS pods"
               cnsPods=`kubectl get pods -n kube-system -l k8s-app=azure-cns --no-headers | awk '{print $1}'`
               for pod in $cnsPods; do
-                managed=`kubectl exec -i -n kube-system $pod -- cat etc/azure-cns/cns_config.json | jq .ManageEndpointState`
                 node=`kubectl get pod -n kube-system $pod -o custom-columns=NODE:.spec.nodeName,NAME:.metadata.name --no-headers | awk '{print $1}'`
                 mkdir -p $(acnLogs)/"$node"_logs/CNS-output/
                 echo "Directory created: $(acnLogs)/"$node"_logs/CNS-output/"
@@ -204,11 +202,9 @@ steps:
                 file="azure-cns.json"
                 kubectl exec -i -n kube-system $pod -- cat /var/lib/azure-network/$file > $(acnLogs)/"$node"_logs/CNS-output/$file
                 echo "CNS State, $file, captured: $(acnLogs)/"$node"_logs/CNS-output/$file"
-                if [ $managed = "true" ]; then
-                  file="azure-endpoints.json"
-                  kubectl exec -i -n kube-system $pod -- cat /var/run/azure-cns/$file > $(acnLogs)/"$node"_logs/CNS-output/$file
-                  echo "CNS Managed State, $file, captured: $(acnLogs)/"$node"_logs/CNS-output/$file"
-                fi
+                file="azure-endpoints.json"
+                kubectl exec -i -n kube-system $pod -- cat /var/run/azure-cns/$file > $(acnLogs)/"$node"_logs/CNS-output/$file
+                echo "CNS Managed State, $file, captured: $(acnLogs)/"$node"_logs/CNS-output/$file"
               done
             fi
 
@@ -294,7 +290,6 @@ steps:
               echo "Capture State Files from CNS pods"
               cnsPods=`kubectl get pods -n kube-system -l k8s-app=azure-cns-win --no-headers | awk '{print $1}'`
               for pod in $cnsPods; do
-                managed=`kubectl exec -i -n kube-system pod -- powershell cat etc/azure-cns/cns_config.json | jq .ManageEndpointState`
                 node=`kubectl get pod -n kube-system $pod -o custom-columns=NODE:.spec.nodeName,NAME:.metadata.name --no-headers | awk '{print $1}'`
                 mkdir -p $(acnLogs)/"$node"_logs/CNS-output/
                 echo "Directory created: $(acnLogs)/"$node"_logs/CNS-output/"
@@ -306,11 +301,9 @@ steps:
                 file="azure-cns.json"
                 kubectl exec -i -n kube-system $pod -- powershell cat k/azurecns/azure-cns.json > $(acnLogs)/"$node"_logs/CNS-output/$file
                 echo "CNS State, $file, captured: $(acnLogs)/"$node"_logs/CNS-output/$file"
-                if [ $managed = "true" ]; then
-                  file="azure-endpoints.json"
-                  kubectl exec -i -n kube-system $pod -- cat k/azurecns/$file > $(acnLogs)/"$node"_logs/CNS-output/$file
-                  echo "CNS Managed State, $file, captured: $(acnLogs)/"$node"_logs/CNS-output/$file"
-                fi
+                file="azure-endpoints.json"
+                kubectl exec -i -n kube-system $pod -- powershell cat k/azurecns/$file > $(acnLogs)/"$node"_logs/CNS-output/$file
+                echo "CNS Managed State, $file, captured: $(acnLogs)/"$node"_logs/CNS-output/$file"
               done
             fi
 

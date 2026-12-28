@@ -139,7 +139,7 @@ func rootExecute() error {
 			panic("network plugin start fatal error")
 		}
 	}
-	// dump an empty state in case the API is called for StateMigration or InitilizeCNS from CNI State
+	// CNS 1.9 can request endpoint state on first boot. Stateless CNI has none.
 	if cniCmd == cni.CmdGetEndpointsState {
 		logger.Debug("returning an empty state")
 		simpleState := api.AzureCNIState{

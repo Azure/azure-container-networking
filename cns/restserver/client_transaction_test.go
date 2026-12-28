@@ -15,7 +15,6 @@ import (
 	"github.com/Azure/azure-container-networking/cns/fakes"
 	"github.com/Azure/azure-container-networking/cns/restserver"
 	"github.com/Azure/azure-container-networking/cns/types"
-	acn "github.com/Azure/azure-container-networking/common"
 	"github.com/Azure/azure-container-networking/store"
 	"github.com/stretchr/testify/require"
 )
@@ -33,7 +32,6 @@ func TestClientRequestIPsPreservesExistingAssignmentOnEndpointWriteFailure(t *te
 		fakes.NewMockIMDSClient(),
 	)
 	require.NoError(t, err)
-	service.SetOption(acn.OptManageEndpointState, true)
 	service.SetNodeOrchestrator(&cns.SetOrchestratorTypeRequest{OrchestratorType: cns.KubernetesCRD})
 	code := service.CreateOrUpdateNetworkContainerInternal(&cns.CreateNetworkContainerRequest{
 		NetworkContainerid:   "nc",

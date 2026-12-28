@@ -26,9 +26,6 @@ data:
       "CNIConflistFilepath": "C:\\k\\azurecni\\netconf\\10-azure.conflist",
       "CNIConflistScenario": "overlay",
       "EnableCNIConflistGeneration": false,
-      "EnableStateMigration": false,
-      "InitializeFromCNI": true,
-      "ManageEndpointState": false,
       "MetricsBindAddress": ":10092",
       "ProgramSNATIPTables": false
     }
