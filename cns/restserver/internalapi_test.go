@@ -1916,15 +1916,6 @@ func setupIMDSMockAPIsWithCustomIDs(svc *HTTPRestService, interfaceIDs []string)
 			}
 			return interfaces, nil
 		},
-		imdsVersions: func(_ context.Context) (*imds.APIVersionsResponse, error) {
-			return &imds.APIVersionsResponse{
-				APIVersions: []string{
-					"2017-03-01",
-					"2021-01-01",
-					"2025-07-24",
-				},
-			}, nil
-		},
 	}
 
 	// Set up the mock

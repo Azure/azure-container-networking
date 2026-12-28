@@ -11,12 +11,14 @@ import (
 	"github.com/Azure/azure-container-networking/cns/configuration"
 	"github.com/Azure/azure-container-networking/cns/fakes"
 	"github.com/Azure/azure-container-networking/cns/logger"
+	loggerv2 "github.com/Azure/azure-container-networking/cns/logger/v2"
 	"github.com/Azure/azure-container-networking/cns/restserver"
 	mtv1alpha1 "github.com/Azure/azure-container-networking/crd/multitenancy/api/v1alpha1"
 	"github.com/Azure/azure-container-networking/nmagent"
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -52,11 +54,13 @@ func (c *cancelRegistration) Do(req *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewBufferString(`{}`))}, nil
 	}
 	c.cancel()
-	return nil, req.Context().Err()
+	return nil, errors.Wrap(req.Context().Err(), "registration canceled")
 }
 
 func TestRegisterNodeUsesCallerContext(t *testing.T) {
-	logger.InitLogger("testlogs", 0, 0, "./")
+	previous := logger.Log
+	logger.Log = loggerv2.AsV1(zap.NewNop(), func() {})
+	t.Cleanup(func() { logger.Log = previous })
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	probe := &nodeProbe{}
