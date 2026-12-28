@@ -36,7 +36,7 @@ The CNI binary must read `cnsSocketPath` before CNS enables UDS.
 `azure-ipam` supports it from `v0.4.6` and `v0.5.2`.
 `azure-ipam` versions `v0.5.0` and `v0.5.1` do not support it.
 `azure-ipam` `v0.4` and `v0.5` releases are cut from master.
-`azure-ipam` `v0.3` releases are cut from `release/v1.6` and do not support it yet.
+`azure-ipam` `v0.3` releases are cut from `release/v1.6` and support it from `v0.3.2`.
 The `azure-ipam` source on `release/v1.8` and `release/v1.7` does not support it.
 CNS must also generate the CNI conflist, because the conflist carries `cnsSocketPath` to the CNI.
 CNS releases older than this variable ignore it and keep IPAM on TCP.
