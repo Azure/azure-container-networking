@@ -16,7 +16,11 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
-const defaultServerName = "cns-ipam.local"
+const (
+	// SocketPath is reserved for authenticated IPAM requests.
+	SocketPath        = "/var/run/azure-cns/cns-mtls.sock"
+	defaultServerName = "cns-ipam.local"
+)
 
 // Files contains the optional IPAMTLS settings in the CNS configuration.
 type Files struct {

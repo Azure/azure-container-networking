@@ -3,14 +3,17 @@ package client
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"sync"
 	"time"
 
 	"github.com/Azure/azure-container-networking/cns"
+	"github.com/Azure/azure-container-networking/cns/ipamtls"
 	"github.com/Azure/azure-container-networking/cns/restserver"
 	"github.com/Azure/azure-container-networking/cns/types"
 	"github.com/pkg/errors"
@@ -74,8 +77,9 @@ func (t *routeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 // Client specifies a client to connect to Ipam Plugin.
 type Client struct {
-	client do
-	routes map[string]url.URL
+	client       do
+	routes       map[string]url.URL
+	releaseError func(error) error
 }
 
 type ConnectionFailureErr struct {
@@ -92,28 +96,32 @@ func NewConnectionFailureErr(cause error) *ConnectionFailureErr {
 
 // New returns a new CNS client configured with the passed URL and timeout.
 func New(baseURL string, requestTimeout time.Duration) (*Client, error) {
+	return newClient(baseURL, &http.Client{Timeout: requestTimeout})
+}
+
+func clientRoutes(baseURL string) (map[string]url.URL, error) {
 	if baseURL == "" {
 		baseURL = defaultBaseURL
 	}
+	return buildRoutes(baseURL, clientPaths)
+}
 
-	routes, err := buildRoutes(baseURL, clientPaths)
+func newClient(baseURL string, httpClient *http.Client) (*Client, error) {
+	routes, err := clientRoutes(baseURL)
 	if err != nil {
 		return nil, err
 	}
+	return &Client{client: httpClient, routes: routes, releaseError: legacyReleaseError}, nil
+}
 
-	return &Client{
-		client: &http.Client{
-			Timeout: requestTimeout,
-		},
-		routes: routes,
-	}, nil
+func legacyReleaseError(err error) error {
+	return NewConnectionFailureErr(err)
 }
 
 // NewWithUnixSocket sends IPAM requests through an absolute Unix socket path. Other requests use TCP.
 func NewWithUnixSocket(baseURL, unixSocketPath string, requestTimeout time.Duration) (*Client, error) {
-	client, err := New(baseURL, requestTimeout)
-	if err != nil || unixSocketPath == "" {
-		return client, err
+	if unixSocketPath == "" {
+		return New(baseURL, requestTimeout)
 	}
 
 	tcpTransport, ok := http.DefaultTransport.(*http.Transport)
@@ -125,9 +133,34 @@ func NewWithUnixSocket(baseURL, unixSocketPath string, requestTimeout time.Durat
 		return nil, err
 	}
 
-	client.client = &http.Client{Transport: &routeTransport{tcp: tcpTransport, ipam: ipamTransport}, Timeout: requestTimeout}
-	return client, nil
+	return newClient(baseURL, &http.Client{
+		Transport: &routeTransport{tcp: tcpTransport, ipam: ipamTransport},
+		Timeout:   requestTimeout,
+	})
 }
+
+// NewWithIPAM selects the IPAM transport for one invocation. With mTLS, the
+// client reads credentials once, after the first successful Unix dial.
+func NewWithIPAM(baseURL, unixSocketPath string, mtls *ipamtls.ClientConfig, requestTimeout time.Duration) (*Client, error) {
+	if mtls == nil {
+		return NewWithUnixSocket(baseURL, unixSocketPath, requestTimeout)
+	}
+	if err := mtls.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid IPAM mTLS configuration: %w", err)
+	}
+	return newIPAMTLSClient(baseURL, unixSocketPath, sync.OnceValues(mtls.TLSConfig), requestTimeout)
+}
+
+// NewWithIPAMTLS uses the client credentials that CNS prepared at startup.
+func NewWithIPAMTLS(baseURL, unixSocketPath string, config *tls.Config, requestTimeout time.Duration) (*Client, error) {
+	if config == nil || config.InsecureSkipVerify || config.MinVersion < tls.VersionTLS13 ||
+		config.RootCAs == nil || config.ServerName == "" || len(config.Certificates) == 0 {
+		return nil, errors.New("invalid IPAM client TLS configuration")
+	}
+	return newIPAMTLSClient(baseURL, unixSocketPath, func() (*tls.Config, error) { return config, nil }, requestTimeout)
+}
+
+type tlsLoader func() (*tls.Config, error)
 
 func buildRoutes(baseURL string, paths []string) (map[string]url.URL, error) {
 	base, err := url.Parse(baseURL)
@@ -407,9 +440,7 @@ func (c *Client) ReleaseIPAddress(ctx context.Context, ipconfig cns.IPConfigRequ
 	req.Header.Set(headerContentType, contentTypeJSON)
 	res, err := c.client.Do(req)
 	if err != nil {
-		return &ConnectionFailureErr{
-			cause: err,
-		}
+		return c.releaseError(err)
 	}
 	defer res.Body.Close()
 
@@ -500,9 +531,7 @@ func (c *Client) ReleaseIPs(ctx context.Context, ipconfig cns.IPConfigsRequest) 
 	req.Header.Set(headerContentType, contentTypeJSON)
 	res, err := c.client.Do(req)
 	if err != nil {
-		return &ConnectionFailureErr{
-			cause: err,
-		}
+		return c.releaseError(err)
 	}
 	defer res.Body.Close()
 
