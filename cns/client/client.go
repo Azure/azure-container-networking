@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"sync"
 	"time"
 
@@ -27,15 +29,11 @@ const (
 	headerContentType = "Content-Type"
 )
 
-var clientPaths = []string{
+var tcpPaths = []string{
 	cns.GetNetworkContainerByOrchestratorContext,
 	cns.GetAllNetworkContainers,
 	cns.CreateHostNCApipaEndpointPath,
 	cns.DeleteHostNCApipaEndpointPath,
-	cns.RequestIPConfig,
-	cns.RequestIPConfigs,
-	cns.ReleaseIPConfig,
-	cns.ReleaseIPConfigs,
 	cns.PathDebugIPAddresses,
 	cns.PathDebugPodContext,
 	cns.PathDebugRestData,
@@ -58,6 +56,8 @@ var ipamPaths = map[string]struct{}{
 	cns.ReleaseIPConfig:  {},
 	cns.ReleaseIPConfigs: {},
 }
+
+var clientPaths = slices.AppendSeq(tcpPaths, maps.Keys(ipamPaths))
 
 type do interface {
 	Do(*http.Request) (*http.Response, error)
@@ -99,15 +99,15 @@ func New(baseURL string, requestTimeout time.Duration) (*Client, error) {
 	return newClient(baseURL, &http.Client{Timeout: requestTimeout})
 }
 
-func clientRoutes(baseURL string) (map[string]url.URL, error) {
+func clientRoutes(baseURL string, paths []string) (map[string]url.URL, error) {
 	if baseURL == "" {
 		baseURL = defaultBaseURL
 	}
-	return buildRoutes(baseURL, clientPaths)
+	return buildRoutes(baseURL, paths)
 }
 
 func newClient(baseURL string, httpClient *http.Client) (*Client, error) {
-	routes, err := clientRoutes(baseURL)
+	routes, err := clientRoutes(baseURL, clientPaths)
 	if err != nil {
 		return nil, err
 	}
@@ -145,10 +145,11 @@ func NewWithIPAM(baseURL, unixSocketPath string, mtls *ipamtls.ClientConfig, req
 	if mtls == nil {
 		return NewWithUnixSocket(baseURL, unixSocketPath, requestTimeout)
 	}
-	if err := mtls.Validate(); err != nil {
+	loadTLS, err := mtls.TLSLoader()
+	if err != nil {
 		return nil, fmt.Errorf("invalid IPAM mTLS configuration: %w", err)
 	}
-	return newIPAMTLSClient(baseURL, unixSocketPath, sync.OnceValues(mtls.TLSConfig), requestTimeout)
+	return newIPAMTLSClient(baseURL, unixSocketPath, sync.OnceValues(loadTLS), requestTimeout)
 }
 
 // NewWithIPAMTLS uses the client credentials that CNS prepared at startup.

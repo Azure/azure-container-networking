@@ -47,7 +47,7 @@ func newIPAMTLSClient(baseURL, socketPath string, loadTLS tlsLoader, requestTime
 	if tcp == nil || tcp == (*http.Transport)(nil) {
 		return nil, errMissingTCP
 	}
-	routes, err := clientRoutes(baseURL)
+	routes, err := clientRoutes(baseURL, tcpPaths)
 	if err != nil {
 		return nil, err
 	}
