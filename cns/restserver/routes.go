@@ -1,6 +1,7 @@
 package restserver
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
@@ -87,7 +88,7 @@ func registerRoute(e *echo.Echo, path string, handler http.HandlerFunc) {
 
 func mountRoutes(mux *http.ServeMux, e *echo.Echo, subtrees ...string) {
 	e.HTTPErrorHandler = func(err error, c echo.Context) {
-		if err == echo.ErrNotFound {
+		if errors.Is(err, echo.ErrNotFound) {
 			http.NotFound(c.Response(), c.Request())
 			return
 		}
