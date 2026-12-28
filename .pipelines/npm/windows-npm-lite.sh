@@ -100,6 +100,10 @@ prepare() {
     ' "$script_dir/windows-npm-lite.json" > "$NPM_LITE_WORK_DIR/deployment.json"
     (
         cd "$repo_root"
+        # Microsoft Go 1.26 needs this experiment when cgo is off; Go 1.27 rejects it.
+        if [[ "$(go env GOVERSION)" == go1.26* ]]; then
+            export GOEXPERIMENT=ms_nocgo_opensslcrypto
+        fi
         CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
             go build -mod=readonly -trimpath -o "$NPM_LITE_WORK_DIR/windows-npm-lite" ./test/npm/windows-lite
     )
