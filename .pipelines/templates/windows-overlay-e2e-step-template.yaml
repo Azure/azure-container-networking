@@ -9,6 +9,8 @@ parameters:
   runWireserverTests: "false"
 
 steps:
+  - template: install-go.steps.yaml
+
   - bash: |
       go version
       go env

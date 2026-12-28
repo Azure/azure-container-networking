@@ -6,6 +6,8 @@ steps:
 
   - checkout: self
 
+  - template: install-go.steps.yaml
+
   - bash: |
       go version
       go env

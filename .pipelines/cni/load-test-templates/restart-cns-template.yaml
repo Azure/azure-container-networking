@@ -9,6 +9,8 @@ parameters:
   logType: "restartCNS"
 
 steps:
+  - template: ../../templates/install-go.steps.yaml
+
   - task: AzureCLI@2
     inputs:
       azureSubscription: $(BUILD_VALIDATIONS_SERVICE_CONNECTION)

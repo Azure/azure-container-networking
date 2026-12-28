@@ -229,7 +229,7 @@ Go builder tag: golang:1.XX-azurelinux3.0 (pinned in the component Dockerfile FR
     ├── BUILD ENVIRONMENT:
     │   ├── → tools.go.mod (same floor + toolchain)
     │   ├── → .devcontainer/Dockerfile (VARIANT="1.XX") ← dev container version
-    │   ├── → .pipelines/build/scripts/install-go.sh (DEFAULT_IMAGE SHA)
+    │   ├── → .pipelines/build/scripts/install-go.sh (DEFAULT_IMAGE SHA) ← also the Go that jobs on the 1ES agents run
     │   ├── → bpf-prog/ipv6-hp-bpf/linux.Dockerfile (Go image SHA)
     │   ├── → npm/linux.Dockerfile (patch tag with -azurelinux3.0 suffix)
     │   ├── → npm/windows.Dockerfile (tag 1.XX.Y)
@@ -273,6 +273,7 @@ Go builder tag: golang:1.XX-azurelinux3.0 (pinned in the component Dockerfile FR
    fi
    ```
    Also update the `skopeo inspect` comment above it to reference the new tag.
+   This digest also sets the Go version for pipeline jobs that run Go directly on the agents. See [Go on Pipeline Agents](#go-on-pipeline-agents).
 8. **`bpf-prog/ipv6-hp-bpf/linux.Dockerfile`** — Update Go image tag and SHA
    - ⚠️ This Dockerfile uses a **plain Debian-based Go image** (e.g., `golang:1.26.4`), NOT the `-azurelinux3.0` variant used elsewhere
    - It needs `apt-get` for BPF tooling (llvm, clang, libbpf-dev), which is only available on Debian
@@ -479,7 +480,12 @@ done
    
    # component Dockerfile golang pin
    grep -q "golang:$TARGET_MINOR" cni/Dockerfile || echo "FAIL: cni/Dockerfile golang pin not updated!"
+
+   # Go for pipeline jobs that run on the 1ES agents
+   grep -q "^DEFAULT_IMAGE=.*golang:$TARGET_MINOR" .pipelines/build/scripts/install-go.sh || echo "FAIL: install-go.sh DEFAULT_IMAGE not updated!"
    ```
+
+9. **Pipeline agents**: follow [Go on Pipeline Agents](#go-on-pipeline-agents). Green PR checks do not cover the release binaries or the E2E stages.
 
 ---
 
@@ -524,6 +530,19 @@ upgrades (tier 3) and FIPS prerequisites become issues.
 - Dockerfiles are the source of truth; base images are pinned as `image:tag@sha` directly in each `FROM`
 - Dependabot keeps the pinned SHAs (and clean-semver tags) current; resolve a digest manually with `skopeo inspect docker://<image> --format "{{.Digest}}"`
 - Pipeline uses `.pipelines/build/scripts/install-go.sh`
+
+### Go on Pipeline Agents
+
+Some jobs run Go directly on the 1ES agents instead of in a build container: the release binaries (`make all-binaries-platforms`), the NPM conformance tools, and the E2E and load tests.
+
+The agent image ships its own Microsoft Go with `GOTOOLCHAIN=local`. It is built in another repository and shared by branches that pin different Go versions, so upgrading Go here does not change it. Do not fix a version mismatch by changing that image.
+
+These jobs include `.pipelines/templates/install-go.steps.yaml` after checkout. It replaces the agent's Go with `DEFAULT_IMAGE` from `install-go.sh`. For every upgrade:
+
+- Check that each job that runs Go on these agents includes that template or uses `GoTool@0`. Look for `go build`, `go run`, `go test`, `make test-*`, and scripts that call them.
+- Queue the `Azure Container Networking PR` pipeline on the branch itself. PR runs (`refs/pull/*`) skip the release binaries and the E2E stages, so a problem there first shows up in the merge queue.
+- Confirm that the `Show Go version` steps print the target version. A passing job does not prove which Go it used.
+- The OneBranch copies of the E2E templates (`*e2e.steps.yaml`, used by `.pipelines/run-pipeline.yaml`) do not include the template yet. Fix that before raising a `go` floor above the agent's version, because those tests would stop building.
 
 ### Component CGO Map
 

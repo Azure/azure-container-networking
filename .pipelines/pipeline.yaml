@@ -234,6 +234,7 @@ extends:
                     condition: succeeded()
               steps:
                 - template: /.pipelines/templates/disk-cleanup.steps.yaml@self
+                - template: /.pipelines/templates/install-go.steps.yaml@self
                 - script: |
                     make all-binaries-platforms
                   name: "BuildAllPlatformBinaries"
