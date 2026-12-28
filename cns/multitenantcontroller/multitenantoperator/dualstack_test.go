@@ -294,6 +294,8 @@ func TestDualStackReconcileFlagRollback(t *testing.T) {
 	logger.InitLogger("dualstack-flag-rollback", 0, 0, t.TempDir()) //nolint:staticcheck // The reconciler still uses the global logger.
 	const ncID = "nc-id"
 	persisted := store.NewMockStore("")
+	endpoints := store.NewMockStore("")
+	require.NoError(t, endpoints.Write(restserver.EndpointStoreKey, map[string]*restserver.EndpointInfo{}))
 	newService := func() *restserver.HTTPRestService {
 		config := &common.ServiceConfig{Store: persisted, ChannelMode: cns.Direct}
 		nma := &fakes.NMAgentClientFake{
@@ -302,7 +304,7 @@ func TestDualStackReconcileFlagRollback(t *testing.T) {
 			},
 		}
 		service, err := restserver.NewHTTPRestService(config, &fakes.WireserverClientFake{}, &fakes.WireserverProxyFake{},
-			&restserver.IPtablesProvider{}, nma, nil, nil, nil, fakes.NewMockIMDSClient())
+			&restserver.IPtablesProvider{}, nma, endpoints, nil, nil, fakes.NewMockIMDSClient())
 		require.NoError(t, err)
 		service.SetOption(rootcommon.OptCnsURL, "tcp://127.0.0.1:0")
 		service.SetOption(rootcommon.OptCnsPort, "0")

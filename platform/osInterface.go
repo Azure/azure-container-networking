@@ -18,7 +18,6 @@ type execClient struct {
 
 //nolint:revive // ExecClient make sense
 type ExecClient interface {
-	ExecuteRawCommand(command string) (string, error)
 	ExecuteCommand(ctx context.Context, command string, args ...string) (string, error)
 	GetLastRebootTime() (time.Time, error)
 	ClearNetworkConfiguration() (bool, error)

@@ -362,7 +362,7 @@ func TestResolveChannel(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			cfg := &configuration.CNSConfig{ChannelMode: tt.mode}
-			got := resolveChannel(cfg, tt.managed, configuration.ManagedSettings{}, nil, nil)
+			got := resolveChannel(cfg, tt.managed, configuration.ManagedSettings{})
 			assert.Equal(t, tt.wantMode, got.mode)
 			assert.Equal(t, tt.monitorHomeAZ, got.monitorHomeAZ)
 			assert.Equal(t, tt.disableAPIPA, got.disableHostNCApipa)
@@ -372,16 +372,14 @@ func TestResolveChannel(t *testing.T) {
 	}
 }
 
-func TestChannelDefersValidationUntilItsListenerPhase(t *testing.T) {
+func TestManagedOverrideDefersValidationUntilAfterListeners(t *testing.T) {
 	t.Parallel()
 	cfg := &configuration.CNSConfig{ChannelMode: cns.AzureHost}
 	service := &restserver.HTTPRestService{}
-	host := resolveChannel(cfg, false, configuration.ManagedSettings{}, nil, nil)
-	managed := resolveChannel(cfg, true, configuration.ManagedSettings{}, nil, nil)
+	managed := resolveChannel(cfg, true, configuration.ManagedSettings{})
 
-	require.ErrorContains(t, host.beforeListeners(t.Context(), service), "ManageEndpointState")
 	require.Nil(t, managed.beforeListeners)
-	require.ErrorIs(t, managed.afterListeners(t.Context(), service), errMissingManagedSettings)
+	require.ErrorIs(t, managed.afterListeners(t.Context(), service, &nodeProbe{}), errMissingManagedSettings)
 }
 
 func TestManagedSettings(t *testing.T) {

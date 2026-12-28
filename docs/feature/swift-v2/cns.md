@@ -15,7 +15,7 @@ The IPAM APIs are:
 - releaseIPAddress
 
 #### Requirements/Notes
-- CNS must run with ManagedEndpointState in the MTv2 Scenario.  
+- CNS stores endpoint state for each infra container.
 - CNS must wait until the MT interface is programmed before responding to CNI requests with the MT interface IP.  
 
 

@@ -25,11 +25,7 @@ data:
       "ChannelMode": "CRD",
       "CNIConflistFilepath": "C:\\k\\azurecni\\netconf\\10-azure.conflist",
       "CNIConflistScenario": "swift",
-      "EnableAsyncPodDelete": true,
       "EnableCNIConflistGeneration": false,
-      "EnableStateMigration": false,
-      "InitializeFromCNI": false,
-      "ManageEndpointState": true,
       "MetricsBindAddress": ":10092",
       "ProgramSNATIPTables": false
     }

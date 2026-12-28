@@ -4,15 +4,12 @@
 package telemetry
 
 import (
+	"fmt"
 	"runtime"
-	"strings"
 
-	"github.com/Azure/azure-container-networking/platform"
-)
-
-const (
-	delimiter  = "\r\n"
-	versionCmd = "ver"
+	"github.com/Microsoft/hcsshim/osversion"
+	"go.uber.org/zap"
+	"golang.org/x/sys/windows"
 )
 
 type MemInfo struct {
@@ -38,10 +35,14 @@ func (report *CNIReport) GetSystemDetails() {
 }
 
 func (report *CNIReport) GetOSDetails() {
-	p := platform.NewExecClient(report.Logger)
 	report.OSDetails = OSInfo{OSType: runtime.GOOS}
-	out, err := p.ExecuteRawCommand(versionCmd)
+	v := windows.RtlGetVersion()
+	version := fmt.Sprintf("%d.%d.%d", v.MajorVersion, v.MinorVersion, v.BuildNumber)
+	revision, err := osversion.BuildRevision()
 	if err == nil {
-		report.OSDetails.OSVersion = strings.Replace(out, delimiter, "", -1)
+		version = fmt.Sprintf("%s.%d", version, revision)
+	} else if report.Logger != nil {
+		report.Logger.Warn("cannot read Windows build revision", zap.Error(err))
 	}
+	report.OSDetails.OSVersion = fmt.Sprintf("Microsoft Windows [Version %s]", version)
 }

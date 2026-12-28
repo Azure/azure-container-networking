@@ -7,7 +7,6 @@
 # Non-ready pods on failure
 # -- Controled by --
 # CNI and OS | ${{ parameters.cni }} and ${{ parameters.os }}
-# CNS ConfigMap | "ManageEndpointState"
 # -- Generates --
 # Logs on a per-node basis
 # Outputs a singluar unique artifact per template call | ${{ parameters.clusterName }}_${{ parameters.jobName }}_Attempt_#$(System.StageAttempt)

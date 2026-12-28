@@ -15,6 +15,7 @@ import (
 	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/restserver"
 	acncommon "github.com/Azure/azure-container-networking/common"
+	"github.com/Azure/azure-container-networking/store"
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/require"
 )
@@ -54,8 +55,12 @@ func startService(cnsPort, cnsURL string) error {
 	config := common.ServiceConfig{}
 
 	nmagentClient := &fakes.NMAgentClientFake{}
+	endpoints := store.NewMockStore("")
+	if err := endpoints.Write(restserver.EndpointStoreKey, map[string]*restserver.EndpointInfo{}); err != nil {
+		return errors.Wrap(err, "initializing test endpoint store")
+	}
 	service, err := restserver.NewHTTPRestService(&config, &fakes.WireserverClientFake{},
-		&fakes.WireserverProxyFake{}, &restserver.IPtablesProvider{}, nmagentClient, nil, nil, nil,
+		&fakes.WireserverProxyFake{}, &restserver.IPtablesProvider{}, nmagentClient, endpoints, nil, nil,
 		fakes.NewMockIMDSClient())
 	if err != nil {
 		return errors.Wrap(err, "Failed to initialize service")
@@ -111,7 +116,9 @@ func TestServerOmitsTCPIPAMRoutesWhenUnixSocketEnabled(t *testing.T) {
 		logger.Log = log
 	}
 	config := common.ServiceConfig{IPAMSocket: true}
-	service, err := restserver.NewHTTPRestService(&config, &fakes.WireserverClientFake{}, nil, nil, nil, nil, nil, nil, nil)
+	endpoints := store.NewMockStore("")
+	require.NoError(t, endpoints.Write(restserver.EndpointStoreKey, map[string]*restserver.EndpointInfo{}))
+	service, err := restserver.NewHTTPRestService(&config, &fakes.WireserverClientFake{}, nil, nil, nil, endpoints, nil, nil, nil)
 	require.NoError(t, err)
 	service.SetOption(acncommon.OptCnsURL, "tcp://127.0.0.1:0")
 	service.SetOption(acncommon.OptCnsPort, "")

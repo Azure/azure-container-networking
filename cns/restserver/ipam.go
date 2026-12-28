@@ -27,7 +27,6 @@ var (
 	ErrStoreEmpty                = errors.New("empty endpoint state store")
 	ErrParsePodIPFailed          = errors.New("failed to parse pod's ip")
 	ErrNoNCs                     = errors.New("no NCs found in the CNS internal state")
-	ErrOptManageEndpointState    = errors.New("CNS is not set to manage the endpoint state")
 	ErrEndpointStateNotFound     = errors.New("endpoint state could not be found in the statefile")
 	ErrGetAllNCResponseEmpty     = errors.New("failed to get NC responses from statefile")
 	ErrEndpointDeleteIntent      = errors.New("endpoint delete intent exists")
@@ -79,13 +78,7 @@ func (service *HTTPRestService) requestIPConfigHandlerHelper(ctx context.Context
 
 	// record a pod requesting an IP
 	service.podsPendingIPAssignment.Push(podInfo.Key())
-	var podIPInfo []cns.PodIpInfo
-	var err error
-	if service.Options[common.OptManageEndpointState] == true {
-		podIPInfo, err = service.requestIPConfigsWithEndpointState(ctx, ipconfigsRequest, podInfo)
-	} else {
-		podIPInfo, err = requestIPConfigsHelper(service, ipconfigsRequest) //nolint:contextcheck // appease linter for revert PR
-	}
+	podIPInfo, err := service.requestIPConfigsWithEndpointState(ctx, ipconfigsRequest, podInfo)
 	if err != nil {
 		returnCode := types.FailedToAllocateIPConfig
 		if errors.Is(err, errEndpointStateUpdate) || errors.Is(err, ErrDeleteIntentUpdate) || errors.Is(err, ErrStoreEmpty) {
@@ -467,24 +460,13 @@ func (service *HTTPRestService) ReleaseIPConfigHandlerHelper(ctx context.Context
 			},
 		}, fmt.Errorf("failed to validate ip config request") //nolint:goerr113 // return error
 	}
-	// Check if http rest service managed endpoint state is set
-	if service.Options[common.OptManageEndpointState] == true {
-		if err := service.releaseIPConfigsWithDeleteIntent(podInfo); err != nil {
-			resp := &cns.IPConfigsResponse{
-				Response: cns.Response{
-					ReturnCode: types.UnexpectedError,
-					Message:    err.Error(),
-				},
-			}
-			return resp, fmt.Errorf("releasing IP configs with delete intent: %w", err)
-		}
-	} else if err := service.releaseIPConfigs(podInfo); err != nil {
+	if err := service.releaseIPConfigsWithDeleteIntent(podInfo); err != nil {
 		return &cns.IPConfigsResponse{
 			Response: cns.Response{
 				ReturnCode: types.UnexpectedError,
 				Message:    err.Error(),
 			},
-		}, fmt.Errorf("ReleaseIPConfigHandlerHelper releaseIPConfigs failed : %v, release IP config info %+v", returnMessage, ipconfigsRequest) //nolint:goerr113 // return error
+		}, fmt.Errorf("releasing IP configs with delete intent: %w", err)
 	}
 
 	return &cns.IPConfigsResponse{
@@ -506,16 +488,7 @@ func (service *HTTPRestService) rollbackIPConfigHandlerHelper(ctx context.Contex
 		}, errInvalidIPConfigRequest
 	}
 
-	if service.Options[common.OptManageEndpointState] == true {
-		if err := service.rollbackIPConfigs(podInfo); err != nil {
-			return &cns.IPConfigsResponse{
-				Response: cns.Response{
-					ReturnCode: types.UnexpectedError,
-					Message:    err.Error(),
-				},
-			}, fmt.Errorf("rolling back IP configs: %w", err)
-		}
-	} else if err := service.releaseIPConfigs(podInfo); err != nil {
+	if err := service.rollbackIPConfigs(podInfo); err != nil {
 		return &cns.IPConfigsResponse{
 			Response: cns.Response{
 				ReturnCode: types.UnexpectedError,
@@ -899,14 +872,6 @@ func (service *HTTPRestService) unassignIPConfig(ipconfig cns.IPConfigurationSta
 	return ipconfig, nil
 }
 
-// Todo - CNI should also pass the IPAddress which needs to be released to validate if that is the right IP allcoated
-// in the first place.
-func (service *HTTPRestService) releaseIPConfigs(podInfo cns.PodInfo) error {
-	service.Lock()
-	defer service.Unlock()
-	return service.releaseIPConfigsUntransacted(podInfo)
-}
-
 func (service *HTTPRestService) validateIPConfigReleaseUntransacted(podInfo cns.PodInfo) error {
 	for _, ipID := range service.PodIPIDByPodInterfaceKey[podInfo.Key()] {
 		if ipID == "" {
@@ -1286,18 +1251,7 @@ func validateDesiredIPAddresses(desiredIPs []string) error {
 
 // EndpointHandlerAPI forwards the endpoint related APIs to GetEndpointHandler or UpdateEndpointHandler based on the http method
 func (service *HTTPRestService) EndpointHandlerAPI(w http.ResponseWriter, r *http.Request) {
-	opName := "endpointHandler"
 	logger.Printf("[EndpointHandlerAPI] EndpointHandlerAPI received request with http Method %s", r.Method)
-	// Check if CNS is managing the CNI statefile
-	if service.Options[common.OptManageEndpointState] == false {
-		response := cns.Response{
-			ReturnCode: types.UnexpectedError,
-			Message:    fmt.Sprintf("[EndpointHandlerAPI] EndpointHandlerAPI failed with error: %s", ErrOptManageEndpointState),
-		}
-		err := common.Encode(w, &response)
-		logger.Response(opName, response, response.ReturnCode, err)
-		return
-	}
 	switch r.Method {
 	case http.MethodGet:
 		service.Lock()

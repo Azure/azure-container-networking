@@ -87,21 +87,6 @@ func TestUpdatePriorityVLANTagIfRequiredIfCurrentValNotEqualDesiredValAndSetRetu
 	assert.EqualError(t, result, "error while setting Priority VLAN Tag value: test failure")
 }
 
-func TestExecuteRawCommand(t *testing.T) {
-	out, err := NewExecClient(nil).ExecuteRawCommand("dir")
-	require.NoError(t, err)
-	require.NotEmpty(t, out)
-}
-
-func TestExecuteRawCommandError(t *testing.T) {
-	_, err := NewExecClient(nil).ExecuteRawCommand("dontaddtopath")
-	require.Error(t, err)
-
-	var xErr *exec.ExitError
-	assert.ErrorAs(t, err, &xErr)
-	assert.Equal(t, 1, xErr.ExitCode())
-}
-
 func TestExecuteCommand(t *testing.T) {
 	_, err := NewExecClient(nil).ExecuteCommand(context.Background(), "ping", "localhost")
 	if err != nil {

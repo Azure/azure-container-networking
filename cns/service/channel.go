@@ -11,6 +11,7 @@ import (
 	"github.com/Azure/azure-container-networking/cns/configuration"
 	"github.com/Azure/azure-container-networking/cns/middlewares"
 	"github.com/Azure/azure-container-networking/cns/restserver"
+	cnspodprovider "github.com/Azure/azure-container-networking/cns/stateprovider/cns"
 	"github.com/Azure/azure-container-networking/platform"
 	"github.com/pkg/errors"
 	"go.uber.org/zap"
@@ -20,17 +21,17 @@ type channelStartup struct {
 	mode               string
 	monitorHomeAZ      bool
 	disableHostNCApipa bool
-	beforeListeners    func(context.Context, *restserver.HTTPRestService) error
-	afterListeners     func(context.Context, *restserver.HTTPRestService) error
+	beforeListeners    func(context.Context, *restserver.HTTPRestService, *zap.Logger) error
+	afterListeners     func(context.Context, *restserver.HTTPRestService, NodeInterrogator) error
 }
 
-func resolveChannel(cfg *configuration.CNSConfig, managed bool, flags configuration.ManagedSettings, z *zap.Logger, nma NodeInterrogator) channelStartup {
+func resolveChannel(cfg *configuration.CNSConfig, managed bool, flags configuration.ManagedSettings) channelStartup {
 	channel := channelStartup{mode: cfg.ChannelMode}
 	// --managed changes registration but preserves Direct monitoring and middleware.
 	if cfg.ChannelMode == cns.Direct {
 		channel.monitorHomeAZ = true
 		interval := cfg.MellanoxMonitorIntervalSecs
-		channel.beforeListeners = func(ctx context.Context, service *restserver.HTTPRestService) error {
+		channel.beforeListeners = func(ctx context.Context, service *restserver.HTTPRestService, _ *zap.Logger) error {
 			initializeDirect(ctx, service, interval)
 			return nil
 		}
@@ -41,22 +42,21 @@ func resolveChannel(cfg *configuration.CNSConfig, managed bool, flags configurat
 	switch channel.mode {
 	case cns.Managed:
 		settings := managedSettings(cfg.ChannelMode, cfg.ManagedSettings, flags)
-		channel.afterListeners = func(ctx context.Context, service *restserver.HTTPRestService) error {
+		channel.afterListeners = func(ctx context.Context, service *restserver.HTTPRestService, nma NodeInterrogator) error {
 			return startManaged(ctx, service, nma, settings)
 		}
 	case cns.CRD:
 		// Neither the NNC conversion nor AKS SwiftV2 supports host-NC APIPA endpoints.
 		channel.disableHostNCApipa = true
-		channel.beforeListeners = func(ctx context.Context, service *restserver.HTTPRestService) error {
+		channel.beforeListeners = func(ctx context.Context, service *restserver.HTTPRestService, z *zap.Logger) error {
 			return initializeCRD(ctx, z, service, cfg)
 		}
 	case cns.AzureHost:
-		manageEndpointState := cfg.ManageEndpointState
-		channel.beforeListeners = func(ctx context.Context, service *restserver.HTTPRestService) error {
-			return initializeAzureHost(ctx, service, manageEndpointState)
+		channel.beforeListeners = func(ctx context.Context, service *restserver.HTTPRestService, _ *zap.Logger) error {
+			return initializeAzureHost(ctx, service)
 		}
 		// Fetch IPs and publish the conflist only after CNS can serve CNI requests.
-		channel.afterListeners = func(ctx context.Context, service *restserver.HTTPRestService) error {
+		channel.afterListeners = func(ctx context.Context, service *restserver.HTTPRestService, _ NodeInterrogator) error {
 			service.StartNodeSubnet(ctx)
 			return nil
 		}
@@ -64,7 +64,7 @@ func resolveChannel(cfg *configuration.CNSConfig, managed bool, flags configurat
 		enableIPv6 := cfg.EnableIPv6Multitenancy
 		enableHomeAZ := cfg.EnableHomeAZMultitenancy
 		interval := time.Duration(cfg.SyncHostNCVersionIntervalMs) * time.Millisecond
-		channel.beforeListeners = func(ctx context.Context, service *restserver.HTTPRestService) error {
+		channel.beforeListeners = func(ctx context.Context, service *restserver.HTTPRestService, _ *zap.Logger) error {
 			if err := InitializeMultiTenantController(ctx, service, enableIPv6, interval); err != nil {
 				return errors.Wrap(err, "failed to start multiTenantController")
 			}
@@ -108,13 +108,8 @@ func initializeDirect(ctx context.Context, service cns.HTTPService, monitorInter
 	service.AttachIPConfigsHandlerMiddleware(&middlewares.StandaloneSWIFTv2Middleware{})
 }
 
-func initializeAzureHost(ctx context.Context, service *restserver.HTTPRestService, manageEndpointState bool) error {
-	if !manageEndpointState {
-		return errors.New("ManageEndpointState must be set to true for AzureHost mode")
-	}
-
-	cns.GlobalPodInfoScheme = cns.InfraIDPodInfoScheme
-	provider, err := getPodInfoByIPProvider(manageEndpointState, service.EndpointStateStore)
+func initializeAzureHost(ctx context.Context, service *restserver.HTTPRestService) error {
+	provider, err := cnspodprovider.New(service.EndpointStateStore)
 	if err != nil {
 		return errors.Wrap(err, "[Azure CNS] Failed to get PodInfoByIPProvider")
 	}
