@@ -100,7 +100,8 @@ prepare() {
     ' "$script_dir/windows-npm-lite.json" > "$NPM_LITE_WORK_DIR/deployment.json"
     (
         cd "$repo_root"
-        CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+        # Agents can still have Go 1.26, whose default system crypto needs cgo. Go 1.27 accepts this setting too.
+        MS_GO_NOSYSTEMCRYPTO=1 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
             go build -mod=readonly -trimpath -o "$NPM_LITE_WORK_DIR/windows-npm-lite" ./test/npm/windows-lite
     )
 }
