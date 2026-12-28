@@ -2,8 +2,8 @@
 
 package ipamtls
 
-import "errors"
+import "fmt"
 
 func Prepare(Files, bool) (Credentials, error) {
-	return Credentials{}, errors.New("IPAM mTLS requires Linux")
+	return Credentials{}, fmt.Errorf("%w: IPAM mTLS requires Linux", ErrInvalidConfig)
 }

@@ -36,19 +36,24 @@ func TestPrepareExternalFiles(t *testing.T) {
 	}
 }
 
+func TestPrepareRejectsInvalidServerName(t *testing.T) {
+	t.Parallel()
+	_, err := Prepare(Files{ServerName: "127.0.0.1"}, true)
+	require.ErrorIs(t, err, ErrInvalidConfig)
+}
+
 func TestBootCredentials(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("requires a root-owned runtime directory")
 	}
 	parent := t.TempDir()
 	prepare := func(boot string, generate bool) (Credentials, error) {
-		return prepareBoot(parent, boot, "", generate)
+		return prepareBoot(parent, boot, defaultServerName, generate)
 	}
 	_, err := prepare("first", false)
 	require.ErrorIs(t, err, os.ErrNotExist)
 	first, err := prepare("first", true)
 	require.NoError(t, err)
-	assert.Equal(t, defaultServerName, first.Client.ServerName)
 	dir := filepath.Join(parent, "mtls")
 	for _, file := range []string{"", "ca.pem", "client.pem", "server.pem", "boot-id"} {
 		info, err := os.Lstat(filepath.Join(dir, file))

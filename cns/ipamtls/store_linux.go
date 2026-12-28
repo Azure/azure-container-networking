@@ -22,6 +22,12 @@ func Prepare(files Files, generateCerts bool) (Credentials, error) {
 		}
 		return files.load()
 	}
+	if files.ServerName == "" {
+		files.ServerName = defaultServerName
+	}
+	if err := validateName(files.ServerName); err != nil {
+		return Credentials{}, err
+	}
 	boot, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	if err != nil {
 		return Credentials{}, fmt.Errorf("reading boot ID: %w", err)
@@ -39,12 +45,6 @@ func bootFiles(dir, name string) Files {
 }
 
 func prepareBoot(parent, bootID, name string, generateCerts bool) (Credentials, error) {
-	if name == "" {
-		name = defaultServerName
-	}
-	if err := validateName(name); err != nil {
-		return Credentials{}, err
-	}
 	info, err := os.Lstat(parent)
 	if err != nil {
 		return Credentials{}, fmt.Errorf("checking IPAM runtime directory: %w", err)
