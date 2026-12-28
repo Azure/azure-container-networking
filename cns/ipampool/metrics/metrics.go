@@ -6,14 +6,11 @@ import (
 )
 
 const (
-	SubnetLabel                = "subnet"
-	SubnetCIDRLabel            = "subnet_cidr"
-	PodnetARMIDLabel           = "podnet_arm_id"
-	customerMetricLabel        = "customer_metric"
-	customerMetricLabelValue   = "customer metric"
-	SubnetExhaustionStateLabel = "subnet_exhaustion_state"
-	SubnetIPExhausted          = 1
-	SubnetIPNotExhausted       = 0
+	SubnetLabel              = "subnet"
+	SubnetCIDRLabel          = "subnet_cidr"
+	PodnetARMIDLabel         = "podnet_arm_id"
+	customerMetricLabel      = "customer_metric"
+	customerMetricLabelValue = "customer metric"
 )
 
 var (
@@ -113,21 +110,6 @@ var (
 		},
 		[]string{SubnetLabel, SubnetCIDRLabel, PodnetARMIDLabel},
 	)
-	IpamSubnetExhaustionState = prometheus.NewGaugeVec(
-		prometheus.GaugeOpts{
-			Name:        "cx_ipam_subnet_exhaustion_state",
-			Help:        "IPAM view of subnet exhaustion state",
-			ConstLabels: prometheus.Labels{customerMetricLabel: customerMetricLabelValue},
-		},
-		[]string{SubnetLabel, SubnetCIDRLabel, PodnetARMIDLabel},
-	)
-	IpamSubnetExhaustionCount = prometheus.NewCounterVec(
-		prometheus.CounterOpts{
-			Name: "cx_ipam_subnet_exhaustion_state_count_total",
-			Help: "Count of the number of times the ipam pool monitor sees subnet exhaustion",
-		},
-		[]string{SubnetLabel, SubnetCIDRLabel, PodnetARMIDLabel, SubnetExhaustionStateLabel},
-	)
 )
 
 func init() {
@@ -144,7 +126,5 @@ func init() {
 		IpamSecondaryIPCount,
 		IpamRequestedIPConfigCount,
 		IpamTotalIPCount,
-		IpamSubnetExhaustionState,
-		IpamSubnetExhaustionCount,
 	)
 }

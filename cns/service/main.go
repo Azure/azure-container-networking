@@ -4,6 +4,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io/fs"
@@ -98,15 +99,6 @@ func init() {
 	}()
 }
 
-// shouldDisableHostNCApipaEndpointAPIs reports whether the host-NC APIPA endpoint create/delete APIs must be
-// disabled for the given channel mode. In CRD mode (AKS), NCs are sourced from the NodeNetworkConfig CRD
-// and the NNC->NC conversion never sets AllowHostToNCCommunication/AllowNCToHostCommunication, and the
-// AKS SwiftV2 path has no APIPA support either, so no legitimate NC can use these APIs. The only consumers
-// (SwiftV1 multitenancy and standalone SwiftV2 ApipaNIC) run in Direct/Managed mode and are unaffected.
-func shouldDisableHostNCApipaEndpointAPIs(channelMode string) bool {
-	return channelMode == cns.CRD
-}
-
 func startTelemetryService(ctx context.Context) {
 	var config aitelemetry.AIConfig
 
@@ -167,12 +159,11 @@ func main() {
 	clientDebugArg := opts.GetString(acn.OptDebugArg)
 	cmdLineConfigPath := opts.GetString(acn.OptCNSConfigPath)
 	telemetryDaemonEnabled := opts.GetBool(acn.OptTelemetryService)
+	cniConflistFilepathArg := opts.GetString(acn.OptCNIConflistFilepath)
+	cniConflistScenarioArg := opts.GetString(acn.OptCNIConflistScenario)
 
 	// Initialize CNS.
-	var (
-		config             common.ServiceConfig
-		endpointStateStore store.KeyValueStore
-	)
+	var config common.ServiceConfig
 
 	config.Version = version
 	config.Name = name
@@ -248,13 +239,16 @@ func main() {
 	}
 	logger.Printf("[Azure CNS] Using config: %+v", cnsconfig)
 
+	managed := opts.GetBool(acn.OptManaged)
+	channel := resolveChannel(cnsconfig, managed, managedFlags)
+	config.ChannelMode = channel.mode
+
 	var conflistGenerator restserver.CNIConflistGenerator
-	if _, enabled := os.LookupEnv(envVarEnableCNIConflistGeneration); cnsconfig.EnableCNIConflistGeneration || enabled {
-		opts.SetDefault(acn.OptCNIConflistFilepath, cnsconfig.CNIConflistFilepath)
-		opts.SetDefault(acn.OptCNIConflistScenario, cnsconfig.CNIConflistScenario)
+	// Only an explicit scenario flag can opt in independently of the channel.
+	if shouldGenerateConflist(cnsconfig.EnableCNIConflistGeneration, channel.mode, cniConflistScenarioArg) {
 		conflistGenerator, err = newConflistGenerator(
-			opts.GetString(acn.OptCNIConflistFilepath),
-			opts.GetString(acn.OptCNIConflistScenario),
+			cmp.Or(cniConflistFilepathArg, cnsconfig.CNIConflistFilepath),
+			cmp.Or(cniConflistScenarioArg, cnsconfig.CNIConflistScenario),
 			ipamSocketPath,
 		)
 		if err != nil {
@@ -331,14 +325,12 @@ func main() {
 		return
 	}
 
-	managed := opts.GetBool(acn.OptManaged)
-	channel := resolveChannel(cnsconfig.ChannelMode, managed, cnsconfig.ManagedSettings, managedFlags)
-	config.ChannelMode = channel.mode
-
 	nmagentMonitor := restserver.NewNMAgentMonitor(nmaClient, time.Duration(cnsconfig.AZRSettings.PopulateHomeAzCacheRetryIntervalSecs)*time.Second)
-	if channel.direct {
+	var getHomeAZ func(context.Context) cns.GetHomeAzResponse
+	if channel.monitorHomeAZ {
 		nmagentMonitor.Start()
 		defer nmagentMonitor.Stop()
+		getHomeAZ = nmagentMonitor.GetHomeAz
 	}
 
 	if telemetryDaemonEnabled {
@@ -369,30 +361,24 @@ func main() {
 		return
 	}
 
-	// Initialize endpoint state store if cns is managing endpoint state.
-	if cnsconfig.ManageEndpointState {
-		logger.Printf("[Azure CNS] Configured to manage endpoints state")
-		endpointStoreLock, err := processlock.NewFileLock(platform.CNILockPath + endpointStoreName + store.LockExtension) // nolint
-		if err != nil {
-			logger.Printf("Error initializing endpoint state file lock:%v", err)
-			return
-		}
-		defer endpointStoreLock.Unlock() // nolint
-
-		err = platform.CreateDirectory(endpointStorePath)
-		if err != nil {
-			logger.Errorf("Failed to create File Store directory %s, due to Error:%v", storeFileLocation, err.Error())
-			return
-		}
-		// Create the key value store.
-		storeFileName := endpointStorePath + endpointStoreName + ".json"
-		logger.Printf("EndpointStoreState path is %s", storeFileName)
-		endpointStateStore, err = store.NewJsonFileStore(storeFileName, endpointStoreLock, nil)
-		if err != nil {
-			logger.Errorf("Failed to create endpoint state store file: %s, due to error %v\n", storeFileName, err)
-			return
-		}
+	endpointStoreLock, err := processlock.NewFileLock(platform.CNILockPath + endpointStoreName + store.LockExtension)
+	if err != nil {
+		z.Error("failed to initialize endpoint store lock", zap.Error(err))
+		return
 	}
+	defer endpointStoreLock.Unlock() // nolint
+
+	if err = os.MkdirAll(endpointStorePath, os.ModePerm); err != nil {
+		z.Error("failed to create endpoint store directory", zap.String("path", endpointStorePath), zap.Error(err))
+		return
+	}
+	endpointStoreFile := endpointStorePath + endpointStoreName + ".json"
+	endpointStateStore, err := store.NewJsonFileStore(endpointStoreFile, endpointStoreLock, nil)
+	if err != nil {
+		z.Error("failed to create endpoint store", zap.String("path", endpointStoreFile), zap.Error(err))
+		return
+	}
+	z.Info("initialized endpoint store", zap.String("path", endpointStoreFile))
 
 	wsProxy := wireserver.Proxy{
 		Host:       cnsconfig.WireserverIP,
@@ -422,13 +408,13 @@ func main() {
 	httpRemoteRestService.SetOption(acn.OptHttpConnectionTimeout, httpConnectionTimeout)
 	httpRemoteRestService.SetOption(acn.OptHttpResponseHeaderTimeout, httpResponseHeaderTimeout)
 	httpRemoteRestService.SetOption(acn.OptProgramSNATIPTables, cnsconfig.ProgramSNATIPTables)
-	httpRemoteRestService.SetOption(acn.OptManageEndpointState, cnsconfig.ManageEndpointState)
 	httpRemoteRestService.SetOption(acn.OptEnableStaleHNSCleanupOnNCCreate, cnsconfig.EnableStaleHNSCleanupOnNCCreate)
 	httpRemoteRestService.SetOption(acn.OptVFPPendingRetryTimeoutMs, cnsconfig.VFPPendingRetryTimeoutMs)
-	httpRemoteRestService.SetOption(acn.OptDisableHostNCApipaEndpointAPIs, shouldDisableHostNCApipaEndpointAPIs(config.ChannelMode))
+	httpRemoteRestService.SetOption(acn.OptDisableHostNCApipaEndpointAPIs, channel.disableHostNCApipa)
 
 	// Create default ext network if commandline option is set
-	if len(strings.TrimSpace(createDefaultExtNetworkType)) > 0 {
+	createExtNetwork := strings.TrimSpace(createDefaultExtNetworkType) != ""
+	if createExtNetwork {
 		if err := hnsclient.CreateDefaultExtNetwork(createDefaultExtNetworkType); err == nil {
 			logger.Printf("[Azure CNS] Successfully created default ext network")
 		} else {
@@ -471,33 +457,10 @@ func main() {
 	}
 
 	// Restore state and install middleware before the listeners accept requests.
-	if channel.direct {
-		initializeDirect(rootCtx, httpRemoteRestService, cnsconfig.MellanoxMonitorIntervalSecs)
-	}
-	switch config.ChannelMode {
-	case cns.CRD:
-		if err = initializeCRD(rootCtx, z, httpRemoteRestService, cnsconfig); err != nil {
+	if channel.beforeListeners != nil {
+		if err = channel.beforeListeners(rootCtx, httpRemoteRestService, z); err != nil {
 			logger.Log.Errorf("%s", err)
 			return
-		}
-	case cns.AzureHost:
-		if err = initializeAzureHost(rootCtx, httpRemoteRestService, cnsconfig.ManageEndpointState); err != nil {
-			logger.Log.Errorf("%s", err)
-			return
-		}
-	case cns.MultiTenantCRD:
-		err = InitializeMultiTenantController(rootCtx, httpRemoteRestService, *cnsconfig)
-		if err != nil {
-			logger.Errorf("Failed to start multiTenantController, err:%v.\n", err)
-			return
-		}
-
-		if cnsconfig.EnableHomeAZMultitenancy {
-			// Populate the NodeInfo CRD with HomeAZ for multi-tenant nodes
-			if err = createOrUpdateNodeInfoCRDForMultiTenant(rootCtx); err != nil {
-				z.Error("Failed to create or update NodeInfo CRD for multi-tenant", zap.Error(err))
-				return
-			}
 		}
 	}
 
@@ -513,40 +476,27 @@ func main() {
 		return
 	}
 
-	if cnsconfig.EnableAsyncPodDelete {
-		z.Info("AsyncPodDelete is enabled")
-		logger.Log.Printf("AsyncPodDelete is enabled")
-		client, clientErr := cnsclient.NewWithUnixSocket("", ipamSocketPath, cnsReqTimeout)
-		if clientErr != nil {
-			z.Error("failed to create cnsclient", zap.Error(clientErr))
-		} else {
-			var releaseIPs fsnotify.ReleaseIPsClient = client
-			if cnsconfig.IsStalessCNIWindows() {
-				releaseIPs = endpointmanager.WithPlatformReleaseIPsManager(client)
-			}
-			startPodDeleteWatcher(
-				rootCtx,
-				z,
-				releaseIPs,
-				cnsconfig.AsyncPodDeletePath,
-			)
-		}
+	deleteClient, err := cnsclient.NewWithUnixSocket("", ipamSocketPath, cnsReqTimeout)
+	if err != nil {
+		z.Fatal("failed to create the CNS client for pod deletion", zap.Error(err))
 	}
+	startPodDeleteWatcher(
+		rootCtx,
+		z,
+		endpointmanager.WithPlatformReleaseIPsManager(deleteClient),
+		cnsconfig.AsyncPodDeletePath,
+	)
 
 	if !disableTelemetry {
-		go metric.SendHeartBeat(rootCtx, time.Minute*time.Duration(cnsconfig.TelemetrySettings.HeartBeatIntervalInMins), nmagentMonitor, cnsconfig.ChannelMode)
+		go metric.SendHeartBeat(rootCtx, time.Minute*time.Duration(cnsconfig.TelemetrySettings.HeartBeatIntervalInMins), getHomeAZ)
 		go httpRemoteRestService.SendNCSnapShotPeriodically(rootCtx, cnsconfig.TelemetrySettings.SnapshotIntervalInMins)
 	}
 
-	switch config.ChannelMode {
-	case cns.Managed:
-		if err = startManaged(rootCtx, httpRemoteRestService, nmaClient, channel.managed); err != nil {
+	if channel.afterListeners != nil {
+		if err = channel.afterListeners(rootCtx, httpRemoteRestService, nmaClient); err != nil {
 			logger.Log.Errorf("%s", err)
 			return
 		}
-	case cns.AzureHost:
-		// Fetch IPs and publish the conflist only after CNS can serve CNI requests.
-		httpRemoteRestService.StartNodeSubnet(rootCtx)
 	}
 
 	// mark the service as "ready"
@@ -554,7 +504,7 @@ func main() {
 	// block until process exiting
 	<-rootCtx.Done()
 
-	if len(strings.TrimSpace(createDefaultExtNetworkType)) > 0 {
+	if createExtNetwork {
 		if err := hnsclient.DeleteDefaultExtNetwork(); err == nil {
 			logger.Printf("[Azure CNS] Successfully deleted default ext network")
 		} else {

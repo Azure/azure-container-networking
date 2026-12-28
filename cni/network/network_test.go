@@ -1130,6 +1130,22 @@ func TestPluginUpdate(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestUpdateDoesNotPrintSuccessOnError(t *testing.T) {
+	plugin := GetTestResources()
+	output, err := os.CreateTemp(t.TempDir(), "result")
+	require.NoError(t, err)
+	defer output.Close()
+	stdout := os.Stdout
+	os.Stdout = output
+	defer func() { os.Stdout = stdout }()
+
+	err = plugin.Update(&cniSkel.CmdArgs{IfName: eth0IfName, StdinData: nwCfg.Serialize(), Args: "K8S_POD_NAMESPACE=test-ns"})
+	require.ErrorContains(t, err, "Pod Name not specified")
+	info, err := output.Stat()
+	require.NoError(t, err)
+	require.Zero(t, info.Size(), "only the entry point can print the error response")
+}
+
 func getTestEndpoint(podname, podnamespace, ipwithcidr, podinterfaceid, infracontainerid string) *acnnetwork.EndpointInfo {
 	ip, ipnet, _ := net.ParseCIDR(ipwithcidr)
 	ipnet.IP = ip
@@ -1806,10 +1822,10 @@ func TestValidateArgs(t *testing.T) {
 			wantErr: false,
 		},
 		{
-			name: "Args with spaces and special characters",
+			name: "Args with special characters",
 			args: &cniSkel.CmdArgs{
 				ContainerID: "test2-container",
-				IfName:      "vEthernet (Ethernet 2)",
+				IfName:      "eth0.1_a-(b)",
 			},
 			nwCfg: &cni.NetworkConfig{
 				Bridge: ".-_",
@@ -1838,11 +1854,23 @@ func TestValidateArgs(t *testing.T) {
 			},
 			wantErr: true,
 		},
+		{
+			name:    "Container ID with a space",
+			args:    &cniSkel.CmdArgs{ContainerID: "abc def", IfName: "eth0"},
+			nwCfg:   &cni.NetworkConfig{},
+			wantErr: true,
+		},
+		{
+			name:    "Container ID with parentheses",
+			args:    &cniSkel.CmdArgs{ContainerID: "abc(def)", IfName: "eth0"},
+			nwCfg:   &cni.NetworkConfig{},
+			wantErr: true,
+		},
 	}
 	for _, tt := range tests {
 		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
-			err := plugin.validateArgs(tt.args, tt.nwCfg)
+			err := plugin.validateArgs(cni.CmdAdd, tt.args, tt.nwCfg)
 			if tt.wantErr {
 				require.Error(t, err, "Expected error but did not receive one")
 			} else {

@@ -115,12 +115,7 @@ func (ipm *IPStateManager) ReleaseIPConfig(ipconfigID string) (cns.IPConfigurati
 	return ipm.AvailableIPConfigState[ipconfigID], nil
 }
 
-func (ipm *IPStateManager) MarkNIPsPendingRelease(n int) (map[string]cns.IPConfigurationStatus, error) {
-	// MarkIPASPendingRelease actually already errors if it is unable to release all N IPs
-	return ipm.MarkIPAsPendingRelease(n)
-}
-
-func (ipm *IPStateManager) MarkIPAsPendingRelease(numberOfIPsToMark int) (map[string]cns.IPConfigurationStatus, error) {
+func (ipm *IPStateManager) MarkNIPsPendingRelease(numberOfIPsToMark int) (map[string]cns.IPConfigurationStatus, error) {
 	ipm.Lock()
 	defer ipm.Unlock()
 
@@ -166,7 +161,6 @@ var _ cns.HTTPService = (*HTTPServiceFake)(nil)
 
 type HTTPServiceFake struct {
 	IPStateManager IPStateManager
-	PoolMonitor    cns.IPAMPoolMonitor
 }
 
 func NewHTTPServiceFake() *HTTPServiceFake {
@@ -262,12 +256,7 @@ func (fake *HTTPServiceFake) GetPodIPConfigState() map[string]cns.IPConfiguratio
 }
 
 func (fake *HTTPServiceFake) MarkNIPsPendingRelease(n int) (map[string]cns.IPConfigurationStatus, error) {
-	return fake.IPStateManager.MarkIPAsPendingRelease(n)
-}
-
-// TODO: Populate on scale down
-func (fake *HTTPServiceFake) MarkIPAsPendingRelease(numberToMark int) (map[string]cns.IPConfigurationStatus, error) {
-	return fake.IPStateManager.MarkIPAsPendingRelease(numberToMark)
+	return fake.IPStateManager.MarkNIPsPendingRelease(n)
 }
 
 func (fake *HTTPServiceFake) GetOption(string) interface{} {

@@ -6,7 +6,25 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 )
+
+func TestNewCreatesMissingParent(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "azure-vnet", "deleteIDs")
+	_, err := New(&recordingReleaseClient{}, path, zap.NewNop())
+	require.NoError(t, err)
+	require.DirExists(t, path)
+}
+
+func TestNewRejectsFileAsDirectory(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "deleteIDs")
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+	_, err := New(&recordingReleaseClient{}, path, zap.NewNop())
+	var pathErr *os.PathError
+	require.ErrorAs(t, err, &pathErr)
+}
 
 func TestAddFile(t *testing.T) {
 	type args struct {

@@ -124,9 +124,8 @@ func TestReconcilePlatformSink(t *testing.T) {
 			client := &mockCNSClient{
 				state:            cnsClientState{reqsByNCID: make(map[string]*cns.CreateNetworkContainerRequest)},
 				createOrUpdateNC: func(*cns.CreateNetworkContainerRequest) cnstypes.ResponseCode { return cnstypes.Success },
-				update:           func(*v1alpha.NodeNetworkConfig) error { return nil },
 			}
-			r := NewReconciler(client, nil, client, nodeIP, false, 0, !tt.disabled)
+			r := NewReconciler(client, nil, nil, nodeIP, false, 0, !tt.disabled)
 
 			var current step
 			r.nnccli = &mockNCGetter{get: func(context.Context, types.NamespacedName) (*v1alpha.NodeNetworkConfig, error) {

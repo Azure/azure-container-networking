@@ -2,6 +2,7 @@ package network
 
 import (
 	"net"
+	"strings"
 	"testing"
 
 	"github.com/Azure/azure-container-networking/cns"
@@ -157,14 +158,14 @@ var _ = Describe("Test TestEndpointLinux", func() {
 		It("Should ignore the network struct network mode and use the epInfo network mode during add", func() {
 			// check that we select the transparent endpoint based on epINfo, in which case the below command is run
 			transparentRun := false
-			checkTransparentRun := func(cmd string) (string, error) {
-				if cmd == "echo 1 > /proc/sys/net/ipv4/conf/azv768e8de/proxy_arp" {
+			checkTransparentRun := func(cmd string, args ...string) (string, error) {
+				if cmd == "sysctl" && strings.Join(args, " ") == "-w net/ipv4/conf/azv768e8de/proxy_arp=1" {
 					transparentRun = true
 				}
 				return "", nil
 			}
 			pl := platform.NewMockExecClient(false)
-			pl.SetExecRawCommand(checkTransparentRun)
+			pl.SetExecCommand(checkTransparentRun)
 
 			ep, err := nw2.newEndpointImpl(nil, netlink.NewMockNetlink(false, ""), pl,
 				netio.NewMockNetIO(false, 0), nil, NewMockNamespaceClient(), iptables.NewClient(), &mockDHCP{}, epInfo2)

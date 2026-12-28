@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/Azure/azure-container-networking/cns"
+	"github.com/Azure/azure-container-networking/cns/dockerclient"
 	"github.com/Azure/azure-container-networking/cns/hnsclient"
 	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/types"
@@ -88,6 +89,9 @@ func (service *HTTPRestService) createNetwork(w http.ResponseWriter, r *http.Req
 			//nolint:goconst // ignore const string
 			returnMessage = "[Azure CNS] Error. Unable to decode input request."
 			returnCode = types.InvalidParameter
+		} else if err = dockerclient.ValidateNetworkName(req.NetworkName); err != nil {
+			returnMessage = err.Error()
+			returnCode = types.InvalidParameter
 		} else {
 			switch r.Method {
 			case http.MethodPost:
@@ -120,7 +124,7 @@ func (service *HTTPRestService) createNetwork(w http.ResponseWriter, r *http.Req
 								break
 							}
 
-							err = dc.CreateNetwork(req.NetworkName, nicInfo, req.Options)
+							err = dc.CreateNetwork(r.Context(), req.NetworkName, nicInfo, req.Options)
 							if err != nil {
 								returnMessage = fmt.Sprintf("[Azure CNS] Error. CreateNetwork failed %v.", err.Error())
 								returnCode = types.UnexpectedError
@@ -191,6 +195,13 @@ func (service *HTTPRestService) deleteNetwork(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	if err = dockerclient.ValidateNetworkName(req.NetworkName); err != nil {
+		resp := &cns.Response{ReturnCode: types.InvalidParameter, Message: err.Error()}
+		err = common.Encode(w, &resp)
+		logger.Response(service.Name, resp, resp.ReturnCode, err)
+		return
+	}
+
 	switch r.Method {
 	case http.MethodPost:
 		dc := service.dockerClient
@@ -199,7 +210,7 @@ func (service *HTTPRestService) deleteNetwork(w http.ResponseWriter, r *http.Req
 		// Network does exist
 		if err == nil {
 			logger.Printf("[Azure CNS] Deleting network with name %v.", req.NetworkName)
-			err := dc.DeleteNetwork(req.NetworkName)
+			err := dc.DeleteNetwork(r.Context(), req.NetworkName)
 			if err != nil {
 				returnMessage = fmt.Sprintf("[Azure CNS] Error. DeleteNetwork failed %v.", err.Error())
 				returnCode = types.UnexpectedError
@@ -550,8 +561,7 @@ func (service *HTTPRestService) createOrUpdateNetworkContainer(w http.ResponseWr
 			}
 		} else if req.NetworkContainerType == cns.AzureContainerInstance {
 			// Clean up stale HNS resources from a previous NC that used the same delegated NIC.
-			cleanupEnabled := service.Options[common.OptEnableStaleHNSCleanupOnNCCreate] == true &&
-				service.Options[common.OptManageEndpointState] == true
+			cleanupEnabled := service.Options[common.OptEnableStaleHNSCleanupOnNCCreate] == true
 			hasDelegatedNIC := req.NetworkInterfaceInfo.MACAddress != "" &&
 				(req.NetworkInterfaceInfo.NICType == cns.DelegatedVMNIC || req.NetworkInterfaceInfo.NICType == cns.NodeNetworkInterfaceFrontendNIC)
 			if cleanupEnabled && hasDelegatedNIC {
@@ -735,6 +745,11 @@ func (service *HTTPRestService) deleteNetworkContainer(w http.ResponseWriter, r 
 		}
 
 		if containerStatus.CreateNetworkContainerRequest.NetworkContainerType == cns.WebApps {
+			if _, err := cns.ParseNetworkContainerID(ncid); err != nil {
+				returnCode = types.InvalidParameter
+				returnMessage = err.Error()
+				break
+			}
 			nc := service.networkContainer
 			if deleteErr := nc.Delete(ncid); deleteErr != nil { // nolint:gocritic
 				returnMessage = fmt.Sprintf("[Azure CNS] Error. DeleteNetworkContainer failed %v", deleteErr.Error())

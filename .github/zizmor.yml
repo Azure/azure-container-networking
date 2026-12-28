@@ -1,0 +1,7 @@
+rules:
+  dependabot-cooldown:
+    config:
+      # Dependabot security updates only target master, so release-branch CVE
+      # fixes arrive as version updates; 3 days (Dependabot's default) balances
+      # CVE turnaround against supply-chain risk.
+      days: 3

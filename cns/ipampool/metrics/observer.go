@@ -7,7 +7,6 @@ import (
 
 	"github.com/Azure/azure-container-networking/cns"
 	"github.com/Azure/azure-container-networking/cns/types"
-	"github.com/Azure/azure-container-networking/crd/clustersubnetstate/api/v1alpha1"
 	"github.com/Azure/azure-container-networking/crd/nodenetworkconfig/api/v1alpha"
 	"github.com/pkg/errors"
 	"golang.org/x/sync/errgroup"
@@ -39,7 +38,6 @@ type ipPoolState struct {
 // metaState is the Monitor's configuration state for the IP pool.
 type metaState struct {
 	batch              int64
-	exhausted          bool
 	max                int64
 	primaryIPAddresses map[string]struct{}
 	subnet             string
@@ -50,18 +48,14 @@ type metaState struct {
 type observer struct {
 	ipSrc  func() map[string]cns.IPConfigurationStatus
 	nncSrc func(context.Context) (*v1alpha.NodeNetworkConfig, error)
-	cssSrc func(context.Context) ([]v1alpha1.ClusterSubnetState, error)
 }
 
 // NewLegacyMetricsObserver creates a closed functional scope which can be invoked to
 // observe the legacy IPAM pool metrics.
-//
-//nolint:lll // ignore line length
-func NewLegacyMetricsObserver(ipSrc func() map[string]cns.IPConfigurationStatus, nncSrc func(context.Context) (*v1alpha.NodeNetworkConfig, error), cssSrc func(context.Context) ([]v1alpha1.ClusterSubnetState, error)) func(context.Context) error {
+func NewLegacyMetricsObserver(ipSrc func() map[string]cns.IPConfigurationStatus, nncSrc func(context.Context) (*v1alpha.NodeNetworkConfig, error)) func(context.Context) error {
 	return (&observer{
 		ipSrc:  ipSrc,
 		nncSrc: nncSrc,
-		cssSrc: cssSrc,
 	}).observeMetrics
 }
 
@@ -91,23 +85,6 @@ func (o *observer) observeMetrics(ctx context.Context) error {
 
 	// Get the current state of world.
 	var meta metaState
-	g.Go(func() error {
-		// Try to fetch the ClusterSubnetState, if available.
-		if o.cssSrc != nil {
-			csslist, err := o.cssSrc(ctx)
-			if err != nil {
-				return err
-			}
-			for i := range csslist {
-				if csslist[i].Status.Exhausted {
-					meta.exhausted = true
-					break
-				}
-			}
-		}
-		return nil
-	})
-
 	var state ipPoolState
 	g.Go(func() error {
 		// Try to fetch the NodeNetworkConfig, if available.
@@ -187,11 +164,6 @@ func (o *observer) observeMetrics(ctx context.Context) error {
 	IpamRequestedIPConfigCount.WithLabelValues(labels...).Set(float64(state.requestedIPs))
 	IpamSecondaryIPCount.WithLabelValues(labels...).Set(float64(state.secondaryIPs))
 	IpamTotalIPCount.WithLabelValues(labels...).Set(float64(state.secondaryIPs + int64(len(meta.primaryIPAddresses))))
-	if meta.exhausted {
-		IpamSubnetExhaustionState.WithLabelValues(labels...).Set(float64(SubnetIPExhausted))
-	} else {
-		IpamSubnetExhaustionState.WithLabelValues(labels...).Set(float64(SubnetIPNotExhausted))
-	}
 	if err != nil {
 		return errors.Wrap(err, "failed to collect all metrics")
 	}

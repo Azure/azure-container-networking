@@ -14,7 +14,6 @@ import (
 	"github.com/Azure/azure-container-networking/cns/common"
 	"github.com/Azure/azure-container-networking/cns/fakes"
 	"github.com/Azure/azure-container-networking/cns/types"
-	acn "github.com/Azure/azure-container-networking/common"
 	"github.com/Azure/azure-container-networking/nmagent"
 	"github.com/Azure/azure-container-networking/store"
 	"github.com/stretchr/testify/assert"
@@ -414,42 +413,36 @@ func TestContainsNC(t *testing.T) {
 	}
 }
 
+func newTestEndpointStore(t *testing.T) store.KeyValueStore {
+	t.Helper()
+	endpoints := store.NewMockStore("")
+	require.NoError(t, endpoints.Write(EndpointStoreKey, map[string]*EndpointInfo{}))
+	return endpoints
+}
+
 func TestRestoreState(t *testing.T) {
 	tests := []struct {
-		name                 string
-		nilMainStore         bool
-		writeMainState       bool
-		manageEndpointState  bool
-		nilEndpointStore     bool
-		wantEndpointRestored bool
-		wantErr              error
+		name             string
+		nilMainStore     bool
+		writeMainState   bool
+		nilEndpointStore bool
+		wantErr          error
 	}{
 		{
-			name:                 "endpoint state restored when main state read fails",
-			manageEndpointState:  true,
-			wantEndpointRestored: true,
+			name: "endpoint state restored when main state read fails",
 		},
 		{
-			name:                 "endpoint state restored when main store is nil",
-			nilMainStore:         true,
-			manageEndpointState:  true,
-			wantEndpointRestored: true,
+			name:         "endpoint state restored when main store is nil",
+			nilMainStore: true,
 		},
 		{
-			name:                 "endpoint state restored when main state succeeds",
-			writeMainState:       true,
-			manageEndpointState:  true,
-			wantEndpointRestored: true,
+			name:           "endpoint state restored when main state succeeds",
+			writeMainState: true,
 		},
 		{
-			name:                 "skips endpoint state when OptManageEndpointState not set",
-			wantEndpointRestored: false,
-		},
-		{
-			name:                "fails when endpoint state management has no store",
-			manageEndpointState: true,
-			nilEndpointStore:    true,
-			wantErr:             ErrStoreEmpty,
+			name:             "fails when endpoint state management has no store",
+			nilEndpointStore: true,
+			wantErr:          ErrStoreEmpty,
 		},
 	}
 
@@ -471,15 +464,8 @@ func TestRestoreState(t *testing.T) {
 				}))
 			}
 
-			options := map[string]interface{}{}
-			if tt.manageEndpointState {
-				options[acn.OptManageEndpointState] = true
-			}
-
 			svc := HTTPRestService{
-				Service: &cns.Service{
-					Service: &common.Service{Options: options},
-				},
+				Service:            &cns.Service{Service: &common.Service{}},
 				store:              mainStore,
 				state:              &httpRestServiceState{},
 				EndpointStateStore: endpointStore,
@@ -493,12 +479,8 @@ func TestRestoreState(t *testing.T) {
 			}
 			require.NoError(t, err)
 
-			if tt.wantEndpointRestored {
-				require.Len(t, svc.EndpointState, 1)
-				assert.Equal(t, "pod1", svc.EndpointState["container1"].PodName)
-			} else {
-				assert.Empty(t, svc.EndpointState)
-			}
+			require.Len(t, svc.EndpointState, 1)
+			assert.Equal(t, "pod1", svc.EndpointState["container1"].PodName)
 		})
 	}
 }
@@ -512,9 +494,10 @@ func TestRestoreStateWithoutDncPartitionKey(t *testing.T) {
 		"NodeID":           nodeName,
 	}))
 	s := &HTTPRestService{
-		Service: &cns.Service{Service: &common.Service{}},
-		store:   mainStore,
-		state:   &httpRestServiceState{},
+		Service:            &cns.Service{Service: &common.Service{}},
+		store:              mainStore,
+		state:              &httpRestServiceState{},
+		EndpointStateStore: newTestEndpointStore(t),
 	}
 	require.NoError(t, s.restoreState())
 	assert.Empty(t, s.state.DncPartitionKey)
@@ -526,11 +509,9 @@ func TestRestoreStateFailsClosedWhenEndpointStateCannotBeRead(t *testing.T) {
 	mainStore := store.NewMockStore("")
 	endpointStore := store.NewMockStore("")
 	svc := HTTPRestService{
-		Service: &cns.Service{
-			Service: &common.Service{Options: map[string]interface{}{acn.OptManageEndpointState: true}},
-		},
-		store: mainStore,
-		state: &httpRestServiceState{},
+		Service: &cns.Service{Service: &common.Service{}},
+		store:   mainStore,
+		state:   &httpRestServiceState{},
 		EndpointStateStore: keyReadFailStore{
 			KeyValueStore: endpointStore,
 			failKey:       EndpointStoreKey,
@@ -562,9 +543,7 @@ func TestRestoreStateReplaysAndPrunesEndpointDeleteIntents(t *testing.T) {
 	}))
 
 	svc := HTTPRestService{
-		Service: &cns.Service{
-			Service: &common.Service{Options: map[string]interface{}{acn.OptManageEndpointState: true}},
-		},
+		Service:               &cns.Service{Service: &common.Service{}},
 		store:                 mainStore,
 		state:                 &httpRestServiceState{},
 		EndpointStateStore:    endpointStore,
@@ -604,9 +583,7 @@ func TestRestoreStateRetainsDeleteIntentWhenEndpointDeletionCannotBePersisted(t 
 	}))
 
 	svc := HTTPRestService{
-		Service: &cns.Service{
-			Service: &common.Service{Options: map[string]interface{}{acn.OptManageEndpointState: true}},
-		},
+		Service:               &cns.Service{Service: &common.Service{}},
 		store:                 mainStore,
 		state:                 &httpRestServiceState{},
 		EndpointStateStore:    endpointWriteFailStore{KeyValueStore: endpointStore, err: errForcedEndpointStateWrite},
@@ -634,9 +611,7 @@ func TestRestoreStateToleratesMissingEndpointDeleteIntents(t *testing.T) {
 	}))
 
 	svc := HTTPRestService{
-		Service: &cns.Service{
-			Service: &common.Service{Options: map[string]interface{}{acn.OptManageEndpointState: true}},
-		},
+		Service:               &cns.Service{Service: &common.Service{}},
 		store:                 mainStore,
 		state:                 &httpRestServiceState{},
 		EndpointStateStore:    endpointStore,
@@ -654,11 +629,9 @@ func TestRestoreStateFailsClosedWhenDeleteIntentsCannotBeRead(t *testing.T) {
 	endpointStore := store.NewMockStore("")
 	require.NoError(t, endpointStore.Write(EndpointStoreKey, map[string]*EndpointInfo{}))
 	svc := HTTPRestService{
-		Service: &cns.Service{
-			Service: &common.Service{Options: map[string]interface{}{acn.OptManageEndpointState: true}},
-		},
-		store: mainStore,
-		state: &httpRestServiceState{},
+		Service: &cns.Service{Service: &common.Service{}},
+		store:   mainStore,
+		state:   &httpRestServiceState{},
 		EndpointStateStore: keyReadFailStore{
 			KeyValueStore: endpointStore,
 			failKey:       EndpointDeleteIntentStoreKey,

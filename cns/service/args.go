@@ -75,13 +75,6 @@ func newCommand() *cobra.Command {
 }
 
 func bindOptions(cmd *cobra.Command) (*viper.Viper, error) {
-	// An empty conflist flag must not override the value from the JSON file.
-	for _, name := range []string{acn.OptCNIConflistFilepath, acn.OptCNIConflistScenario} {
-		f := cmd.Flags().Lookup(name)
-		if f.Value.String() == "" {
-			f.Changed = false
-		}
-	}
 	opts := viper.New()
 	if err := opts.BindPFlags(cmd.Flags()); err != nil {
 		return nil, err

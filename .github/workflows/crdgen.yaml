@@ -32,8 +32,6 @@ jobs:
       run: make -C crd/multitenantnetworkcontainer
     - name: Regenerate Multitenancy CRDs
       run: make -C crd/multitenancy
-    - name: Regenerate ClusterSubnetState CRD
-      run: make -C crd/clustersubnetstate
     - name: Regenerate OverlayExtensionConfig CRD
       run: make -C crd/overlayextensionconfig
     - name: Fail if the tree is dirty

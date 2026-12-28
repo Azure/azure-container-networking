@@ -46,10 +46,20 @@ func startManaged(ctx context.Context, service cns.HTTPService, nmaClient NodeIn
 		return fmt.Errorf("[Azure CNS] Registering Node failed with error: %w PrivateEndpoint: %s InfrastructureNetworkID: %s NodeID: %s",
 			err, privateEndpoint, infravnet, nodeID)
 	}
+	interval := time.Duration(settings.NodeSyncIntervalInSeconds) * time.Second
+	if interval <= 0 {
+		return nil
+	}
 	go func() {
-		tickerChannel := time.Tick(time.Duration(settings.NodeSyncIntervalInSeconds) * time.Second)
-		for range tickerChannel {
-			service.SyncNodeStatus(privateEndpoint, infravnet, nodeID, json.RawMessage{})
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				service.SyncNodeStatus(privateEndpoint, infravnet, nodeID, json.RawMessage{})
+			}
 		}
 	}()
 	return nil
@@ -76,7 +86,7 @@ func registerNode(ctx context.Context, httpClient httpDoer, httpRestService cns.
 	)
 
 	nodeRegisterRequest.NumCores = numCPU
-	supportedApis, retErr := ni.SupportedAPIs(context.TODO()) //nolint:contextcheck // Preserve the existing NMAgent request lifetime.
+	supportedApis, retErr := ni.SupportedAPIs(ctx)
 
 	if retErr != nil {
 		return errors.Wrap(retErr, fmt.Sprintf("[Azure CNS] Failed to retrieve SupportedApis from NMagent of node %s with Infrastructure Network: %s PrivateEndpoint: %s",
@@ -93,7 +103,7 @@ func registerNode(ctx context.Context, httpClient httpDoer, httpRestService cns.
 	// CNS tries to register Node for maximum of an hour.
 	err := retry.Do(func() error {
 		return errors.Wrap(sendRegisterNodeRequest(ctx, httpClient, httpRestService, nodeRegisterRequest, url), "failed to sendRegisterNodeRequest")
-	}, retry.Delay(acn.FiveSeconds), retry.Attempts(maxRetryNodeRegister), retry.DelayType(retry.FixedDelay))
+	}, retry.Context(ctx), retry.Delay(acn.FiveSeconds), retry.Attempts(maxRetryNodeRegister), retry.DelayType(retry.FixedDelay))
 
 	return errors.Wrap(err, fmt.Sprintf("[Azure CNS] Failed to register node %s after maximum reties for an hour with Infrastructure Network: %s PrivateEndpoint: %s",
 		nodeID, infraVnet, dncEP))

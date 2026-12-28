@@ -6,7 +6,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/Azure/azure-container-networking/cns"
@@ -30,30 +29,24 @@ type CNSConfig struct {
 	CNIConflistScenario             string
 	ChannelMode                     string
 	EnableAPIServerHealthPing       bool
-	EnableAsyncPodDelete            bool
-	EnableCNIConflistGeneration     bool
+	EnableCNIConflistGeneration     bool // Windows and Linux MultiTenantCRD
 	EnableCiliumNodePodCIDRs        bool
 	EnableHomeAZ                    bool
 	EnableHomeAZMultitenancy        bool
-	EnableIPAMv2                    bool
 	EnableIPv6Multitenancy          bool
 	EnableK8sDevicePlugin           bool
 	EnableLoggerV2                  bool
 	EnableOverlayBlackholeRoutes    bool
 	EnablePprof                     bool
-	EnableStateMigration            bool
-	EnableSubnetScarcity            bool
 	EnableStaleHNSCleanupOnNCCreate bool
 	VFPPendingRetryTimeoutMs        int
 	EnableSwiftV1DualStack          bool
 	EnableSwiftV2                   bool
 	EnableSwiftV2PrefixAllocation   bool
 	IPv6PrefixClamp                 int
-	InitializeFromCNI               bool
 	KeyVaultSettings                KeyVaultSettings
 	Logger                          loggerv2.Config
 	MSISettings                     MSISettings
-	ManageEndpointState             bool
 	ManagedSettings                 ManagedSettings
 	MellanoxMonitorIntervalSecs     int
 	MetricsBindAddress              string
@@ -69,7 +62,6 @@ type CNSConfig struct {
 	TelemetrySettings               TelemetrySettings
 	UseHTTPS                        bool
 	UseMTLS                         bool
-	WatchPods                       bool `json:"-"`
 	WireserverIP                    string
 	GRPCSettings                    GRPCSettings
 	MinTLSVersion                   string
@@ -270,10 +262,4 @@ func SetCNSConfigDefaults(config *CNSConfig) {
 		config.IPv6PrefixClamp = 120 //nolint:gomnd // default IPv6 prefix clamp to /120 (256 IPs)
 	}
 	config.GRPCSettings.Enable = false
-	config.WatchPods = config.EnableIPAMv2 || config.EnableSwiftV2
-}
-
-// isStalessCNIMode verify if the CNI is running stateless mode
-func (cnsconfig *CNSConfig) IsStalessCNIWindows() bool {
-	return !cnsconfig.InitializeFromCNI && cnsconfig.ManageEndpointState && runtime.GOOS == "windows"
 }

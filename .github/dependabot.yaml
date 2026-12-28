@@ -38,7 +38,15 @@ updates:
         applies-to: version-updates
         patterns: ["*"]
     cooldown:
-      default-days: 7
+      default-days: 3
+      exclude:
+        # Microsoft-built base images carry most CVE fixes (OS packages, Go toolchain);
+        # ship them without waiting out the cooldown. Third-party images keep it.
+        - "azurelinux/distroless/base"
+        - "azurelinux/base/core"
+        - "oss/go/microsoft/golang"
+        - "windows/servercore"
+        - "oss/kubernetes/windows-host-process-containers-base-image"
 
   # Root go.mod (/): grouped minor+patch + allow majors concurrently
   - package-ecosystem: "gomod"
@@ -78,7 +86,7 @@ updates:
       - dependency-name: "github.com/cilium/cilium"
         versions: [">=1.22.0"]
     cooldown:
-      default-days: 7
+      default-days: 3
 
   # /azure-ipam: grouped minor+patch + allow majors concurrently
   - package-ecosystem: "gomod"
@@ -114,7 +122,7 @@ updates:
       - dependency-name: "k8s.io/kubectl"
         versions: [">=0.38.0"]
     cooldown:
-      default-days: 7
+      default-days: 3
 
   # /dropgz: grouped minor+patch + allow majors concurrently
   - package-ecosystem: "gomod"
@@ -133,7 +141,7 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
     cooldown:
-      default-days: 7
+      default-days: 3
 
   # /zapai: grouped weekly minor+patch + allow majors concurrently
   - package-ecosystem: "gomod"
@@ -152,7 +160,7 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
     cooldown:
-      default-days: 7
+      default-days: 3
 
   # Catch-all (master/default branch only): every remaining Go module that does
   # not have its own dedicated entry above.
@@ -180,11 +188,114 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
     cooldown:
-      default-days: 7
+      default-days: 3
 
   # =========================
-  # RELEASE BRANCHES — keep daily for v1.5, v1.6, v1.7, and v1.8
+  # RELEASE BRANCHES — keep daily for v1.5, v1.6, v1.7, v1.8, and v1.9
   # =========================
+
+  # release/v1.9 constraints (daily);
+  - package-ecosystem: "docker"
+    directories:
+      - "**/*"
+    exclude-paths:
+      - "**/*.yaml"
+      - "**/*.yml"
+    schedule:
+      interval: "daily"
+    commit-message:
+      prefix: "ci"
+    labels: ["ci", "dependencies", "release/1.9"]
+    open-pull-requests-limit: 10
+    target-branch: "release/v1.9"
+    groups:
+      all-docker-dependencies:
+        applies-to: version-updates
+        patterns: ["*"]
+    cooldown:
+      default-days: 3
+      exclude:
+        # Microsoft-built base images carry most CVE fixes (OS packages, Go toolchain);
+        # ship them without waiting out the cooldown. Third-party images keep it.
+        - "azurelinux/distroless/base"
+        - "azurelinux/base/core"
+        - "oss/go/microsoft/golang"
+        - "windows/servercore"
+        - "oss/kubernetes/windows-host-process-containers-base-image"
+
+  - package-ecosystem: "gomod"
+    directory: "/"
+    schedule:
+      interval: "daily"
+    commit-message:
+      prefix: "deps"
+    labels: ["dependencies", "release/1.9"]
+    open-pull-requests-limit: 1
+    target-branch: "release/v1.9"
+    groups:
+      kubernetes-minor-and-patch:
+        applies-to: version-updates
+        patterns: ["k8s.io/*"]
+        update-types: ["minor", "patch"]
+      all-go-minor-and-patch:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "k8s.io/api"
+        versions: [">=0.39.0"]
+      - dependency-name: "k8s.io/apiextensions-apiserver"
+        versions: [">=0.39.0"]
+      - dependency-name: "k8s.io/apimachinery"
+        versions: [">=0.39.0"]
+      - dependency-name: "k8s.io/client-go"
+        versions: [">=0.39.0"]
+      - dependency-name: "k8s.io/kubelet"
+        versions: [">=0.39.0"]
+      - dependency-name: "k8s.io/kubectl"
+        versions: [">=0.39.0"]
+      - dependency-name: "sigs.k8s.io/controller-runtime"
+        versions: [">=0.27.0"]
+      - dependency-name: "github.com/cilium/cilium"
+        versions: [">=1.23.0"]
+    cooldown:
+      default-days: 3
+
+  - package-ecosystem: "gomod"
+    directory: "/azure-ipam"
+    schedule:
+      interval: "daily"
+    commit-message:
+      prefix: "deps"
+    labels: ["dependencies", "azure-ipam", "release/1.9"]
+    open-pull-requests-limit: 1
+    target-branch: "release/v1.9"
+    groups:
+      kubernetes-minor-and-patch:
+        applies-to: version-updates
+        patterns: ["k8s.io/*"]
+        update-types: ["minor", "patch"]
+      all-go-minor-and-patch:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "k8s.io/api"
+        versions: [">=0.39.0"]
+      - dependency-name: "k8s.io/apiextensions-apiserver"
+        versions: [">=0.39.0"]
+      - dependency-name: "k8s.io/apimachinery"
+        versions: [">=0.39.0"]
+      - dependency-name: "k8s.io/client-go"
+        versions: [">=0.39.0"]
+      - dependency-name: "k8s.io/kubelet"
+        versions: [">=0.39.0"]
+      - dependency-name: "k8s.io/kubectl"
+        versions: [">=0.39.0"]
+      - dependency-name: "github.com/Azure/azure-container-networking"
+        versions: [">=1.10.0"]
+    cooldown:
+      default-days: 3
 
   # release/v1.8 constraints (daily);
   - package-ecosystem: "docker"
@@ -205,7 +316,15 @@ updates:
         applies-to: version-updates
         patterns: ["*"]
     cooldown:
-      default-days: 7
+      default-days: 3
+      exclude:
+        # Microsoft-built base images carry most CVE fixes (OS packages, Go toolchain);
+        # ship them without waiting out the cooldown. Third-party images keep it.
+        - "azurelinux/distroless/base"
+        - "azurelinux/base/core"
+        - "oss/go/microsoft/golang"
+        - "windows/servercore"
+        - "oss/kubernetes/windows-host-process-containers-base-image"
 
   - package-ecosystem: "gomod"
     directory: "/"
@@ -243,7 +362,7 @@ updates:
       - dependency-name: "github.com/cilium/cilium"
         versions: [">=1.21.0"]
     cooldown:
-      default-days: 7
+      default-days: 3
 
   - package-ecosystem: "gomod"
     directory: "/azure-ipam"
@@ -279,7 +398,7 @@ updates:
       - dependency-name: "github.com/Azure/azure-container-networking"
         versions: [">=1.9.0"]
     cooldown:
-      default-days: 7
+      default-days: 3
 
   # release/v1.7 constraints (daily);
   - package-ecosystem: "docker"
@@ -300,7 +419,15 @@ updates:
         applies-to: version-updates
         patterns: ["*"]
     cooldown:
-      default-days: 7
+      default-days: 3
+      exclude:
+        # Microsoft-built base images carry most CVE fixes (OS packages, Go toolchain);
+        # ship them without waiting out the cooldown. Third-party images keep it.
+        - "azurelinux/distroless/base"
+        - "azurelinux/base/core"
+        - "oss/go/microsoft/golang"
+        - "windows/servercore"
+        - "oss/kubernetes/windows-host-process-containers-base-image"
 
   - package-ecosystem: "gomod"
     directory: "/"
@@ -338,7 +465,7 @@ updates:
       - dependency-name: "github.com/cilium/cilium"
         versions: [">=1.19.0"]
     cooldown:
-      default-days: 7
+      default-days: 3
 
   - package-ecosystem: "gomod"
     directory: "/azure-ipam"
@@ -374,7 +501,7 @@ updates:
       - dependency-name: "github.com/Azure/azure-container-networking"
         versions: [">=1.8.0"]
     cooldown:
-      default-days: 7
+      default-days: 3
 
   # release/v1.6 constraints (daily);
   - package-ecosystem: "docker"
@@ -395,7 +522,15 @@ updates:
         applies-to: version-updates
         patterns: ["*"]
     cooldown:
-      default-days: 7
+      default-days: 3
+      exclude:
+        # Microsoft-built base images carry most CVE fixes (OS packages, Go toolchain);
+        # ship them without waiting out the cooldown. Third-party images keep it.
+        - "azurelinux/distroless/base"
+        - "azurelinux/base/core"
+        - "oss/go/microsoft/golang"
+        - "windows/servercore"
+        - "oss/kubernetes/windows-host-process-containers-base-image"
 
   - package-ecosystem: "gomod"
     directory: "/"
@@ -435,7 +570,7 @@ updates:
       - dependency-name: "github.com/cilium/cilium"
         versions: [">=1.17.0"]
     cooldown:
-      default-days: 7
+      default-days: 3
 
   - package-ecosystem: "gomod"
     directory: "/azure-ipam"
@@ -471,4 +606,4 @@ updates:
       - dependency-name: "github.com/Azure/azure-container-networking"
         versions: [">=1.7.0"]
     cooldown:
-      default-days: 7
+      default-days: 3
