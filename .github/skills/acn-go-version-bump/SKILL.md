@@ -542,7 +542,7 @@ These jobs include `.pipelines/templates/install-go.steps.yaml` after checkout. 
 - Check that each job that runs Go on these agents includes that template or uses `GoTool@0`. Look for `go build`, `go run`, `go test`, `make test-*`, and scripts that call them.
 - Queue the `Azure Container Networking PR` pipeline on the branch itself. PR runs (`refs/pull/*`) skip the release binaries and the E2E stages, so a problem there first shows up in the merge queue.
 - Confirm that the `Show Go version` steps print the target version. A passing job does not prove which Go it used.
-- The OneBranch copies of the E2E templates (`*e2e.steps.yaml`, used by `.pipelines/run-pipeline.yaml`) do not include the template yet. Fix that before raising a `go` floor above the agent's version, because those tests would stop building.
+- The OneBranch Official build runs its own copies of the E2E templates (`*e2e.steps.yaml`, used by `.pipelines/run-pipeline.yaml`). No PR or merge queue run uses them, so keep them in sync with the `*-e2e-step-template.yaml` files and check the first official build after the upgrade.
 
 ### Component CGO Map
 

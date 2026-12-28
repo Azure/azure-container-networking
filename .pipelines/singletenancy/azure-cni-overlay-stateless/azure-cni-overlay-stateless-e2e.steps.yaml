@@ -4,6 +4,8 @@ parameters:
   os: ""
 
 steps:
+  - template: ../../templates/install-go.steps.yaml
+
   - bash: |
       go version
       go env
