@@ -362,6 +362,19 @@ func addNatIPV6SubnetInfo(nwCfg *cni.NetworkConfig,
 	}
 }
 
+func (plugin *NetPlugin) initCNSInvoker(nwCfg *cni.NetworkConfig, baseURL, podName, namespace string) error {
+	if plugin.ipamInvoker != nil || nwCfg.IPAM.Type != network.AzureCNS {
+		return nil
+	}
+
+	client, err := cnscli.NewWithIPAM(baseURL, nwCfg.CNSSocketPath, nwCfg.CNSIPAMMTLS, defaultRequestTimeout)
+	if err != nil {
+		return errors.Wrap(err, "failed to create cns client")
+	}
+	plugin.ipamInvoker = NewCNSInvoker(podName, namespace, client, util.ExecutionMode(nwCfg.ExecutionMode), util.IpamMode(nwCfg.IPAM.Mode))
+	return nil
+}
+
 func (plugin *NetPlugin) addIpamInvoker(ipamAddConfig IPAMAddConfig) (IPAMAddResult, error) {
 	ipamAddResult, err := plugin.ipamInvoker.Add(ipamAddConfig)
 	if err != nil {
@@ -536,15 +549,16 @@ func (plugin *NetPlugin) Add(args *cniSkel.CmdArgs) error {
 		}
 	}
 
-	cnsClient, err := cnscli.NewWithUnixSocket(nwCfg.CNSUrl, nwCfg.CNSSocketPath, defaultRequestTimeout)
-	if err != nil {
-		return fmt.Errorf("failed to create cns client with error: %w", err)
-	}
-
 	options := make(map[string]any)
 	ipamAddConfig := IPAMAddConfig{nwCfg: nwCfg, args: args, options: options}
 
 	if nwCfg.MultiTenancy {
+		// Network container lookups use TCP, not the IPAM socket.
+		var cnsClient *cnscli.Client
+		cnsClient, err = cnscli.New(nwCfg.CNSUrl, defaultRequestTimeout)
+		if err != nil {
+			return errors.Wrap(err, "failed to create cns client")
+		}
 		// triggered only in swift v1 multitenancy
 		// dual nic multitenancy -> two interface infos
 		// multitenancy (swift v1) -> one interface info
@@ -576,16 +590,12 @@ func (plugin *NetPlugin) Add(args *cniSkel.CmdArgs) error {
 			return plugin.Errorf("%s", errMsg)
 		}
 	} else {
-		// when nwcfg.multitenancy (use multitenancy flag for swift v1 only) is false
+		if err = plugin.initCNSInvoker(nwCfg, nwCfg.CNSUrl, k8sPodName, k8sNamespace); err != nil {
+			return err
+		}
 		if plugin.ipamInvoker == nil {
-			switch nwCfg.IPAM.Type {
-			case network.AzureCNS:
-				plugin.ipamInvoker = NewCNSInvoker(k8sPodName, k8sNamespace, cnsClient, util.ExecutionMode(nwCfg.ExecutionMode), util.IpamMode(nwCfg.IPAM.Mode))
-			default:
-				// legacy
-				nwInfo := plugin.getNetworkInfo(args.Netns, nil, nwCfg)
-				plugin.ipamInvoker = NewAzureIpamInvoker(plugin, &nwInfo)
-			}
+			nwInfo := plugin.getNetworkInfo(args.Netns, nil, nwCfg)
+			plugin.ipamInvoker = NewAzureIpamInvoker(plugin, &nwInfo)
 		}
 
 		ipamAddResult, err = plugin.addIpamInvoker(ipamAddConfig)
@@ -1107,19 +1117,20 @@ func (plugin *NetPlugin) Delete(args *cniSkel.CmdArgs) error {
 		}
 	}
 
-	if plugin.ipamInvoker == nil {
-		switch nwCfg.IPAM.Type {
-		case network.AzureCNS:
-			cnsClient, cnsErr := cnscli.NewWithUnixSocket("", nwCfg.CNSSocketPath, defaultRequestTimeout)
-			if cnsErr != nil {
-				logger.Error("failed to create cns client", zap.Error(cnsErr))
-				return errors.Wrap(cnsErr, "failed to create cns client")
-			}
-			plugin.ipamInvoker = NewCNSInvoker(k8sPodName, k8sNamespace, cnsClient, util.ExecutionMode(nwCfg.ExecutionMode), util.IpamMode(nwCfg.IPAM.Mode))
-
-		default:
+	initInvoker := func() error {
+		if err := plugin.initCNSInvoker(nwCfg, "", k8sPodName, k8sNamespace); err != nil {
+			return err
+		}
+		if plugin.ipamInvoker == nil {
 			// nwInfo gets populated later in the function
 			plugin.ipamInvoker = NewAzureIpamInvoker(plugin, &nwInfo)
+		}
+		return nil
+	}
+	// Multitenant DEL only releases an address for the infra VNet.
+	if !nwCfg.MultiTenancy {
+		if err = initInvoker(); err != nil {
+			return err
 		}
 	}
 
@@ -1238,6 +1249,9 @@ func (plugin *NetPlugin) Delete(args *cniSkel.CmdArgs) error {
 				}
 			}
 		} else if epInfo.EnableInfraVnet { // remove in future PR
+			if err = initInvoker(); err != nil {
+				return err
+			}
 			nwCfg.IPAM.Subnet = nwInfo.Subnets[0].Prefix.String()
 			nwCfg.IPAM.Address = epInfo.InfraVnetIP.IP.String()
 			err = plugin.ipamInvoker.Delete(nil, nwCfg, args, nwInfo.Options)
