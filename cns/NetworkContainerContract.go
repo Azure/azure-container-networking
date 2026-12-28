@@ -136,12 +136,26 @@ type CreateNetworkContainerRequest struct {
 	NetworkInterfaceInfo       NetworkInterfaceInfo //nolint // introducing new field for backendnic, to be used later by cni code
 }
 
-func (req *CreateNetworkContainerRequest) Validate() error {
-	if req.NetworkContainerid == "" {
-		return errors.Wrap(ErrInvalidNCID, "NetworkContainerID is empty")
+// ParseNetworkContainerID accepts a UUID with an optional Swift prefix.
+func ParseNetworkContainerID(name string) (uuid.UUID, error) {
+	if name == "" {
+		return uuid.Nil, errors.Wrap(ErrInvalidNCID, "NetworkContainerID is empty")
 	}
-	if _, err := uuid.Parse(strings.TrimPrefix(req.NetworkContainerid, SwiftPrefix)); err != nil {
-		return errors.Wrapf(ErrInvalidNCID, "NetworkContainerID %s is not a valid UUID: %s", req.NetworkContainerid, err.Error())
+	raw := strings.TrimPrefix(name, SwiftPrefix)
+	// uuid.Parse alone ignores both delimiters of a 38-byte UUID.
+	if len(raw) == 38 && (raw[0] != '{' || raw[len(raw)-1] != '}') {
+		return uuid.Nil, errors.Wrap(ErrInvalidNCID, "invalid UUID delimiters")
+	}
+	id, err := uuid.Parse(raw)
+	if err != nil {
+		return uuid.Nil, errors.Wrapf(ErrInvalidNCID, "NetworkContainerID %s is not a valid UUID: %s", name, err.Error())
+	}
+	return id, nil
+}
+
+func (req *CreateNetworkContainerRequest) Validate() error {
+	if _, err := ParseNetworkContainerID(req.NetworkContainerid); err != nil {
+		return err
 	}
 	if req.PrimaryInterfaceIdentifier != "" && !isValidIP(req.PrimaryInterfaceIdentifier) {
 		return errors.Wrapf(ErrInvalidIP, "PrimaryInterfaceIdentifier %s is not a valid ip address", req.PrimaryInterfaceIdentifier)
