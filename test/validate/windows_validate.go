@@ -89,7 +89,7 @@ var windowsChecksMap = map[string][]check{
 		},
 		{
 			name:             "cns",
-			stateFileIPs:     cnsManagedStateFileIps,
+			stateFileIPs:     cnsManagedStateFileDualStackIps,
 			podLabelSelector: privilegedLabelSelector,
 			podNamespace:     privilegedNamespace,
 			cmd:              cnsWinManagedStateFileCmd,

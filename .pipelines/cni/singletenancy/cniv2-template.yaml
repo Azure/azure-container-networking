@@ -283,14 +283,17 @@ stages:
               os: ${{ parameters.os }}
               iterations: ${{ parameters.iterations }}
               nodeCount: $(nodeCount)
-              cni: cniv2
+              ${{ if or(contains(parameters.clusterType, 'swift'), and(eq(parameters.os, 'windows'), contains(parameters.clusterType, 'overlay'))) }}:
+                cni: stateless
+              ${{ else }}:
+                cni: cniv2
               ${{ if eq(parameters.upgradeScenario, 'true') }}:
                 logType: upgradeScaleTest
           - template: ../load-test-templates/validate-state-template.yaml
             parameters:
               clusterName: ${{ parameters.clusterName }}-$(commitID)
               os: ${{ parameters.os }}
-              ${{ if contains(parameters.clusterType, 'swift') }}:
+              ${{ if or(contains(parameters.clusterType, 'swift'), and(eq(parameters.os, 'windows'), contains(parameters.clusterType, 'overlay'))) }}:
                 cni: stateless
               ${{ else }}:
                 cni: cniv2
@@ -305,7 +308,7 @@ stages:
               use1ESPublishTask: true
               clusterName: ${{ parameters.clusterName }}-$(commitID)
               os: ${{ parameters.os }}
-              ${{ if contains(parameters.clusterType, 'swift') }}:
+              ${{ if or(contains(parameters.clusterType, 'swift'), and(eq(parameters.os, 'windows'), contains(parameters.clusterType, 'overlay'))) }}:
                 cni: stateless
               ${{ else }}:
                 cni: cniv2
@@ -316,7 +319,7 @@ stages:
             parameters:
               clusterName: ${{ parameters.clusterName }}-$(commitID)
               os: ${{ parameters.os }}
-              ${{ if contains(parameters.clusterType, 'swift') }}:
+              ${{ if or(contains(parameters.clusterType, 'swift'), and(eq(parameters.os, 'windows'), contains(parameters.clusterType, 'overlay'))) }}:
                 cni: stateless
               ${{ else }}:
                 cni: cniv2
@@ -331,7 +334,7 @@ stages:
               use1ESPublishTask: true
               clusterName: ${{ parameters.clusterName }}-$(commitID)
               os: ${{ parameters.os }}
-              ${{ if contains(parameters.clusterType, 'swift') }}:
+              ${{ if or(contains(parameters.clusterType, 'swift'), and(eq(parameters.os, 'windows'), contains(parameters.clusterType, 'overlay'))) }}:
                 cni: stateless
               ${{ else }}:
                 cni: cniv2
@@ -427,7 +430,7 @@ stages:
             - template: ../load-test-templates/restart-hns-template.yaml
               parameters:
                 clusterName: ${{ parameters.clusterName }}-$(commitID)
-                ${{ if contains(parameters.clusterType, 'swift') }}:
+                ${{ if or(contains(parameters.clusterType, 'swift'), and(eq(parameters.os, 'windows'), contains(parameters.clusterType, 'overlay'))) }}:
                   cni: stateless
                 ${{ else }}:
                   cni: cniv2
@@ -448,7 +451,7 @@ stages:
               parameters:
                 clusterName: ${{ parameters.clusterName }}-$(commitID)
                 os: ${{ parameters.os }}
-                ${{ if contains(parameters.clusterType, 'swift') }}:
+                ${{ if or(contains(parameters.clusterType, 'swift'), and(eq(parameters.os, 'windows'), contains(parameters.clusterType, 'overlay'))) }}:
                   cni: stateless
                 ${{ else }}:
                   cni: cniv2
@@ -469,7 +472,7 @@ stages:
               parameters:
                 clusterName: ${{ parameters.clusterName }}-$(commitID)
                 os: ${{ parameters.os }}
-                ${{ if contains(parameters.clusterType, 'swift') }}:
+                ${{ if or(contains(parameters.clusterType, 'swift'), and(eq(parameters.os, 'windows'), contains(parameters.clusterType, 'overlay'))) }}:
                   cni: stateless
                 ${{ else }}:
                   cni: cniv2
@@ -483,7 +486,7 @@ stages:
                 use1ESPublishTask: true
                 clusterName: ${{ parameters.clusterName }}-$(commitID)
                 os: ${{ parameters.os }}
-                ${{ if contains(parameters.clusterType, 'swift') }}:
+                ${{ if or(contains(parameters.clusterType, 'swift'), and(eq(parameters.os, 'windows'), contains(parameters.clusterType, 'overlay'))) }}:
                   cni: stateless
                 ${{ else }}:
                   cni: cniv2

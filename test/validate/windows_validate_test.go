@@ -6,6 +6,35 @@ import (
 
 const testMACAddress = "00-11-22-33-44-55"
 
+func TestWindowsStatelessCNSEndpointIPs(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		ipv6 string
+		want int
+	}{
+		{name: "IPv4 only", want: 1},
+		{name: "dual stack", ipv6: `,"IPv6":[{"IP":"fd00::5"}]`, want: 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			state := []byte(`{"Endpoints":{"endpoint":{"PodName":"pod","IfnameToIPMap":{"eth0":{"IPv4":[{"IP":"10.0.0.5"}]` + tt.ipv6 + `}}}}}`)
+			for _, check := range windowsChecksMap["stateless"] {
+				if check.name != "cns" {
+					continue
+				}
+				got, err := check.stateFileIPs(state)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(got) != tt.want || got["10.0.0.5"] != "pod" || (tt.ipv6 != "" && got["fd00::5"] != "pod") {
+					t.Fatalf("unexpected endpoint addresses: %v", got)
+				}
+				return
+			}
+			t.Fatal("Windows stateless validation is missing the CNS endpoint check")
+		})
+	}
+}
+
 func TestHNSStateFileIPs(t *testing.T) {
 	tests := []struct {
 		name      string

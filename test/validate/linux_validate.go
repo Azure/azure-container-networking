@@ -245,8 +245,12 @@ func cnsManagedStateFileDualStackIps(result []byte) (map[string]string, error) {
 	for _, v := range cnsResult.Endpoints {
 		for ifName, ip := range v.IfnameToIPMap {
 			if ifName == "eth0" {
-				cnsPodIps[ip.IPv4[0].IP.String()] = v.PodName
-				cnsPodIps[ip.IPv6[0].IP.String()] = v.PodName
+				for _, addr := range ip.IPv4 {
+					cnsPodIps[addr.IP.String()] = v.PodName
+				}
+				for _, addr := range ip.IPv6 {
+					cnsPodIps[addr.IP.String()] = v.PodName
+				}
 			}
 		}
 	}
