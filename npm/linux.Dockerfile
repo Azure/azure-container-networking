@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/oss/go/microsoft/golang:1.26.11-1 AS builder
+FROM mcr.microsoft.com/oss/go/microsoft/golang:1.26.12-1 AS builder
 ARG VERSION
 ARG NPM_AI_PATH
 ARG NPM_AI_ID
