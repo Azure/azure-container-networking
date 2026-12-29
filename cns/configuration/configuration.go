@@ -13,7 +13,6 @@ import (
 	loggerv2 "github.com/Azure/azure-container-networking/cns/logger/v2"
 	"github.com/Azure/azure-container-networking/common"
 	"github.com/pkg/errors"
-	"go.uber.org/zap"
 )
 
 const (
@@ -151,12 +150,18 @@ func getConfigFilePath(cmdPath string) (string, error) {
 
 // ReadConfig returns a CNS config from file or an error.
 func ReadConfig(cmdLineConfigPath string) (*CNSConfig, error) {
+	cfg, _, err := ReadConfigWithPath(cmdLineConfigPath)
+	return cfg, err
+}
+
+// ReadConfigWithPath returns the resolved path so startup can log it after selecting the outputs.
+func ReadConfigWithPath(cmdLineConfigPath string) (*CNSConfig, string, error) {
 	configpath, err := getConfigFilePath(cmdLineConfigPath)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	zap.L().Info("CNS configuration path", zap.String("path", configpath))
-	return readConfigFromFile(configpath)
+	cfg, err := readConfigFromFile(configpath)
+	return cfg, configpath, err
 }
 
 // readConfigFromFile attempts to read the file and unmarshal it in to a CNSConfig.

@@ -229,8 +229,6 @@ func TestReconcile(t *testing.T) {
 }
 
 func TestReconcileNNCSinkContextCanceled(t *testing.T) {
-	logger.InitLogger("", 0, 0, "") //nolint:staticcheck // legacy reconciler logger
-
 	cnsClient := mockCNSClient{
 		state:            cnsClientState{reqsByNCID: make(map[string]*cns.CreateNetworkContainerRequest)},
 		createOrUpdateNC: func(*cns.CreateNetworkContainerRequest) cnstypes.ResponseCode { return cnstypes.Success },

@@ -2,6 +2,7 @@ package restserver
 
 import (
 	"encoding/json"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,8 @@ import (
 	cores "github.com/Azure/azure-container-networking/cns/logger/v2/cores"
 	"github.com/Azure/azure-container-networking/log"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 type ipamTraceRecorder struct {
@@ -23,13 +26,25 @@ type ipamTraceRecorder struct {
 
 func (r *ipamTraceRecorder) TrackLog(report ai.Report) { r.reports = append(r.reports, report) }
 func (*ipamTraceRecorder) Flush()                      {}
+func (*ipamTraceRecorder) Close(int)                   {}
+
+func TestResponseLogger(t *testing.T) {
+	core, entries := observer.New(zap.InfoLevel)
+	z := zap.New(core)
+	service := &HTTPRestService{Service: &cns.Service{Service: &common.Service{Logger: z}}}
+	service.respondJSON(httptest.NewRecorder(), 200, make(chan int))
+	require.Equal(t, 1, entries.FilterMessage("could not write json response").Len())
+}
 
 func TestIPAMTraces(t *testing.T) {
 	dir := t.TempDir()
 	client := &ipamTraceRecorder{}
 	cfg := logger.Config{AppInsights: &cores.AppInsightsConfig{}}
 	out := logger.Output{Target: log.TargetLogfile, Directory: dir}
-	z, _, closeLogger, err := logger.New(cfg, out, &logger.TelemetryConfig{Client: client}, nil)
+	z, _, closeLogger, err := logger.New(cfg, out, &logger.TelemetryConfig{
+		Open:   func() (ai.TelemetryHandle, error) { return client, nil },
+		Traces: cfg.AppInsights,
+	}, nil)
 	t.Cleanup(closeLogger)
 	require.NoError(t, err)
 	service := &HTTPRestService{Service: &cns.Service{Service: &common.Service{Logger: z}}}

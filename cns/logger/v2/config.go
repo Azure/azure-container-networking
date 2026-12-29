@@ -3,21 +3,19 @@ package logger
 import (
 	"encoding/json"
 
-	"github.com/Azure/azure-container-networking/internal/time"
 	"github.com/pkg/errors"
 	"go.uber.org/zap/zapcore"
 )
 
 const (
-	defaultMaxBackups       = 10
-	defaultMaxSize          = 10 // MB
-	defaultMaxBatchInterval = 30 * time.Second
-	defaultMaxBatchSize     = 32000
-	defaultGracePeriod      = 30 * time.Second
+	defaultMaxBackups = 10
+	defaultMaxSize    = 10 // MB
 )
 
 // The build sets aiMetadata with -ldflags -X.
 var aiMetadata string
+
+func DefaultIKey() string { return aiMetadata }
 
 // UnmarshalJSON implements json.Unmarshaler for the Config.
 // It only differs from the default by parsing the
@@ -54,25 +52,5 @@ func (c *Config) Normalize() {
 			c.File.MaxSize = defaultMaxSize
 		}
 	}
-	c.NormalizeAppInsights()
 	c.normalize()
-}
-
-// NormalizeAppInsights resolves the defaults before CNS opens the shared client.
-func (c *Config) NormalizeAppInsights() {
-	if c.AppInsights == nil {
-		return
-	}
-	if c.AppInsights.IKey == "" {
-		c.AppInsights.IKey = aiMetadata
-	}
-	if c.AppInsights.GracePeriod.Duration == 0 {
-		c.AppInsights.GracePeriod.Duration = defaultGracePeriod
-	}
-	if c.AppInsights.MaxBatchInterval.Duration == 0 {
-		c.AppInsights.MaxBatchInterval.Duration = defaultMaxBatchInterval
-	}
-	if c.AppInsights.MaxBatchSize == 0 {
-		c.AppInsights.MaxBatchSize = defaultMaxBatchSize
-	}
 }

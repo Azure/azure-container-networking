@@ -181,6 +181,7 @@ func InitializeCRDState(ctx context.Context, z *zap.Logger, httpRestService *res
 
 	// perform state migration from CNI in case CNS is set to manage the endpoint state and has emty state
 	if cnsconfig.EnableStateMigration && !httpRestService.EndpointStateStore.Exists() {
+		z.Info("State Migration is enabled")
 		if err = PopulateCNSEndpointState(httpRestService.EndpointStateStore); err != nil {
 			return errors.Wrap(err, "failed to create CNS EndpointState From CNI")
 		}
@@ -190,7 +191,7 @@ func InitializeCRDState(ctx context.Context, z *zap.Logger, httpRestService *res
 		}
 	}
 
-	podInfoByIPProvider, err := getPodInfoByIPProvider(cnsconfig.ManageEndpointState, httpRestService.EndpointStateStore)
+	podInfoByIPProvider, err := getPodInfoByIPProvider(cnsconfig.ManageEndpointState, httpRestService.EndpointStateStore, z)
 	if err != nil {
 		return errors.Wrap(err, "failed to initialize ip state")
 	}

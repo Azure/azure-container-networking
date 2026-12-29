@@ -16,7 +16,7 @@ func syslogCore(level zapcore.Level) (zapcore.Core, func(), error) {
 	return cores.StreamCore(level, writer), func() { _ = writer.Close() }, nil
 }
 
-// On Linux, platformCore returns a no-op core.
+// Linux has no additional platform destination.
 func platformCore(*Config) (zapcore.Core, func(), error) {
-	return zapcore.NewNopCore(), func() {}, nil
+	return nil, nil, nil
 }

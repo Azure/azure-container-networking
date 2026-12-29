@@ -36,17 +36,17 @@ func InitializeMultiTenantController(ctx context.Context, httpRestServiceImpl *r
 	// Create multiTenantController.
 	multiTenantController, err = multitenantoperator.New(httpRestServiceImpl, kubeConfig, cnsconfig.EnableIPv6Multitenancy)
 	if err != nil {
-		zap.S().Errorf("Failed to create multiTenantController:%v", err)
 		return err //nolint:wrapcheck // The caller logs the controller startup error.
 	}
 
+	z := httpRestServiceImpl.Log()
 	// Wait for multiTenantController to start.
 	go func() {
 		for {
 			if err := multiTenantController.Start(ctx); err != nil {
-				zap.S().Errorf("Failed to start multiTenantController: %v", err)
+				z.Error("failed to start multiTenantController", zap.Error(err))
 			} else {
-				zap.L().Info("Exiting multiTenantController")
+				z.Info("Exiting multiTenantController")
 				return
 			}
 
@@ -56,16 +56,16 @@ func InitializeMultiTenantController(ctx context.Context, httpRestServiceImpl *r
 	}()
 	for {
 		if multiTenantController.IsStarted() {
-			zap.L().Info("MultiTenantController is started")
+			z.Info("MultiTenantController is started")
 			break
 		}
 
-		zap.L().Info("Waiting for multiTenantController to start...")
+		z.Info("Waiting for multiTenantController to start...")
 		time.Sleep(time.Millisecond * 500)
 	}
 
 	// TODO: do we need this to be running?
-	zap.L().Info("Starting SyncHostNCVersion")
+	z.Info("Starting SyncHostNCVersion")
 	go func() {
 		// Periodically poll vfp programmed NC version from NMAgent
 		tickerChannel := time.Tick(time.Duration(cnsconfig.SyncHostNCVersionIntervalMs) * time.Millisecond)

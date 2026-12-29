@@ -25,7 +25,7 @@ func (service *HTTPRestService) getNICResources(w http.ResponseWriter, r *http.R
 	ctx := r.Context()
 
 	if !service.swiftV2PrefixAllocationEnabled() {
-		respondJSON(w, http.StatusNotFound, cns.GetNICResourcesResponse{
+		service.respondJSON(w, http.StatusNotFound, cns.GetNICResourcesResponse{
 			Response: cns.Response{ReturnCode: types.UnsupportedAPI, Message: "getNICResources: SwiftV2 prefix allocation is not enabled"},
 		})
 		return
@@ -51,7 +51,7 @@ func (service *HTTPRestService) getNICResources(w http.ResponseWriter, r *http.R
 				Message:    errors.Wrap(err, "failed to get NodeInfo CRD").Error(),
 			},
 		}
-		respondJSON(w, http.StatusInternalServerError, resp)
+		service.respondJSON(w, http.StatusInternalServerError, resp)
 		return
 	}
 	vmUniqueID := nodeInfo.Spec.VMUniqueID
@@ -143,7 +143,7 @@ func (service *HTTPRestService) getNICResources(w http.ResponseWriter, r *http.R
 		},
 		NICResources: nicResources,
 	}
-	respondJSON(w, http.StatusOK, resp)
+	service.respondJSON(w, http.StatusOK, resp)
 }
 
 // updateNICResource populates res.NetworkID/SubnetGUID/SubnetName/Capacity for a NIC, looked up by canonical MAC.

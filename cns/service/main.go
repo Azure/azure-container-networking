@@ -106,13 +106,13 @@ func shouldDisableHostNCApipaEndpointAPIs(channelMode string) bool {
 	return channelMode == cns.CRD
 }
 
-func startTelemetryService(ctx context.Context) {
+func startTelemetryService(ctx context.Context, z *zap.Logger) {
 	var config aitelemetry.AIConfig
 
 	tb := telemetry.NewTelemetryBuffer(nil)
 	err := tb.CreateAITelemetryHandle(config, false, false, false)
 	if err != nil {
-		zap.S().Errorf("AI telemetry handle creation failed: %v", err)
+		z.Error("AI telemetry handle creation failed", zap.Error(err))
 		return
 	}
 
@@ -121,11 +121,11 @@ func startTelemetryService(ctx context.Context) {
 	tbtemp.Cleanup(telemetry.FdName)
 
 	err = tb.StartServer()
-	zap.L().Info("Telemetry service for CNI started")
 	if err != nil {
-		zap.S().Errorf("Telemetry service failed to start: %v", err)
+		z.Error("Telemetry service failed to start", zap.Error(err))
 		return
 	}
+	z.Info("Telemetry service for CNI started")
 	tb.PushData(ctx)
 }
 
@@ -185,16 +185,15 @@ func run() (exitCode int) {
 	if logLevel == log.LevelDebug {
 		output.Level = zap.DebugLevel
 	}
-	bootstrap, _, closeBootstrap, err := loggerv2.New(loggerv2.Config{}, output, nil, nil)
-	defer closeBootstrap()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	defer zap.ReplaceGlobals(bootstrap)()
-
 	if clientDebugCmd != "" {
-		err := cnscli.HandleCNSClientCommands(rootCtx, clientDebugCmd, clientDebugArg)
+		debug, _, closeDebug, err := loggerv2.New(loggerv2.Config{}, output, nil, nil)
+		defer closeDebug()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		defer zap.ReplaceGlobals(debug)()
+		err = cnscli.HandleCNSClientCommands(rootCtx, clientDebugCmd, clientDebugArg)
 		if err != nil {
 			fmt.Println(err)
 			return 1
@@ -202,55 +201,51 @@ func run() (exitCode int) {
 		return 0
 	}
 
-	if !telemetryEnabled {
-		bootstrap.Error("[Azure CNS] Cannot disable telemetry via cmdline. Update cns_config.json to disable telemetry.")
-	}
-
-	cnsconfig, err := configuration.ReadConfig(cmdLineConfigPath)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			bootstrap.Warn("config file does not exist, using default")
-			cnsconfig = &configuration.CNSConfig{}
-		} else {
-			bootstrap.Sugar().Errorf("fatal: failed to read cns config: %v", err)
-			return 1
+	cnsconfig, path, missing, readErr := loadConfig(cmdLineConfigPath)
+	var logConfig loggerv2.Config
+	var telemetryCfg *loggerv2.TelemetryConfig
+	var metadata func() []zap.Field
+	if readErr == nil {
+		logConfig = cnsconfig.Logger
+		telemetryCfg = telemetryConfig(logConfig.AppInsights, cnsconfig.TelemetrySettings, aiClients{
+			connection: aitelemetry.NewWithConnectionString,
+			key:        aitelemetry.NewAITelemetry,
+		})
+		host, _ := os.Hostname()
+		output.Fields = []zap.Field{
+			zap.String("hostname", host),
+			zap.String("version", version),
+			zap.String("kubernetes_apiserver", os.Getenv("KUBERNETES_SERVICE_HOST")),
+		}
+		metadata = func() []zap.Field {
+			meta, _ := acn.GetHostMetadata(aitelemetry.MetadataFile)
+			return loggerv2.MetadataToFields(meta)
 		}
 	}
-	configuration.SetCNSConfigDefaults(cnsconfig)
-	cnsconfig.EnableIPAMUnixSocket, err = configuration.IPAMUnixSocketEnabled(cnsconfig.EnableIPAMUnixSocket)
-	if err != nil {
-		bootstrap.Sugar().Errorf("fatal: failed to read IPAM Unix socket setting: %v", err)
-		return 1
-	}
-	config.IPAMSocket = cnsconfig.EnableIPAMUnixSocket
-
-	ts := cnsconfig.TelemetrySettings
-	logConfig := cnsconfig.Logger
-	logConfig.AppInsights = telemetryConfig(logConfig.AppInsights, ts)
-	logConfig.NormalizeAppInsights()
-	telemetryCfg := startTelemetry(bootstrap, logConfig.AppInsights, ts)
-	if telemetryCfg.Client != nil {
-		defer telemetryCfg.Client.Close(int(logConfig.AppInsights.GracePeriod.Duration / time.Second))
-	}
-	metadata, _ := acn.GetHostMetadata(aitelemetry.MetadataFile)
-	host, _ := os.Hostname()
-	output.Fields = []zap.Field{
-		zap.String("hostname", host),
-		zap.String("version", version),
-		zap.String("kubernetes_apiserver", os.Getenv("KUBERNETES_SERVICE_HOST")),
-	}
-	closeBootstrap()
-	z, t, closeLogger, err := loggerv2.New(logConfig, output, telemetryCfg, loggerv2.MetadataToFields(metadata))
+	z, t, closeLogger, err := loggerv2.New(logConfig, output, telemetryCfg, metadata)
 	defer closeLogger()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	zap.ReplaceGlobals(z)
+	defer zap.ReplaceGlobals(z)()
+	if !telemetryEnabled {
+		z.Error("[Azure CNS] Cannot disable telemetry via cmdline. Update cns_config.json to disable telemetry.")
+	}
+	z.Info("CNS configuration path", zap.String("path", path))
+	if missing {
+		z.Warn("config file does not exist, using default")
+	}
+	if readErr != nil {
+		z.Error("fatal: " + readErr.Error())
+		return 1
+	}
+	config.IPAMSocket = cnsconfig.EnableIPAMUnixSocket
+	ts := cnsconfig.TelemetrySettings
 	config.Logger = z.With(zap.String("module", "cns service"))
 	config.Telemetry = t
-	if !telemetryCfg.DisableEvent && ts.ConfigSnapshotIntervalInMins > 0 {
-		go metric.SendCNSConfigSnapshot(rootCtx, cnsconfig, t)
+	if t.HasEvents() && ts.ConfigSnapshotIntervalInMins > 0 {
+		go metric.SendCNSConfigSnapshot(rootCtx, cnsconfig, t.TrackEvent, z)
 	}
 	z.Info("CNS configuration loaded", zap.String("channelMode", cnsconfig.ChannelMode))
 
@@ -304,7 +299,7 @@ func run() (exitCode int) {
 
 	if telemetryDaemonEnabled {
 		z.Info("CNI Telemetry is enabled")
-		go startTelemetryService(rootCtx)
+		go startTelemetryService(rootCtx, z)
 	}
 
 	// Log platform information.
@@ -485,16 +480,20 @@ func run() (exitCode int) {
 		startPodDeleteWatcher(rootCtx, z, cnsconfig)
 	}
 
-	if !telemetryCfg.DisableMetric {
-		go metric.SendHeartBeat(rootCtx, time.Minute*time.Duration(ts.HeartBeatIntervalInMins), nmagentMonitor, cnsconfig.ChannelMode, t)
+	if t.HasMetrics() {
+		send := func(_ context.Context, m aitelemetry.Metric) { t.TrackMetric(m) }
+		if channel.direct {
+			send = metric.WithHomeAZ(t.TrackMetric, nmagentMonitor.GetHomeAz)
+		}
+		go metric.SendHeartBeat(rootCtx, time.Minute*time.Duration(ts.HeartBeatIntervalInMins), send)
 	}
-	if !telemetryCfg.DisableEvent {
-		go httpRemoteRestService.SendNCSnapShotPeriodically(rootCtx, cnsconfig.TelemetrySettings.SnapshotIntervalInMins)
+	if t.HasEvents() {
+		go httpRemoteRestService.SendNCSnapShotPeriodically(rootCtx, ts.SnapshotIntervalInMins)
 	}
 
 	switch config.ChannelMode {
 	case cns.Managed:
-		if err = startManaged(rootCtx, httpRemoteRestService, nmaClient, channel.managed); err != nil {
+		if err = startManaged(rootCtx, httpRemoteRestService, nmaClient, channel.managed, z); err != nil {
 			z.Error(err.Error())
 			return
 		}
@@ -533,6 +532,19 @@ func run() (exitCode int) {
 	return 0
 }
 
+func loadConfig(cmdPath string) (*configuration.CNSConfig, string, bool, error) {
+	cfg, path, err := configuration.ReadConfigWithPath(cmdPath)
+	missing := errors.Is(err, fs.ErrNotExist)
+	if missing {
+		cfg = &configuration.CNSConfig{}
+	} else if err != nil {
+		return nil, path, false, errors.Wrap(err, "failed to read cns config")
+	}
+	configuration.SetCNSConfigDefaults(cfg)
+	cfg.EnableIPAMUnixSocket, err = configuration.IPAMUnixSocketEnabled(cfg.EnableIPAMUnixSocket)
+	return cfg, path, missing, errors.Wrap(err, "failed to read IPAM Unix socket setting")
+}
+
 func startPodDeleteWatcher(ctx context.Context, z *zap.Logger, cnsconfig *configuration.CNSConfig) {
 	z.Info("AsyncPodDelete is enabled")
 	asyncDeleteSocketPath := ""
@@ -542,16 +554,17 @@ func startPodDeleteWatcher(ctx context.Context, z *zap.Logger, cnsconfig *config
 	client, err := cnsclient.NewWithUnixSocket("", asyncDeleteSocketPath, cnsReqTimeout)
 	if err != nil {
 		z.Error("failed to create cnsclient", zap.Error(err))
+		return
 	}
+	var endpointCleanup fsnotify.ReleaseIPsClient = client
+	if cnsconfig.IsStalessCNIWindows() {
+		endpointCleanup = endpointmanager.WithPlatformReleaseIPsManager(client)
+	}
+	path := cnsconfig.AsyncPodDeletePath
 	go func() {
 		_ = retry.Do(func() error {
 			z.Info("starting fsnotify watcher to process missed Pod deletes")
-			var endpointCleanup fsnotify.ReleaseIPsClient = client
-			// Stateless CNI also removes the HNS endpoint when it releases IPs.
-			if cnsconfig.IsStalessCNIWindows() {
-				endpointCleanup = endpointmanager.WithPlatformReleaseIPsManager(client)
-			}
-			w, err := fsnotify.New(endpointCleanup, cnsconfig.AsyncPodDeletePath, z)
+			w, err := fsnotify.New(endpointCleanup, path, z)
 			if err != nil {
 				z.Error("failed to create fsnotify watcher", zap.Error(err))
 				return errors.Wrap(err, "failed to create fsnotify watcher, will retry")

@@ -26,7 +26,6 @@ import (
 	"github.com/Azure/azure-container-networking/store"
 	"github.com/avast/retry-go/v4"
 	"github.com/pkg/errors"
-	"go.uber.org/zap"
 )
 
 // This file contains the utility/helper functions called by either HTTP APIs or Exported/Internal APIs on HTTPRestService
@@ -607,7 +606,7 @@ func (service *HTTPRestService) getAllNetworkContainerResponses(
 	if err != nil {
 		service.log().Sugar().Errorf("failed to get nc version list from nmagent: %+v", err)
 		// Build from CNS's stored NC config, not the failed NMAgent version-list response.
-		return buildNetworkContainerResponses(ncIDs, service.state.ContainerStatus, false), err
+		return service.buildNetworkContainerResponses(ncIDs, service.state.ContainerStatus, false), err
 	}
 	programmedVersions := map[string]string{}
 	for _, nc := range ncVersionListResp.Containers {
@@ -616,7 +615,7 @@ func (service *HTTPRestService) getAllNetworkContainerResponses(
 	}
 
 	service.updateNCVFPStatusUntransacted(ncIDs, programmedVersions)
-	return buildNetworkContainerResponses(ncIDs, service.state.ContainerStatus, true), nil
+	return service.buildNetworkContainerResponses(ncIDs, service.state.ContainerStatus, true), nil
 }
 
 // updateNCVFPStatusUntransacted requires the caller to hold the service write lock.
@@ -669,7 +668,7 @@ func evaluateNCVFPStatus(ncID, targetVersion string, programmedVersions map[stri
 	return types.NetworkContainerVfpProgramComplete, nil
 }
 
-func buildNetworkContainerResponses(ncIDs []string, containerStatus map[string]containerstatus, checkVFPStatus bool) []cns.GetNetworkContainerResponse {
+func (service *HTTPRestService) buildNetworkContainerResponses(ncIDs []string, containerStatus map[string]containerstatus, checkVFPStatus bool) []cns.GetNetworkContainerResponse {
 	responses := []cns.GetNetworkContainerResponse{}
 
 	for _, ncID := range ncIDs {
@@ -709,7 +708,7 @@ func buildNetworkContainerResponses(ncIDs []string, containerStatus map[string]c
 		responses = append(responses, response)
 	}
 
-	zap.S().Infof("getNetworkContainersResponses are %+v", responses)
+	service.log().Sugar().Infof("getNetworkContainersResponses are %+v", responses)
 
 	return responses
 }
@@ -897,6 +896,9 @@ func (service *HTTPRestService) areNCsPresent() bool {
 }
 
 func (service *HTTPRestService) logNCSnapshot(createNetworkContainerRequest cns.CreateNetworkContainerRequest) {
+	if !service.telemetry.HasEvents() {
+		return
+	}
 	aiEvent := aitelemetry.Event{
 		EventName:  logger.CnsNCSnapshotEventStr,
 		Properties: make(map[string]string),

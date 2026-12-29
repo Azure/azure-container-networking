@@ -14,25 +14,25 @@ import (
 )
 
 // SendCNSConfigSnapshot emits CNS config periodically
-func SendCNSConfigSnapshot(ctx context.Context, config *configuration.CNSConfig, telemetry *logger.Telemetry) {
+func SendCNSConfigSnapshot(ctx context.Context, config *configuration.CNSConfig, send func(aitelemetry.Event), z *zap.Logger) {
 	ticker := time.NewTicker(time.Minute * time.Duration(config.TelemetrySettings.ConfigSnapshotIntervalInMins))
 	defer ticker.Stop()
 
 	event, err := createCNSConfigSnapshotEvent(config)
 	if err != nil {
-		zap.S().Errorf("[Azure CNS] SendCNSConfigSnapshot: %v", err)
+		z.Error("failed to create CNS configuration snapshot", zap.Error(err))
 		return
 	}
 
 	// Log the first event immediately
-	telemetry.TrackEvent(event)
+	send(event)
 
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			telemetry.TrackEvent(event)
+			send(event)
 		}
 	}
 }

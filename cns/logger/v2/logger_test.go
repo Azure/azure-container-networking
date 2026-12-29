@@ -16,34 +16,46 @@ import (
 )
 
 type recorder struct {
-	traces  []ai.Report
-	events  []ai.Event
-	metrics []ai.Metric
-	flushes int
+	traces         []ai.Report
+	events         []ai.Event
+	metrics        []ai.Metric
+	flushes        int
+	closed         []int
+	flushedAtClose int
 }
 
 func (r *recorder) TrackLog(report ai.Report)    { r.traces = append(r.traces, report) }
 func (r *recorder) TrackMetric(metric ai.Metric) { r.metrics = append(r.metrics, metric) }
 func (r *recorder) TrackEvent(event ai.Event)    { r.events = append(r.events, event) }
 func (r *recorder) Flush()                       { r.flushes++ }
-func (r *recorder) Close(int)                    {}
+func (r *recorder) Close(seconds int) {
+	r.closed = append(r.closed, seconds)
+	r.flushedAtClose = r.flushes
+}
 
 func TestTelemetryContext(t *testing.T) {
 	var cfg Config
 	require.NoError(t, json.Unmarshal([]byte(`{"appInsights":{"level":"warn"},"file":{"level":"debug"}}`), &cfg))
 	dir := t.TempDir()
 	r := &recorder{}
-	options := &TelemetryConfig{Client: r}
+	options := &TelemetryConfig{
+		Open:   func() (ai.TelemetryHandle, error) { return r, nil },
+		Traces: cfg.AppInsights, Events: true, Metrics: true, CloseTimeoutSeconds: 11,
+	}
+	lookups := 0
 	z, telemetry, closeLogger, err := New(
 		cfg,
 		Output{Target: log.TargetLogfile, Directory: dir},
 		options,
-		[]zap.Field{zap.String("account", "subscription")},
+		func() []zap.Field {
+			lookups++
+			return []zap.Field{zap.String("account", "subscription")}
+		},
 	)
 	t.Cleanup(closeLogger)
 	require.NoError(t, err)
 	// Changing the construction inputs must not redirect an existing logger.
-	*options = TelemetryConfig{DisableEvent: true, DisableMetric: true, DisableTrace: true}
+	*options = TelemetryConfig{}
 	child := z.With(zap.String("module", "ipam"))
 	telemetry.SetAPIServer("server")
 	child.Debug("local only")
@@ -78,6 +90,9 @@ func TestTelemetryContext(t *testing.T) {
 	closeLogger()
 	closeLogger()
 	require.Equal(t, 1, r.flushes)
+	require.Equal(t, 1, lookups)
+	require.Equal(t, []int{11}, r.closed)
+	require.Equal(t, 1, r.flushedAtClose)
 	data, err := os.ReadFile(filepath.Join(dir, "azure-cns.log"))
 	require.NoError(t, err)
 	require.Contains(t, string(data), "local only")
@@ -96,19 +111,26 @@ func TestTelemetryFilters(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := &recorder{}
 			dir := t.TempDir()
+			options := &TelemetryConfig{
+				Open:    func() (ai.TelemetryHandle, error) { return r, nil },
+				Metrics: !tc.disableMetric, Events: !tc.disableEvent,
+			}
+			if !tc.disableTrace {
+				options.Traces = &cores.AppInsightsConfig{}
+			}
 			z, telemetry, closeLogger, err := New(
-				Config{AppInsights: &cores.AppInsightsConfig{}},
+				Config{},
 				Output{Target: log.TargetLogfile, Directory: dir, Level: zap.DebugLevel},
-				&TelemetryConfig{
-					Client: r, DisableTrace: tc.disableTrace, DisableMetric: tc.disableMetric, DisableEvent: tc.disableEvent,
-				},
-				nil,
+				options, nil,
 			)
 			t.Cleanup(closeLogger)
 			require.NoError(t, err)
 			z.Debug("local log")
 			telemetry.TrackMetric(ai.Metric{Name: "metric"})
 			telemetry.TrackEvent(ai.Event{EventName: "event"})
+			closeLogger()
+			require.Equal(t, tc.traces, r.flushedAtClose)
+			require.Len(t, r.closed, 1)
 			require.Len(t, r.traces, tc.traces)
 			require.Len(t, r.metrics, tc.metrics)
 			require.Len(t, r.events, tc.events)
@@ -123,12 +145,12 @@ func TestPlatformEventsWithoutClient(t *testing.T) {
 	t.Parallel()
 	core, logs := observer.New(zap.InfoLevel)
 	event := ai.Event{EventName: "snapshot", ResourceID: "nc", Properties: map[string]string{"network": "test"}}
-	telemetry := newTelemetry(TelemetryConfig{}, core, []zap.Field{zap.String("node", "host")})
+	telemetry := newTelemetry(TelemetryConfig{Events: true}, nil, core, []zap.Field{zap.String("node", "host")})
 	telemetry.SetNode("ServiceFabric", "node", "")
 	telemetry.TrackEvent(event)
 	telemetry.TrackMetric(ai.Metric{Name: "heartbeat"})
 	unused := &countingEventCore{Core: core}
-	disabled := newTelemetry(TelemetryConfig{DisableEvent: true}, unused, nil)
+	disabled := newTelemetry(TelemetryConfig{}, nil, unused, nil)
 	disabled.TrackEvent(event)
 
 	require.Zero(t, unused.binds)
@@ -158,14 +180,18 @@ func TestNilTelemetry(t *testing.T) {
 	telemetry.TrackMetric(ai.Metric{})
 }
 
-func TestBuildKeyFallback(t *testing.T) {
-	previous := aiMetadata
-	t.Cleanup(func() { aiMetadata = previous })
-	aiMetadata = "build"
-	cfg := Config{AppInsights: &cores.AppInsightsConfig{}}
-	cfg.Normalize()
-	require.Equal(t, "build", cfg.AppInsights.IKey)
-	cfg.AppInsights.IKey = "configured"
-	cfg.Normalize()
-	require.Equal(t, "configured", cfg.AppInsights.IKey)
+func TestLocalFailureDoesNotOpenTelemetry(t *testing.T) {
+	t.Parallel()
+	opened := false
+	cfg := &TelemetryConfig{
+		Open: func() (ai.TelemetryHandle, error) {
+			opened = true
+			return &recorder{}, nil
+		},
+		Metrics: true,
+	}
+	_, _, closeLogger, err := New(Config{}, Output{Target: -1}, cfg, nil)
+	closeLogger()
+	require.Error(t, err)
+	require.False(t, opened)
 }

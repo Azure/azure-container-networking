@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	ai "github.com/Azure/azure-container-networking/aitelemetry"
+	cores "github.com/Azure/azure-container-networking/cns/logger/v2/cores"
 	"github.com/microsoft/ApplicationInsights-Go/appinsights"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
@@ -13,10 +14,11 @@ import (
 
 // TelemetryConfig selects the outputs that share the Application Insights client.
 type TelemetryConfig struct {
-	Client        ai.TelemetryHandle
-	DisableTrace  bool
-	DisableMetric bool
-	DisableEvent  bool
+	Open                func() (ai.TelemetryHandle, error)
+	CloseTimeoutSeconds int
+	Traces              *cores.AppInsightsConfig
+	Metrics             bool
+	Events              bool
 }
 
 // Telemetry shares node metadata across zap child loggers, metrics and events.
@@ -27,14 +29,15 @@ type Telemetry struct {
 	dimensions map[string]string
 }
 
-func newTelemetry(cfg TelemetryConfig, platform zapcore.Core, fields []zap.Field) *Telemetry {
+func newTelemetry(cfg TelemetryConfig, client ai.TelemetryHandle, platform zapcore.Core, fields []zap.Field) *Telemetry {
 	t := &Telemetry{}
-	client := cfg.Client
-	if !cfg.DisableEvent {
-		events := zap.New(platform).With(zap.Int("pid", os.Getpid())).With(fields...)
-		t.events = append(t.events, func(event ai.Event) {
-			events.Info(event.EventName, zap.String("resource_id", event.ResourceID), zap.Reflect("properties", event.Properties))
-		})
+	if cfg.Events {
+		if platform != nil {
+			events := zap.New(platform).With(zap.Int("pid", os.Getpid())).With(fields...)
+			t.events = append(t.events, func(event ai.Event) {
+				events.Info(event.EventName, zap.String("resource_id", event.ResourceID), zap.Reflect("properties", event.Properties))
+			})
+		}
 		if client != nil {
 			t.events = append(t.events, func(event ai.Event) {
 				event.Properties = t.properties(event.Properties)
@@ -42,7 +45,7 @@ func newTelemetry(cfg TelemetryConfig, platform zapcore.Core, fields []zap.Field
 			})
 		}
 	}
-	if !cfg.DisableMetric && client != nil {
+	if cfg.Metrics && client != nil {
 		t.metric = func(metric ai.Metric) {
 			metric.CustomDimensions = t.properties(metric.CustomDimensions)
 			client.TrackMetric(metric)
@@ -50,6 +53,9 @@ func newTelemetry(cfg TelemetryConfig, platform zapcore.Core, fields []zap.Field
 	}
 	return t
 }
+
+func (t *Telemetry) HasEvents() bool  { return t != nil && len(t.events) != 0 }
+func (t *Telemetry) HasMetrics() bool { return t != nil && t.metric != nil }
 
 func (t *Telemetry) SetNode(orchestrator, nodeID, partition string) {
 	if t == nil {
@@ -70,6 +76,9 @@ func (t *Telemetry) SetNode(orchestrator, nodeID, partition string) {
 }
 
 func (t *Telemetry) SetAPIServer(host string) {
+	if t == nil {
+		return
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.dimensions == nil {
@@ -115,7 +124,7 @@ func (t *Telemetry) TrackEvent(event ai.Event) {
 }
 
 func (t *Telemetry) TrackMetric(metric ai.Metric) {
-	if t != nil && t.metric != nil {
+	if t.HasMetrics() {
 		t.metric(metric)
 	}
 }

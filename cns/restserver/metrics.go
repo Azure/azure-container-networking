@@ -192,6 +192,7 @@ type ipState struct {
 }
 
 type asyncMetricsRecorder struct {
+	log            *zap.Logger
 	podIPConfigSrc func() map[string]cns.IPConfigurationStatus
 	sig            chan struct{}
 	once           sync.Once
@@ -226,7 +227,7 @@ func (a *asyncMetricsRecorder) record() {
 		}
 	}
 
-	zap.S().Infof("Allocated IPs: %d, Assigned IPs: %d, Available IPs: %d, PendingProgramming IPs: %d, PendingRelease IPs: %d",
+	a.log.Sugar().Infof("Allocated IPs: %d, Assigned IPs: %d, Available IPs: %d, PendingProgramming IPs: %d, PendingRelease IPs: %d",
 		state.allocatedIPs,
 		state.assignedIPs,
 		state.availableIPs,
@@ -245,6 +246,7 @@ func (a *asyncMetricsRecorder) record() {
 // publishIPStateMetrics logs and publishes the IP Config state metrics to Prometheus.
 func (service *HTTPRestService) publishIPStateMetrics() {
 	recorder.once.Do(func() {
+		recorder.log = service.log()
 		recorder.podIPConfigSrc = service.PodIPConfigStates
 		recorder.sig = make(chan struct{})
 		go recorder.run()

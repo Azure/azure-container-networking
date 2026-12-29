@@ -941,11 +941,11 @@ func extractNCParamsFromURL(networkContainerURL string) (cns.NetworkContainerPar
 	}, nil
 }
 
-func respondJSON(w http.ResponseWriter, statusCode int, body any) {
+func (service *HTTPRestService) respondJSON(w http.ResponseWriter, statusCode int, body any) {
 	w.Header().Set("Content-Type", "application/json; charset=UTF-8")
 	w.WriteHeader(statusCode)
 	if err := json.NewEncoder(w).Encode(body); err != nil {
-		zap.S().Infof("could not write json response: %v", err)
+		service.log().Info("could not write json response", zap.Error(err))
 	}
 }
 
@@ -971,7 +971,7 @@ func (service *HTTPRestService) publishNetworkContainer(w http.ResponseWriter, r
 				Message:    fmt.Sprintf("unexpected create nc url format. url %s: %v ", req.CreateNetworkContainerURL, err),
 			},
 		}
-		respondJSON(w, http.StatusBadRequest, resp)
+		service.respondJSON(w, http.StatusBadRequest, resp)
 		service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, err)
 		return
 	}
@@ -994,7 +994,7 @@ func (service *HTTPRestService) publishNetworkContainer(w http.ResponseWriter, r
 			},
 			PublishErrorStr: err.Error(),
 		}
-		respondJSON(w, http.StatusOK, resp) // legacy behavior
+		service.respondJSON(w, http.StatusOK, resp) // legacy behavior
 		service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, err)
 		return
 	}
@@ -1008,7 +1008,7 @@ func (service *HTTPRestService) publishNetworkContainer(w http.ResponseWriter, r
 			PublishStatusCode:   joinStatus,
 			PublishResponseBody: joinBytes,
 		}
-		respondJSON(w, http.StatusOK, resp) // legacy behavior
+		service.respondJSON(w, http.StatusOK, resp) // legacy behavior
 		service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, nil)
 		return
 	}
@@ -1025,7 +1025,7 @@ func (service *HTTPRestService) publishNetworkContainer(w http.ResponseWriter, r
 				},
 				PublishErrorStr: errSubnetJoin.Error(),
 			}
-			respondJSON(w, http.StatusOK, resp) // legacy behavior
+			service.respondJSON(w, http.StatusOK, resp) // legacy behavior
 			service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, errSubnetJoin)
 			return
 		}
@@ -1039,7 +1039,7 @@ func (service *HTTPRestService) publishNetworkContainer(w http.ResponseWriter, r
 				PublishStatusCode:   joinSubnetStatus,
 				PublishResponseBody: subnetJoinBytes,
 			}
-			respondJSON(w, http.StatusOK, resp) // legacy behavior
+			service.respondJSON(w, http.StatusOK, resp) // legacy behavior
 			service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, nil)
 			return
 		}
@@ -1062,7 +1062,7 @@ func (service *HTTPRestService) publishNetworkContainer(w http.ResponseWriter, r
 			},
 			PublishErrorStr: err.Error(),
 		}
-		respondJSON(w, http.StatusOK, resp) // legacy behavior
+		service.respondJSON(w, http.StatusOK, resp) // legacy behavior
 		service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, err)
 		return
 	}
@@ -1082,7 +1082,7 @@ func (service *HTTPRestService) publishNetworkContainer(w http.ResponseWriter, r
 		}
 	}
 
-	respondJSON(w, http.StatusOK, resp)
+	service.respondJSON(w, http.StatusOK, resp)
 	service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, nil)
 }
 
@@ -1108,7 +1108,7 @@ func (service *HTTPRestService) unpublishNetworkContainer(w http.ResponseWriter,
 				Message:    fmt.Sprintf("unexpected delete nc url format. url %s: %v ", req.DeleteNetworkContainerURL, err),
 			},
 		}
-		respondJSON(w, http.StatusBadRequest, resp)
+		service.respondJSON(w, http.StatusBadRequest, resp)
 		service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, err)
 		return
 	}
@@ -1144,7 +1144,7 @@ func (service *HTTPRestService) unpublishNetworkContainer(w http.ResponseWriter,
 			},
 			UnpublishErrorStr: err.Error(),
 		}
-		respondJSON(w, http.StatusOK, resp) // legacy behavior
+		service.respondJSON(w, http.StatusOK, resp) // legacy behavior
 		service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, err)
 		return
 	}
@@ -1158,7 +1158,7 @@ func (service *HTTPRestService) unpublishNetworkContainer(w http.ResponseWriter,
 			UnpublishStatusCode:   joinStatus,
 			UnpublishResponseBody: joinBytes,
 		}
-		respondJSON(w, http.StatusOK, resp) // legacy behavior
+		service.respondJSON(w, http.StatusOK, resp) // legacy behavior
 		service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, nil)
 		return
 	}
@@ -1181,7 +1181,7 @@ func (service *HTTPRestService) unpublishNetworkContainer(w http.ResponseWriter,
 				},
 				UnpublishErrorStr: errSubnetJoin.Error(),
 			}
-			respondJSON(w, http.StatusOK, resp) // legacy behavior
+			service.respondJSON(w, http.StatusOK, resp) // legacy behavior
 			service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, errSubnetJoin)
 			return
 		}
@@ -1195,7 +1195,7 @@ func (service *HTTPRestService) unpublishNetworkContainer(w http.ResponseWriter,
 				UnpublishStatusCode:   joinSubnetStatus,
 				UnpublishResponseBody: subnetJoinBytes,
 			}
-			respondJSON(w, http.StatusOK, resp) // legacy behavior
+			service.respondJSON(w, http.StatusOK, resp) // legacy behavior
 			service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, nil)
 			return
 		}
@@ -1219,7 +1219,7 @@ func (service *HTTPRestService) unpublishNetworkContainer(w http.ResponseWriter,
 			},
 			UnpublishErrorStr: err.Error(),
 		}
-		respondJSON(w, http.StatusOK, resp) // legacy behavior
+		service.respondJSON(w, http.StatusOK, resp) // legacy behavior
 		service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, err)
 		return
 	}
@@ -1239,7 +1239,7 @@ func (service *HTTPRestService) unpublishNetworkContainer(w http.ResponseWriter,
 		}
 	}
 
-	respondJSON(w, http.StatusOK, resp)
+	service.respondJSON(w, http.StatusOK, resp)
 	service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, nil)
 }
 
@@ -1439,7 +1439,7 @@ func (service *HTTPRestService) getVMUniqueID(w http.ResponseWriter, r *http.Req
 					Message:    errors.Wrap(err, "failed to get vmuniqueid").Error(),
 				},
 			}
-			respondJSON(w, http.StatusInternalServerError, resp)
+			service.respondJSON(w, http.StatusInternalServerError, resp)
 			service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, err)
 			return
 		}
@@ -1450,7 +1450,7 @@ func (service *HTTPRestService) getVMUniqueID(w http.ResponseWriter, r *http.Req
 			},
 			VMUniqueID: vmUniqueID,
 		}
-		respondJSON(w, http.StatusOK, resp)
+		service.respondJSON(w, http.StatusOK, resp)
 		service.logResponse(service.Name, nil, resp, resp.Response.ReturnCode, err)
 
 	default:

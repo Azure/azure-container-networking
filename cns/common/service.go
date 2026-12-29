@@ -57,8 +57,6 @@ type server struct {
 
 // NewService creates a new Service object.
 func NewService(name, version, channelMode string, store store.KeyValueStore) (*Service, error) {
-	zap.S().Debugf("[Azure CNS] Going to create a service object with name: %v. version: %v.", name, version)
-
 	svc := &Service{
 		Name:        name,
 		Version:     version,
@@ -67,7 +65,6 @@ func NewService(name, version, channelMode string, store store.KeyValueStore) (*
 		Store:       store,
 	}
 
-	zap.S().Debugf("[Azure CNS] Finished creating service object with name: %v. version: %v. managed: %s", name, version, channelMode)
 	return svc, nil
 }
 
@@ -82,7 +79,9 @@ func (service *Service) Initialize(config *ServiceConfig) error {
 	service.Store = config.Store
 	service.Version = config.Version
 	service.ChannelMode = config.ChannelMode
-	service.Logger = config.Logger
+	if config.Logger != nil {
+		service.Logger = config.Logger
+	}
 
 	if service.Logger != nil {
 		service.Logger.Debug("service initialized", zap.String("name", service.Name), zap.String("channelMode", service.ChannelMode))

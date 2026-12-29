@@ -16,20 +16,20 @@ import (
 )
 
 // getPodInfoByIPProvider returns a PodInfoByIPProvider that reads endpoint state from the configured source
-func getPodInfoByIPProvider(manageEndpointState bool, endpointStateStore store.KeyValueStore) (podInfoByIPProvider cns.PodInfoByIPProvider, err error) {
+func getPodInfoByIPProvider(manageEndpointState bool, endpointStateStore store.KeyValueStore, z *zap.Logger) (podInfoByIPProvider cns.PodInfoByIPProvider, err error) {
 	switch {
 	case manageEndpointState:
-		zap.L().Info("Initializing from self managed endpoint store")
+		z.Info("Initializing from self managed endpoint store")
 		podInfoByIPProvider, err = cnspodprovider.New(endpointStateStore)
 		if err != nil {
 			if errors.Is(err, store.ErrKeyNotFound) {
-				zap.L().Info("[Azure CNS] No endpoint state found, skipping initializing CNS state")
+				z.Info("[Azure CNS] No endpoint state found, skipping initializing CNS state")
 			} else {
 				return podInfoByIPProvider, errors.Wrap(err, "failed to create CNS PodInfoProvider")
 			}
 		}
 	default:
-		zap.L().Info("Initializing from CNI")
+		z.Info("Initializing from CNI")
 		podInfoByIPProvider, err = cnipodprovider.New()
 		if err != nil {
 			return podInfoByIPProvider, errors.Wrap(err, "failed to create CNI PodInfoProvider")
@@ -40,7 +40,6 @@ func getPodInfoByIPProvider(manageEndpointState bool, endpointStateStore store.K
 
 // PopulateCNSEndpointState initilizes CNS Endpoint State by Migrating the CNI state.
 func PopulateCNSEndpointState(endpointStateStore store.KeyValueStore) error {
-	zap.L().Info("State Migration is enabled")
 	endpointState, err := cnspodprovider.MigrateCNISate()
 	if err != nil {
 		return errors.Wrap(err, "failed to create CNS Endpoint state from CNI")

@@ -3,11 +3,13 @@
 package logger
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
 
+	"github.com/Azure/azure-container-networking/aitelemetry"
 	cores "github.com/Azure/azure-container-networking/cns/logger/v2/cores"
 	"github.com/Azure/azure-container-networking/log"
 	"go.uber.org/zap"
@@ -35,7 +37,7 @@ func New(
 	cfg Config,
 	out Output,
 	telemetry *TelemetryConfig,
-	metadata []zap.Field,
+	metadata func() []zap.Field,
 ) (*zap.Logger, *Telemetry, func(), error) {
 	closer := compoundCloser{}
 	if cfg.Level == "" {
@@ -43,8 +45,16 @@ func New(
 	}
 	var sinks []zapcore.Core
 	switch out.Target {
-	case log.TargetStdout, log.TargetStdOutAndLogFile:
+	case log.TargetStdout:
 		sinks = append(sinks, cores.StreamCore(cfg.level, os.Stdout))
+	case log.TargetStdOutAndLogFile:
+		sinks = append(sinks, cores.StreamCore(cfg.level, os.Stdout))
+		fallthrough
+	case log.TargetLogfile:
+		if cfg.File == nil {
+			dir := cmp.Or(out.Directory, log.LogPath)
+			cfg.File = &cores.FileConfig{Filepath: filepath.Join(dir, "azure-cns.log"), MaxSize: 5, MaxBackups: 7}
+		}
 	case log.TargetStderr:
 		sinks = append(sinks, cores.StreamCore(cfg.level, os.Stderr))
 	case log.TargetSyslog:
@@ -54,17 +64,8 @@ func New(
 		}
 		sinks = append(sinks, core)
 		closer = append(closer, closeSyslog)
-	case log.TargetLogfile:
-		// The file core below handles both file targets.
 	default:
 		return nil, nil, closer.Close, fmt.Errorf("invalid log target %d", out.Target)
-	}
-	if cfg.File == nil && (out.Target == log.TargetLogfile || out.Target == log.TargetStdOutAndLogFile) {
-		dir := out.Directory
-		if dir == "" {
-			dir = log.LogPath
-		}
-		cfg.File = &cores.FileConfig{Filepath: filepath.Join(dir, "azure-cns.log"), MaxSize: 5, MaxBackups: 7}
 	}
 	if cfg.File != nil {
 		file := *cfg.File
@@ -87,15 +88,36 @@ func New(
 	if err != nil {
 		return nil, nil, closer.Close, err
 	}
-	closer = append(closer, platformCloser)
-	platform = platform.With(metadata)
-	sinks = append(sinks, platform)
+	// Only ETW and AI traces need IMDS. Share a single lookup between them.
+	hostFields := sync.OnceValue(func() []zap.Field {
+		if metadata == nil {
+			return nil
+		}
+		return metadata()
+	})
+	if platform != nil {
+		closer = append(closer, platformCloser)
+		platform = platform.With(hostFields())
+		sinks = append(sinks, platform)
+	}
 	var t *Telemetry
 	if telemetry != nil {
-		t = newTelemetry(*telemetry, platform, out.Fields)
-		if client := telemetry.Client; cfg.AppInsights != nil && client != nil && !telemetry.DisableTrace {
-			ai := cores.ApplicationInsightsCore(cfg.AppInsights, t.traceHandler(client.TrackLog), client.Flush)
-			sinks = append(sinks, ai.With(metadata))
+		var client aitelemetry.TelemetryHandle
+		if telemetry.Open != nil {
+			client, err = telemetry.Open()
+			if err != nil {
+				local := zap.New(zapcore.NewTee(sinks...)).With(out.Fields...)
+				local.Error("failed to initialize Application Insights", zap.Error(err))
+			}
+		}
+		t = newTelemetry(*telemetry, client, platform, out.Fields)
+		if client != nil {
+			timeout := telemetry.CloseTimeoutSeconds
+			closer = append(closer, func() { client.Close(timeout) })
+			if telemetry.Traces != nil {
+				ai := cores.ApplicationInsightsCore(telemetry.Traces, t.traceHandler(client.TrackLog), client.Flush).With(hostFields())
+				sinks = append(sinks, ai)
+			}
 		}
 	}
 	z := zap.New(zapcore.NewTee(sinks...), zap.AddCaller()).With(zap.Int("pid", os.Getpid())).With(out.Fields...)

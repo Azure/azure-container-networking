@@ -232,6 +232,7 @@ func NewHTTPRestService(config *common.ServiceConfig, wscli interfaceGetter, wsp
 		return nil, err
 	}
 
+	service.Logger = config.Logger
 	routingTable := &routes.RoutingTable{}
 	nc := &networkcontainers.NetworkContainers{}
 	dc, err := dockerclient.NewDefaultClient(wscli)

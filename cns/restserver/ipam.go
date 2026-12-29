@@ -1536,7 +1536,7 @@ func (service *HTTPRestService) updateEndpointUntransacted(endpointID string, re
 	// updating the InterfaceInfo map of endpoint states with the interfaceInfo map that is given by Stateless Azure CNI
 	for ifName, interfaceInfo := range req {
 		// updating the ipInfoMap
-		updateIPInfoMap(endpointInfo.IfnameToIPMap, interfaceInfo, ifName, endpointID)
+		updateIPInfoMap(service.log().Sugar(), endpointInfo.IfnameToIPMap, interfaceInfo, ifName, endpointID)
 	}
 	err = service.EndpointStateStore.Write(EndpointStoreKey, endpointState)
 	if err != nil {
@@ -1548,7 +1548,7 @@ func (service *HTTPRestService) updateEndpointUntransacted(endpointID string, re
 }
 
 // updateIPInfoMap updates the IfnameToIPMap of endpoint states with the interfaceInfo map that is given by Stateless Azure CNI
-func updateIPInfoMap(iPInfo map[string]*IPInfo, interfaceInfo *IPInfo, ifName, endpointID string) {
+func updateIPInfoMap(z *zap.SugaredLogger, iPInfo map[string]*IPInfo, interfaceInfo *IPInfo, ifName, endpointID string) {
 	// This codition will create a map for SecodaryNIC and also also creates MAP entry for InfraNic in case that the initial goalState is using empty InterfaceName
 	if _, keyExist := iPInfo[ifName]; !keyExist {
 		iPInfo[ifName] = &IPInfo{}
@@ -1558,31 +1558,31 @@ func updateIPInfoMap(iPInfo map[string]*IPInfo, interfaceInfo *IPInfo, ifName, e
 			delete(iPInfo, "")
 		}
 	}
-	zap.S().Infof("[updateEndpoint] Found existing endpoint state for infra container %s with  %s , [%+v]", endpointID, ifName, interfaceInfo)
+	z.Infof("[updateEndpoint] Found existing endpoint state for infra container %s with  %s , [%+v]", endpointID, ifName, interfaceInfo)
 	if interfaceInfo.HnsEndpointID != "" {
 		iPInfo[ifName].HnsEndpointID = interfaceInfo.HnsEndpointID
-		zap.S().Infof("[updateEndpoint] update the endpoint %s with HNSID  %s", endpointID, interfaceInfo.HnsEndpointID)
+		z.Infof("[updateEndpoint] update the endpoint %s with HNSID  %s", endpointID, interfaceInfo.HnsEndpointID)
 	}
 	if interfaceInfo.HnsNetworkID != "" {
 		iPInfo[ifName].HnsNetworkID = interfaceInfo.HnsNetworkID
-		zap.S().Infof("[updateEndpoint] update the endpoint %s with HnsNetworkID  %s", endpointID, interfaceInfo.HnsEndpointID)
+		z.Infof("[updateEndpoint] update the endpoint %s with HnsNetworkID  %s", endpointID, interfaceInfo.HnsEndpointID)
 	}
 	if interfaceInfo.HostVethName != "" {
 		iPInfo[ifName].HostVethName = interfaceInfo.HostVethName
-		zap.S().Infof("[updateEndpoint] update the endpoint %s with vethName  %s", endpointID, interfaceInfo.HostVethName)
+		z.Infof("[updateEndpoint] update the endpoint %s with vethName  %s", endpointID, interfaceInfo.HostVethName)
 	}
 	if interfaceInfo.NICType != "" {
 		iPInfo[ifName].NICType = interfaceInfo.NICType
-		zap.S().Infof("[updateEndpoint] update the endpoint %s with NICType  %s", endpointID, interfaceInfo.NICType)
+		z.Infof("[updateEndpoint] update the endpoint %s with NICType  %s", endpointID, interfaceInfo.NICType)
 	}
 	if interfaceInfo.MacAddress != "" {
 		iPInfo[ifName].MacAddress = interfaceInfo.MacAddress
-		zap.S().Infof("[updateEndpoint] update the endpoint %s with MacAddress  %s", endpointID, interfaceInfo.MacAddress)
+		z.Infof("[updateEndpoint] update the endpoint %s with MacAddress  %s", endpointID, interfaceInfo.MacAddress)
 	}
 
 	if interfaceInfo.NetworkContainerID != "" {
 		iPInfo[ifName].NetworkContainerID = interfaceInfo.NetworkContainerID
-		zap.S().Infof("[updateEndpoint] update the endpoint %s with NetworkContainerID  %s", endpointID, interfaceInfo.NetworkContainerID) //nolint
+		z.Infof("[updateEndpoint] update the endpoint %s with NetworkContainerID  %s", endpointID, interfaceInfo.NetworkContainerID) //nolint
 	}
 
 	if len(interfaceInfo.IPv4) > 0 {

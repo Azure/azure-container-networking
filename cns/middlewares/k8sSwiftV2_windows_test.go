@@ -332,7 +332,7 @@ func TestApplyDefaultDenyToInfraNIC(t *testing.T) {
 				{NICType: cns.InfraNIC, PodIPConfig: cns.IPSubnet{IPAddress: "10.0.0.5", PrefixLength: 24}},
 			},
 		}
-		applyDefaultDenyToInfraNIC(podInfo, resp)
+		(&K8sSWIFTv2Middleware{}).applyDefaultDenyToInfraNIC(podInfo, resp)
 
 		require.Len(t, resp.PodIPInfo[0].EndpointPolicies, 2)
 		normalized := normalizeKVPairs(t, resp.PodIPInfo[0].EndpointPolicies)
@@ -342,7 +342,7 @@ func TestApplyDefaultDenyToInfraNIC(t *testing.T) {
 
 	t.Run("empty response is a no-op", func(t *testing.T) {
 		resp := &cns.IPConfigsResponse{}
-		applyDefaultDenyToInfraNIC(podInfo, resp)
+		(&K8sSWIFTv2Middleware{}).applyDefaultDenyToInfraNIC(podInfo, resp)
 		require.Empty(t, resp.PodIPInfo)
 	})
 }

@@ -35,14 +35,14 @@ func (service *HTTPRestService) requestClaimResourceInfo(w http.ResponseWriter, 
 	ctx := r.Context()
 
 	if !service.swiftV2PrefixAllocationEnabled() {
-		respondJSON(w, http.StatusNotFound, cns.ClaimResourceInfoResponse{
+		service.respondJSON(w, http.StatusNotFound, cns.ClaimResourceInfoResponse{
 			Response: cns.Response{ReturnCode: types.UnsupportedAPI, Message: "requestClaimResourceInfo: SwiftV2 prefix allocation is not enabled"},
 		})
 		return
 	}
 
 	if r.Method != http.MethodPost {
-		respondJSON(w, http.StatusBadRequest, cns.ClaimResourceInfoResponse{
+		service.respondJSON(w, http.StatusBadRequest, cns.ClaimResourceInfoResponse{
 			Response: cns.Response{ReturnCode: types.UnsupportedVerb, Message: "requestClaimResourceInfo only supports POST"},
 		})
 		return
@@ -56,7 +56,7 @@ func (service *HTTPRestService) requestClaimResourceInfo(w http.ResponseWriter, 
 
 	mw, ok := service.IPConfigsHandlerMiddleware.(swiftV2NICMiddleware)
 	if !ok {
-		respondJSON(w, http.StatusServiceUnavailable, cns.ClaimResourceInfoResponse{
+		service.respondJSON(w, http.StatusServiceUnavailable, cns.ClaimResourceInfoResponse{
 			Response: cns.Response{ReturnCode: types.UnexpectedError, Message: "requestClaimResourceInfo: SWIFT v2 middleware is not configured"},
 		})
 		return
@@ -65,7 +65,7 @@ func (service *HTTPRestService) requestClaimResourceInfo(w http.ResponseWriter, 
 	// Resolve the DRA ResourceClaim to the pod that owns it via the pod's MTPNC.
 	podInfo, respCode, message := mw.GetPodInfoByClaimUID(ctx, req.ClaimUID)
 	if respCode != types.Success {
-		respondJSON(w, http.StatusBadRequest, cns.ClaimResourceInfoResponse{
+		service.respondJSON(w, http.StatusBadRequest, cns.ClaimResourceInfoResponse{
 			Response: cns.Response{ReturnCode: respCode, Message: message},
 		})
 		return
@@ -75,7 +75,7 @@ func (service *HTTPRestService) requestClaimResourceInfo(w http.ResponseWriter, 
 	podIPInfo, err := mw.GetSwiftV2IPConfigs(ctx, podInfo)
 	if err != nil {
 		l.Error("failed to get SWIFT v2 IP configs", zap.String("pod", podInfo.Name()), zap.String("namespace", podInfo.Namespace()), zap.Error(err))
-		respondJSON(w, http.StatusInternalServerError, cns.ClaimResourceInfoResponse{
+		service.respondJSON(w, http.StatusInternalServerError, cns.ClaimResourceInfoResponse{
 			Response: cns.Response{ReturnCode: types.FailedToAllocateIPConfig, Message: errors.Wrap(err, "failed to get SWIFT v2 IP configs").Error()},
 		})
 		return
@@ -85,13 +85,13 @@ func (service *HTTPRestService) requestClaimResourceInfo(w http.ResponseWriter, 
 	nicResources, err := service.podNICResources(ctx, l, mw, podInfo)
 	if err != nil {
 		l.Error("failed to get pod nic resources", zap.String("pod", podInfo.Name()), zap.String("namespace", podInfo.Namespace()), zap.Error(err))
-		respondJSON(w, http.StatusInternalServerError, cns.ClaimResourceInfoResponse{
+		service.respondJSON(w, http.StatusInternalServerError, cns.ClaimResourceInfoResponse{
 			Response: cns.Response{ReturnCode: types.UnexpectedError, Message: errors.Wrap(err, "failed to get pod nic resources").Error()},
 		})
 		return
 	}
 
-	respondJSON(w, http.StatusOK, cns.ClaimResourceInfoResponse{
+	service.respondJSON(w, http.StatusOK, cns.ClaimResourceInfoResponse{
 		Response:     cns.Response{ReturnCode: types.Success},
 		PodIPInfo:    podIPInfo,
 		NICResources: nicResources,
