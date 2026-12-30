@@ -34,6 +34,8 @@ parameters:
     default: false
 
 steps:
+  - template: install-go.steps.yaml
+
   - task: KubectlInstaller@0
     inputs:
       kubectlVersion: latest

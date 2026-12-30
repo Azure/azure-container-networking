@@ -10,6 +10,8 @@ parameters:
   logType: "scaleTest"
 
 steps:
+  - template: ../../templates/install-go.steps.yaml
+
   - task: AzureCLI@2
     displayName: "Pod Deployment"
     inputs:

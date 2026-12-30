@@ -1,0 +1,21 @@
+# Replaces the agent's Go with the version this branch pins in install-go.sh.
+# The agent image is shared by branches that pin different Go versions, so jobs
+# that run Go on the 1ES agents must not rely on the version it ships with.
+# Include this after checkout. It also leaves crane on PATH.
+steps:
+  - bash: |
+      set -e
+      # crane is built with the agent's Go, so it has to be installed first.
+      .pipelines/build/scripts/install-crane.sh
+      .pipelines/build/scripts/install-go.sh
+    displayName: "Install the pinned Go"
+    timeoutInMinutes: 10
+    retryCountOnTaskFailure: 3
+
+  # A separate step, because the PATH change only applies to later steps.
+  - bash: |
+      set -e
+      go version
+      sudo -E env "PATH=$PATH" go version
+    displayName: "Show Go version"
+    timeoutInMinutes: 5

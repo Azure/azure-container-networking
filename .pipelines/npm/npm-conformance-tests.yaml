@@ -172,6 +172,8 @@ extends:
           steps:
             - checkout: self
 
+            - template: /.pipelines/templates/install-go.steps.yaml@self
+
             - task: AzureCLI@2
               displayName: "Create resource group"
               inputs:
@@ -503,10 +505,10 @@ extends:
           jobs:
           - job: WindowsNPMLite
             displayName: Validate the prebuilt Windows NPM Lite image
-            # Step timeouts sum to 245 minutes, and 15 more cover steps that the 1ES template injects, so a
+            # Step timeouts sum to 250 minutes, and 15 more cover steps that the 1ES template injects, so a
             # step timeout fires first and always() cleanup keeps its full budget. The cancel timeout
             # covers the 40 minutes of always() steps with margin.
-            timeoutInMinutes: 260
+            timeoutInMinutes: 265
             cancelTimeoutInMinutes: 50
             pool:
               name: $(BUILD_POOL_NAME_DEFAULT)
@@ -525,9 +527,8 @@ extends:
                 inputs:
                   kubectlVersion: "1.34.11"
 
-              - bash: .pipelines/build/scripts/install-crane.sh
-                displayName: Install the existing registry inspection tool
-                timeoutInMinutes: 10
+              # Also installs crane, which the prepare step uses to inspect the candidate.
+              - template: /.pipelines/templates/install-go.steps.yaml@self
 
               - task: Bash@3
                 displayName: Verify the candidate and build the shared executor
@@ -573,11 +574,11 @@ extends:
 
           - job: WindowsNPMLiteUpstream
             displayName: Run upstream NetworkPolicy specs on Windows NPM Lite
-            # Step timeouts sum to 385 minutes. The other 25 cover steps that the 1ES template injects,
+            # Step timeouts sum to 390 minutes. The other 25 cover steps that the 1ES template injects,
             # including the untimed artifact scans and publication that run after owned cleanup, so a step
             # timeout fires first and always() cleanup keeps its full budget. The cancel timeout covers the
             # 40 minutes of always() cleanup with time left for publication.
-            timeoutInMinutes: 410
+            timeoutInMinutes: 415
             cancelTimeoutInMinutes: 60
             pool:
               name: $(BUILD_POOL_NAME_DEFAULT)
@@ -596,9 +597,8 @@ extends:
                 inputs:
                   kubectlVersion: "1.34.11"
 
-              - bash: .pipelines/build/scripts/install-crane.sh
-                displayName: Install the existing registry inspection tool
-                timeoutInMinutes: 10
+              # Also installs crane, which the prepare step uses to inspect the candidate.
+              - template: /.pipelines/templates/install-go.steps.yaml@self
 
               - task: Bash@3
                 displayName: Verify the candidate and build the shared executor

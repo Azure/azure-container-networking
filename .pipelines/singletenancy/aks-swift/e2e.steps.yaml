@@ -6,6 +6,8 @@ parameters:
   installFlag: "INSTALL_AZURE_VNET"
 
 steps:
+  - template: ../../templates/install-go.steps.yaml
+
   - bash: |
       go version
       go env
