@@ -11,7 +11,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-var errInvalidSet = errors.New("ipamtls: invalid managed credentials")
+var (
+	errInvalidSet           = errors.New("ipamtls: invalid managed credentials")
+	errUnsafeRuntime        = errors.New("missing boot ID or unsafe IPAM runtime directory")
+	errUnsafeCertDir        = errors.New("unsafe IPAM certificate directory")
+	errUnexpectedCredential = errors.New("unexpected IPAM credential")
+	errUnsafeCredential     = errors.New("unsafe IPAM credential")
+)
 
 // Prepare reads supplied credentials or reuses the managed set for this boot.
 // Only generation can create or replace a managed set.
@@ -50,27 +56,27 @@ func prepareBoot(parent, bootID, name string, generateCerts bool) (Credentials, 
 		return Credentials{}, fmt.Errorf("checking IPAM runtime directory: %w", err)
 	}
 	if bootID == "" || !info.IsDir() || info.Sys().(*syscall.Stat_t).Uid != 0 || info.Mode().Perm()&0o022 != 0 {
-		return Credentials{}, errors.New("missing boot ID or unsafe IPAM runtime directory")
+		return Credentials{}, errUnsafeRuntime
 	}
 	dir := filepath.Join(parent, "mtls")
 	files := bootFiles(dir, name)
 	// Serialize generation across overlapping CNS starts without creating a lock file.
 	if generateCerts {
-		root, err := os.Open(parent)
-		if err != nil {
-			return Credentials{}, fmt.Errorf("opening IPAM runtime directory: %w", err)
+		root, openErr := os.Open(parent)
+		if openErr != nil {
+			return Credentials{}, fmt.Errorf("opening IPAM runtime directory: %w", openErr)
 		}
 		defer root.Close()
-		if err := unix.Flock(int(root.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-			return Credentials{}, fmt.Errorf("locking IPAM runtime directory: %w", err)
+		if lockErr := unix.Flock(int(root.Fd()), unix.LOCK_EX|unix.LOCK_NB); lockErr != nil {
+			return Credentials{}, fmt.Errorf("locking IPAM runtime directory: %w", lockErr)
 		}
 	}
 	info, err = os.Lstat(dir)
 	switch {
 	case err == nil:
-		creds, err := loadManaged(dir, info, bootID, files)
-		if !generateCerts || !errors.Is(err, errInvalidSet) {
-			return creds, err
+		creds, loadErr := loadManaged(dir, info, bootID, files)
+		if !generateCerts || !errors.Is(loadErr, errInvalidSet) {
+			return creds, loadErr
 		}
 		return publish(parent, bootID, files, unix.RENAME_EXCHANGE)
 	case errors.Is(err, os.ErrNotExist) && generateCerts:
@@ -84,17 +90,17 @@ func prepareBoot(parent, bootID, name string, generateCerts bool) (Credentials, 
 // entries first so a missing file cannot hide unsafe permissions or an I/O error.
 func loadManaged(dir string, info os.FileInfo, bootID string, files Files) (Credentials, error) {
 	if info.Mode() != os.ModeDir|0o700 || info.Sys().(*syscall.Stat_t).Uid != 0 {
-		return Credentials{}, errors.New("unsafe IPAM certificate directory")
+		return Credentials{}, errUnsafeCertDir
 	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return Credentials{}, fmt.Errorf("reading IPAM certificate directory: %w", err)
+	entries, readDirErr := os.ReadDir(dir)
+	if readDirErr != nil {
+		return Credentials{}, fmt.Errorf("reading IPAM certificate directory: %w", readDirErr)
 	}
 	data := map[string][]byte{"ca.pem": nil, "client.pem": nil, "server.pem": nil, "boot-id": nil}
 	for _, entry := range entries {
 		file := entry.Name()
 		if _, ok := data[file]; !ok {
-			return Credentials{}, fmt.Errorf("unexpected IPAM credential %q", file)
+			return Credentials{}, fmt.Errorf("%w %q", errUnexpectedCredential, file)
 		}
 		info, err := entry.Info()
 		if err != nil {
@@ -102,7 +108,7 @@ func loadManaged(dir string, info os.FileInfo, bootID string, files Files) (Cred
 		}
 		stat := info.Sys().(*syscall.Stat_t)
 		if info.Mode() != 0o600 || stat.Uid != 0 || stat.Nlink != 1 {
-			return Credentials{}, fmt.Errorf("unsafe IPAM credential %s", file)
+			return Credentials{}, fmt.Errorf("%w %s", errUnsafeCredential, file)
 		}
 		data[file], err = os.ReadFile(filepath.Join(dir, file))
 		if err != nil {
@@ -139,8 +145,8 @@ func publish(parent, bootID string, paths Files, flags uint) (Credentials, error
 	// After an exchange, stage holds the previous set.
 	defer os.RemoveAll(stage)
 	for file, data := range files {
-		if err := os.WriteFile(filepath.Join(stage, file), data, 0o600); err != nil {
-			return Credentials{}, fmt.Errorf("writing IPAM credential %s: %w", file, err)
+		if writeErr := os.WriteFile(filepath.Join(stage, file), data, 0o600); writeErr != nil {
+			return Credentials{}, fmt.Errorf("writing IPAM credential %s: %w", file, writeErr)
 		}
 	}
 	info, err := os.Lstat(stage)

@@ -56,8 +56,8 @@ func TestBootCredentials(t *testing.T) {
 	require.NoError(t, err)
 	dir := filepath.Join(parent, "mtls")
 	for _, file := range []string{"", "ca.pem", "client.pem", "server.pem", "boot-id"} {
-		info, err := os.Lstat(filepath.Join(dir, file))
-		require.NoError(t, err)
+		info, statErr := os.Lstat(filepath.Join(dir, file))
+		require.NoError(t, statErr)
 		if file == "" {
 			assert.Equal(t, os.ModeDir|0o700, info.Mode())
 		} else {
@@ -67,8 +67,8 @@ func TestBootCredentials(t *testing.T) {
 	_, err = prepare("second", false)
 	require.Error(t, err)
 	for _, generate := range []bool{false, true} {
-		restart, err := prepare("first", generate)
-		require.NoError(t, err)
+		restart, restartErr := prepare("first", generate)
+		require.NoError(t, restartErr)
 		assert.Equal(t, first.Server.Certificates[0].Certificate, restart.Server.Certificates[0].Certificate)
 	}
 	next, err := prepare("second", true)
@@ -176,7 +176,7 @@ func TestBootCredentialsRejectUnsafeRepair(t *testing.T) {
 			require.NoError(t, tc.change(dir))
 			_, err = prepareBoot(parent, "new boot", defaultServerName, true)
 			require.Error(t, err)
-			assert.NotErrorIs(t, err, errInvalidSet)
+			require.NotErrorIs(t, err, errInvalidSet)
 			assert.NoFileExists(t, original.Client.ClientCertPath)
 		})
 	}
