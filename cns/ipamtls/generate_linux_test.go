@@ -23,8 +23,8 @@ func TestGeneratedCertificates(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, file), data, 0o400))
 		block, rest := pem.Decode(data)
 		require.NotNil(t, block)
-		cert, err := x509.ParseCertificate(block.Bytes)
-		require.NoError(t, err)
+		cert, parseErr := x509.ParseCertificate(block.Bytes)
+		require.NoError(t, parseErr)
 		assert.Equal(t, "9999-12-31T23:59:59Z", cert.NotAfter.Format(time.RFC3339))
 		if file == "ca.pem" {
 			assert.Empty(t, rest)
@@ -51,9 +51,9 @@ func TestGeneratedCertificates(t *testing.T) {
 	// The key check runs after TLS verifies the certificate chain.
 	verify := creds.Server.VerifyConnection
 	require.NotNil(t, verify)
-	assert.NoError(t, verify(tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{{client}}}))
-	assert.Error(t, verify(tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{{server}}}))
-	assert.Error(t, verify(tls.ConnectionState{}))
+	require.NoError(t, verify(tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{{client}}}))
+	require.Error(t, verify(tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{{server}}}))
+	require.Error(t, verify(tls.ConnectionState{}))
 
 	wrongName := files
 	wrongName.ServerName = "another.test"

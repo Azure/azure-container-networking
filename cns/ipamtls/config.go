@@ -41,9 +41,19 @@ type Credentials struct {
 
 var ErrInvalidConfig = errors.New("ipamtls: invalid configuration")
 
+var (
+	errRelativeClientPaths    = errors.New("IPAM client and CA paths must be absolute")
+	errInvalidCAPEM           = errors.New("IPAM CA file contains no valid PEM certificates")
+	errRelativeServerPath     = errors.New("IPAM server certificate path must be absolute")
+	errSharedEndpointKey      = errors.New("IPAM server and client must use different keys")
+	errUnexpectedClientKey    = errors.New("unexpected IPAM client key")
+	errInvalidCertificateRole = errors.New("invalid IPAM certificate role")
+	errMissingSeparateCA      = errors.New("IPAM certificate must chain to a separate CA")
+)
+
 func (c ClientConfig) Validate() error {
 	if !filepath.IsAbs(c.ClientCertPath) || !filepath.IsAbs(c.CAFilePath) {
-		return errors.New("IPAM client and CA paths must be absolute")
+		return errRelativeClientPaths
 	}
 	return validateName(c.ServerName)
 }
@@ -73,7 +83,7 @@ func (c ClientConfig) TLSConfig() (*tls.Config, error) {
 func (c ClientConfig) parse(ca, data []byte) (*tls.Config, error) {
 	roots := x509.NewCertPool()
 	if !roots.AppendCertsFromPEM(ca) {
-		return nil, errors.New("IPAM CA file contains no valid PEM certificates")
+		return nil, errInvalidCAPEM
 	}
 	client, err := parseEndpoint(data, roots, x509.ExtKeyUsageClientAuth, "")
 	if err != nil {
@@ -96,7 +106,7 @@ func (f Files) load() (Credentials, error) {
 		f.ServerName = defaultServerName
 	}
 	if !filepath.IsAbs(f.TLSCertificatePath) {
-		return Credentials{}, errors.New("IPAM server certificate path must be absolute")
+		return Credentials{}, errRelativeServerPath
 	}
 	client, err := f.clientConfig().TLSConfig()
 	if err != nil {
@@ -116,7 +126,7 @@ func (f Files) credentials(client *tls.Config, data []byte) (Credentials, error)
 	}
 	clientKey := client.Certificates[0].Leaf.RawSubjectPublicKeyInfo
 	if bytes.Equal(clientKey, server.Leaf.RawSubjectPublicKeyInfo) {
-		return Credentials{}, errors.New("IPAM server and client must use different keys")
+		return Credentials{}, errSharedEndpointKey
 	}
 	c := f.clientConfig()
 	return Credentials{Client: &c, ClientTLS: client, Server: &tls.Config{
@@ -127,7 +137,7 @@ func (f Files) credentials(client *tls.Config, data []byte) (Credentials, error)
 		VerifyConnection: func(state tls.ConnectionState) error {
 			// An external CA can also sign certificates for other clients.
 			if len(state.VerifiedChains) == 0 || !bytes.Equal(state.VerifiedChains[0][0].RawSubjectPublicKeyInfo, clientKey) {
-				return errors.New("unexpected IPAM client key")
+				return errUnexpectedClientKey
 			}
 			return nil
 		},
@@ -148,13 +158,13 @@ func parseEndpoint(data []byte, roots *x509.CertPool, usage x509.ExtKeyUsage, na
 	leaf := pair.Leaf
 	if leaf.IsCA || !slices.Equal(leaf.ExtKeyUsage, []x509.ExtKeyUsage{usage}) ||
 		(leaf.KeyUsage != 0 && leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0) {
-		return tls.Certificate{}, errors.New("invalid IPAM certificate role")
+		return tls.Certificate{}, errInvalidCertificateRole
 	}
 	intermediates := x509.NewCertPool()
 	for _, der := range pair.Certificate[1:] {
-		cert, err := x509.ParseCertificate(der)
-		if err != nil {
-			return tls.Certificate{}, fmt.Errorf("parsing intermediate certificate: %w", err)
+		cert, parseErr := x509.ParseCertificate(der)
+		if parseErr != nil {
+			return tls.Certificate{}, fmt.Errorf("parsing intermediate certificate: %w", parseErr)
 		}
 		intermediates.AddCert(cert)
 	}
@@ -165,7 +175,7 @@ func parseEndpoint(data []byte, roots *x509.CertPool, usage x509.ExtKeyUsage, na
 		return tls.Certificate{}, fmt.Errorf("verifying IPAM certificate: %w", err)
 	}
 	if len(chains[0]) < 2 {
-		return tls.Certificate{}, errors.New("IPAM certificate must chain to a separate CA")
+		return tls.Certificate{}, errMissingSeparateCA
 	}
 	return pair, nil
 }
