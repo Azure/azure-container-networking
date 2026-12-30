@@ -32,6 +32,13 @@ Noop implementations to make the compiler happy indicate that the OS abstraction
 4. **OS-specific behavior must not leak upward** — the common code should not know or care which OS it runs on. No scenario names, no OS flags, no conditional stubs.
 5. **Platform defaults live in `config_<os>.go`** — don't hardcode paths or values that differ by OS in common code.
 
+## Choose by capability
+
+Use OS-specific files for build-time differences. If support varies on the same OS, [check the capability itself](https://github.com/Azure/azure-container-networking/pull/1985#pullrequestreview-1481975380).
+For example, check which resolver is available rather than guessing from the Ubuntu version.
+Pass the selected resolver to the consumer. If availability can change, let the resolver handle that change.
+See [composability](../acn-go-design-boundaries/SKILL.md#composability).
+
 ## The Wrong Way: Noop Stubs
 
 ```go

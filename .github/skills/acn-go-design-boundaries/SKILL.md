@@ -1,6 +1,6 @@
 ---
 name: acn-go-design-boundaries
-description: "Go code design boundaries — behavioral configuration vs scenario coupling, side effects in functions, function parameter minimality, abstraction timing, control-loop hysteresis, validator purity, and preflight-before-mutation. Use when designing config-driven behavior, reviewing functions that accept whole structs when they need one field, refactoring code that branches on scenario names deep in the stack, stabilizing reconcile loops that request/release on every pass, separating validation from mutation, or evaluating whether a helper function or constructor adds value. Trigger on scenario names (Swift, MTPNC, overlay) appearing in low-level functions, validators that patch inputs while checking them, batch mutations that can partially apply before failing, functions mutating passed references instead of returning values, flapping threshold decisions in reconcile loops, or unnecessary abstractions."
+description: "Go design boundaries and composability. Use when deciding where configuration selects behavior, when to perform work, or how to keep scenario checks out of consumers. Also covers minimal parameters, side effects, abstraction timing, control-loop hysteresis, validator purity, and validation before batch mutations."
 user-invocable: true
 license: MIT
 compatibility: Designed for Claude Code or similar AI coding agents, and for projects using Golang.
@@ -14,61 +14,47 @@ allowed-tools: Read Edit Write Glob Grep Bash(go:*) Bash(golangci-lint:*) Bash(g
 
 **Modes:**
 
-- **Write mode** — designing new functionality. Push scenario knowledge to the caller, pass behavioral parameters, keep validators/read-model helpers pure, preflight batches before mutation, and keep reconcile policies stable.
-- **Review mode** — reviewing code for boundary violations. Flag scenario names in low-level code, validators that mutate passed references, batch mutations that can partially apply, over-broad parameters, flapping reconcile decisions, and premature abstraction.
+- **Write mode:** Compose dependencies where the inputs become available. Keep validators pure, check batches before mutation, and keep reconcile policies stable.
+- **Review mode:** Look for repeated configuration decisions, premature I/O, input mutation, partially applied batches, unstable reconcile loops, and unnecessary abstractions.
 
 > **Complements** `samber/cc-skills-golang@golang-design-patterns` (which covers constructor and options patterns) with stronger opinions on parameter minimality and scenario decoupling.
 
 # Go Design Boundaries
 
-## Configure Behavior, Not Scenarios
+## Composability
 
-Low-level functions must not know which product scenario called them. The scenario is the caller's concern. The callee only needs to know **what behavior is desired**.
+### Compose behavior at the boundary
 
-```go
-// ❌ BAD — scenario name leaks deep into the stack
-func createNCRequestFromStaticNCHelper(config *CNSConfig, nc NetworkContainer) Request {
-    if config.ChannelMode == "SwiftV2" {
-        // process primary prefix IP
-    }
-}
-// Problems:
-// 1. Not reusable if a new scenario wants the same behavior
-// 2. Requires threading a whole scenario name through the stack
-// 3. Low-level code depends on high-level config types
+Let configuration choose the dependencies. Let business logic use them.
+A component needs to know what its dependencies do, not why the caller chose them.
 
-// ✅ GOOD — behavioral parameter
-func createNCRequestFromStaticNCHelper(processPrimaryIP bool, nc NetworkContainer) Request {
-    if processPrimaryIP {
-        // process primary prefix IP
-    }
-}
-// The caller already knows the scenario and passes the bool
-// Any future scenario that needs this behavior works without code changes here
-```
+Make each decision once, at the earliest point where all its inputs are known.
+For process settings, that is usually startup. For a CNI command, it can be when the plugin decodes stdin.
+If several consumers share a decision, give them the same result.
 
-This seems minor but is actually a **huge architectural tenet**. As implemented with scenario names, the behavior is not reusable — you have to thread a new scenario name all the way down for every new feature. With a behavioral parameter, the caller just passes the bool.
+Branch on request data, observed state, and operation results.
+Do not make business logic select implementations by deployment mode, feature flag, or transport name.
+Moving the same check into a helper does not remove the dependency.
 
-### Applied: Config-Driven Behavior
+For example, CNI can select a [transport](https://github.com/Azure/azure-container-networking/pull/4905) after it reads stdin.
+The transport can wait until the socket connects to read certificates.
+Similarly, the [IPAM monitor](https://github.com/Azure/azure-container-networking/pull/2043) can receive a cached client before the manager starts.
+It must wait for the first `NodeNetworkConfig` before using that client.
 
-```go
-// ❌ BAD — function needs the whole CNS config to check one thing
-func setupHealthCheck(config *configuration.CNSConfig) error {
-    if config.ChannelMode == "CRD" {
-        // enable NNC health check
-    }
-}
+| If the choice depends on... | Decide here | Leave this work to the consumer |
+| --- | --- | --- |
+| The configured [conflist scenario](https://github.com/Azure/azure-container-networking/pull/1702#discussion_r1026765275) | Select the generator at startup. | Generate the file when the network is ready. |
+| The [states requested by a caller](https://github.com/Azure/azure-container-networking/pull/978) | Select predicates when decoding the request. | Apply them to current IP records. |
+| A [container's assignment mode](https://github.com/Azure/azure-container-networking/pull/1325) | Read it from each observed container. | Reconcile the current state, not a startup snapshot. |
 
-// ✅ GOOD — pass the behavioral decision
-func setupHealthCheck(enableNNCCheck bool) error {
-    if enableNNCCheck {
-        // enable NNC health check
-    }
-}
-// The caller (main/init) makes the scenario→behavior mapping
-```
+### Review and test the boundary
 
-Initialize behavior in `main` based on scenario config. From that point on, nothing downstream knows the scenario name.
+Consider a new deployment with the same business rules. Expect changes to dependency construction or implementation.
+If an operation must change, identify which business rule changed.
+If none changed, move the decision to the caller.
+
+Test configuration choices where the code makes them. Test business rules with supplied dependencies.
+Check that disabled paths acquire no resources and that retries read fresh state.
 
 ## Side Effects Are Bad
 
@@ -237,11 +223,8 @@ func ReconcileIPAMState(nnc *v1alpha.NodeNetworkConfig) {
 // 2. In normal scenarios, nil NNC is a fatal error we should catch
 // 3. Accidentally passing nil gives wrong behavior instead of an error
 
-// ✅ GOOD — validate inputs immediately, use explicit flags for behavior
-func ReconcileIPAMState(nnc *v1alpha.NodeNetworkConfig, skipReconcile bool) error {
-    if skipReconcile {
-        return nil
-    }
+// Register the reconciler only when needed. Reject missing input at runtime.
+func ReconcileIPAMState(nnc *v1alpha.NodeNetworkConfig) error {
     if nnc == nil {
         // this is now clearly an error, not a feature
         return fmt.Errorf("nnc must not be nil")
@@ -255,7 +238,8 @@ Passing a nil ref is not a sustainable strategy for configuring behavior. It's h
 
 ## The Decorator/Middleware Pattern
 
-When behavior varies by scenario, compose it at initialization instead of branching deep in the stack:
+Compose the [cleanup operation](https://github.com/Azure/azure-container-networking/pull/2967#discussion_r1765905858) before starting the watcher.
+Retry the watch without choosing the release client again.
 
 ```go
 // ❌ BAD — scenario branching deep in the stack
@@ -266,14 +250,13 @@ func (w *Watcher) ReleaseIPs(ctx context.Context, req IPConfigsRequest) error {
     return w.client.ReleaseIPs(ctx, req)
 }
 
-// ✅ GOOD — compose behavior at initialization
-// In main:
-var releaseIPs ReleaseIPsFunc = cnsClient.ReleaseIPs
-if isStatelessCNIWindows(config) {
-    releaseIPs = withHNSCleanup(cnsClient) // decorator wraps the base
+// Choose once before the retry loop.
+var releaseIPs fsnotify.ReleaseIPsClient = client
+if needsEndpointCleanup {
+    releaseIPs = endpointmanager.WithPlatformReleaseIPsManager(client)
 }
-watcher := fsnotify.NewWatcher(releaseIPs)
-// Watcher has no knowledge of scenarios — zero changes to the fsnotify package
+// Each attempt creates a fresh watcher with the same dependency.
+watcher, err := fsnotify.New(releaseIPs, path, z)
 ```
 
 ## Hysteresis Beats Thrash
@@ -422,13 +405,13 @@ Before adding a parameter, helper, or branch:
 
 | Question | If yes... |
 | --- | --- |
-| Does this function need to know the scenario name? | Pass a behavioral bool/enum instead |
+| Does this function use a scenario to choose an operation? | Select the operation during construction and pass it in |
 | Does this function mutate a passed reference? | Return a value instead |
 | Is this validator mutating or defaulting while it checks? | Return `bool`/result/`error`; keep mutation in a separate step |
 | Can this batch mutation fail halfway through? | Preflight the whole batch first, then mutate |
 | Does this helper save code? | If not, inline it |
 | Does this constructor do anything? | If only `&Type{}`, delete it |
-| Is nil used to mean "skip"? | Use an explicit flag |
+| Is nil used to mean "skip"? | Omit the optional step during construction |
 | Does this low-level package import high-level config? | Pass only the needed values |
 | Can this reconcile decision flap around a threshold? | Add enter/exit thresholds or sticky/in-flight state |
 
@@ -436,14 +419,14 @@ Before adding a parameter, helper, or branch:
 
 | Mistake | Fix |
 | --- | --- |
-| `if config.ChannelMode == "SwiftV2"` in helper | Pass `processPrimaryIP bool` |
+| `if config.ChannelMode == "SwiftV2"` in a helper | Select the IP processing function when constructing the caller |
 | Mutating `*PodIpInfo` in-place via helper | Return `[]policy.Policy`, let caller assign |
 | `validateReleaseRequest(req *IPConfigsRequest)` fills in NC IDs or IPs while checking | Return `error`/result only; do defaulting or building separately |
 | `for _, ip := range ips { validateReleaseIP(ip); ReleaseIPs([]string{ip}) }` | Validate/build the full release plan first, then mutate |
 | `NewClient()` that just does `return &Client{}` | Use `&Client{}` directly |
 | Helper function larger than the inline code | Inline it |
-| `if nnc == nil { /* different behavior */ }` | Validate nil as error, use explicit flags |
-| `cnsConfig.ManageEndpointState && runtime.GOOS == "windows"` deep in stack | Resolve in main, pass result |
+| `if nnc == nil { /* different behavior */ }` | Reject missing input. Register only the required operations. |
+| A watcher checks the platform and endpoint settings on each retry | Supply the configured release client when constructing the watcher |
 | `if freeIPs < targetFree { RequestIPs } else if freeIPs > targetFree { ReleaseIPs }` every reconcile | Use low/high watermarks and in-flight tracking |
 | Creating a whole wrapper package for one function | Inline or use anonymous func |
 

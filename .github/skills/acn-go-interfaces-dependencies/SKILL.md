@@ -1,6 +1,6 @@
 ---
 name: acn-go-interfaces-dependencies
-description: "Go interface design, dependency direction, and package coupling patterns. Use when defining interfaces, choosing where to place them, designing constructors, injecting dependencies, or reviewing import graphs. Trigger on exported interfaces in provider packages, interfaces matching a single type, backwards imports (server importing client), or functions accepting entire config structs when they need one field. Supersedes generic Go interface guidance with stronger opinions on consumer-side interfaces and coupling."
+description: "Go interface design, composability, and dependency direction. Use when designing constructors, injecting behavior, defining consumer interfaces, or reviewing package coupling. Look for unnecessary dependencies, repeated configuration checks, and interfaces that mirror a provider."
 user-invocable: true
 license: MIT
 compatibility: Designed for Claude Code or similar AI coding agents, and for projects using Golang.
@@ -31,7 +31,7 @@ Interfaces in Go are defined by the consumer, not the provider, to describe the 
 1. **Interfaces belong to consumers** — define the interface where you _use_ it, not where you implement it. The consumer controls the contract.
 2. **Don't predefine interfaces matching a type** — if your interface simply mirrors a concrete type's method set, delete the interface and use the concrete type until a second consumer appears.
 3. **Accept interfaces, return structs** — always. Never return an interface from a constructor.
-4. **Pass the minimum needed information** — if a function needs one boolean from a config, pass the boolean, not the config struct. Don't let low-level code depend on high-level config types.
+4. **Compose dependencies**: pass the selected behavior, not the setting that selected it. Pass data directly when the operation uses it as data.
 5. **No backwards imports** — servers don't import clients. CNS doesn't import CNI. Higher-level code imports lower-level code, never the reverse.
 
 ## Consumer-Defined Interfaces
@@ -58,25 +58,31 @@ It usually doesn't make sense to have a public interface in a separate package. 
 
 Reference: [Preemptive Interface Anti-Pattern in Go](https://medium.com/@cep21/preemptive-interface-anti-pattern-in-go-54c18ac0668a)
 
-## Pass Minimum Information
+## Composability
+
+First ask whether the [consumer needs the dependency](https://github.com/Azure/azure-container-networking/pull/2621#issuecomment-1977152685).
+Build from the smallest pieces up. Configure each dependency before passing it to the next component.
+Pass only the values and operations the consumer needs. A component can own [local settings](https://github.com/Azure/azure-container-networking/pull/2745#discussion_r1619353359) without importing the application's configuration.
+
+If the caller supplies a dependency, use it on every path, including retries.
+Never construct a default just to replace it. Test with a supplied dependency that records calls so an unexpected default cannot go unnoticed.
+
+- For one operation, pass a function or method value. For related operations, use a concrete type or a small consumer interface.
+- For an optional step, wrap the existing operation or omit the step. If the API requires a 404, [omit the route](https://github.com/Azure/azure-container-networking/pull/2102#discussion_r1286502080).
+- For multiple outputs, combine the selected destinations once. Without file output, [do not construct a file rotator](https://github.com/Azure/azure-container-networking/pull/1523#issuecomment-1219988560).
 
 ```go
-// ❌ BAD — function depends on entire CNS config
-func createNCRequest(cnsConfig *configuration.CNSConfig, nc NetworkContainer) Request {
-    if cnsConfig.ChannelMode == "swift_v2" {  // leaks scenario knowledge
-        // ...
-    }
+// Select the operation once. Do not pass useUnix to the request handler.
+dial := dialTCP
+if useUnix {
+    dial = dialUnix
 }
-
-// ✅ GOOD — pass only what the function needs
-func createNCRequest(processPrimaryIP bool, nc NetworkContainer) Request {
-    if processPrimaryIP {
-        // ...
-    }
-}
+transport.DialContext = dial
 ```
 
-The caller already knows the scenario. The callee only needs to know the behavior. This makes the function reusable for any future scenario that wants the same behavior — without threading a new scenario name all the way down.
+The transport calls `dial` when it needs a connection. A closure that checks `useUnix` on every dial still repeats the decision.
+Pass a timeout as data. If only one implementation remains, use it directly.
+See [Go design boundaries](../acn-go-design-boundaries/SKILL.md#composability) for examples and review criteria.
 
 ## Simplify Handler Surfaces
 
@@ -275,7 +281,7 @@ The adapter can be deleted later when consuming code migrates to the v2 design d
 | Exported interface in provider package | Move to consumer, make private |
 | Interface matching single concrete type | Delete interface, use concrete type |
 | Returning interface from constructor | Return concrete type |
-| Passing `*CNSConfig` to low-level function | Pass the specific bool/string needed |
+| Passing `*CNSConfig` to select an implementation in a consumer | Pass the selected dependency |
 | Server importing client package | Extract shared types to common package |
 | Global `HTTPClient` interface | Each consumer defines its own `httpDoer` |
 | Constructor for zero-value struct | Use `&Type{}` directly |
