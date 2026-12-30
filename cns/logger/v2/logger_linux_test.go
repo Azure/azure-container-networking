@@ -13,11 +13,13 @@ import (
 	"go.uber.org/zap"
 )
 
+var errClientUnavailable = errors.New("client unavailable")
+
 func TestFailedClientKeepsLocalLogsOnly(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	options := &TelemetryConfig{
-		Open:   func() (ai.TelemetryHandle, error) { return nil, errors.New("client unavailable") },
+		Open:   func() (ai.TelemetryHandle, error) { return nil, errClientUnavailable },
 		Traces: &cores.AppInsightsConfig{}, Metrics: true, Events: true,
 	}
 	z, telemetry, closeLogger, err := New(Config{}, Output{Target: log.TargetLogfile, Directory: dir}, options, func() []zap.Field {
@@ -32,6 +34,6 @@ func TestFailedClientKeepsLocalLogsOnly(t *testing.T) {
 	closeLogger()
 	data, err := os.ReadFile(filepath.Join(dir, "azure-cns.log"))
 	require.NoError(t, err)
-	require.Contains(t, string(data), "client unavailable")
+	require.Contains(t, string(data), errClientUnavailable.Error())
 	require.Contains(t, string(data), "local log")
 }

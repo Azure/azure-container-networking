@@ -4,6 +4,7 @@ package logger
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +16,8 @@ import (
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
+
+var errInvalidTarget = errors.New("invalid log target")
 
 type compoundCloser []func()
 
@@ -65,7 +68,7 @@ func New(
 		sinks = append(sinks, core)
 		closer = append(closer, closeSyslog)
 	default:
-		return nil, nil, closer.Close, fmt.Errorf("invalid log target %d", out.Target)
+		return nil, nil, closer.Close, fmt.Errorf("%w %d", errInvalidTarget, out.Target)
 	}
 	if cfg.File != nil {
 		file := *cfg.File

@@ -7,8 +7,10 @@ import (
 	"go.uber.org/zap/zapcore"
 )
 
+var errSyslogUnavailable = errors.New("syslog is unavailable on Windows")
+
 func syslogCore(zapcore.Level) (zapcore.Core, func(), error) {
-	return nil, nil, errors.New("syslog is unavailable on Windows")
+	return nil, nil, errSyslogUnavailable
 }
 
 // On Windows, platformCore returns a zapcore.Core that sends logs to ETW.

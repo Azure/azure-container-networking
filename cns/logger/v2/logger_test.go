@@ -15,6 +15,10 @@ import (
 	"go.uber.org/zap/zaptest/observer"
 )
 
+func eventProperties() map[string]string {
+	return map[string]string{"network": "test"}
+}
+
 type recorder struct {
 	traces         []ai.Report
 	events         []ai.Event
@@ -59,7 +63,7 @@ func TestTelemetryContext(t *testing.T) {
 	child := z.With(zap.String("module", "ipam"))
 	telemetry.SetAPIServer("server")
 	child.Debug("local only")
-	event := ai.Event{EventName: "snapshot", ResourceID: "nc", Properties: map[string]string{"network": "test"}}
+	event := ai.Event{EventName: "snapshot", ResourceID: "nc", Properties: eventProperties()}
 	for i, partition := range []string{"first", "second", ""} {
 		telemetry.SetNode("ServiceFabric", "node", partition)
 		child.Warn("retry", zap.Int("attempt", i))
@@ -86,7 +90,7 @@ func TestTelemetryContext(t *testing.T) {
 		}
 	}
 	require.Equal(t, "first", r.events[0].Properties["DncPartitionKey"])
-	require.Equal(t, map[string]string{"network": "test"}, event.Properties)
+	require.Equal(t, eventProperties(), event.Properties)
 	closeLogger()
 	closeLogger()
 	require.Equal(t, 1, r.flushes)
@@ -144,7 +148,7 @@ func TestTelemetryFilters(t *testing.T) {
 func TestPlatformEventsWithoutClient(t *testing.T) {
 	t.Parallel()
 	core, logs := observer.New(zap.InfoLevel)
-	event := ai.Event{EventName: "snapshot", ResourceID: "nc", Properties: map[string]string{"network": "test"}}
+	event := ai.Event{EventName: "snapshot", ResourceID: "nc", Properties: eventProperties()}
 	telemetry := newTelemetry(TelemetryConfig{Events: true}, nil, core, []zap.Field{zap.String("node", "host")})
 	telemetry.SetNode("ServiceFabric", "node", "")
 	telemetry.TrackEvent(event)
@@ -159,7 +163,7 @@ func TestPlatformEventsWithoutClient(t *testing.T) {
 	require.Equal(t, "host", entry.ContextMap()["node"])
 	require.Equal(t, "snapshot", entry.Message)
 	require.Equal(t, "nc", entry.ContextMap()["resource_id"])
-	require.Equal(t, map[string]string{"network": "test"}, entry.ContextMap()["properties"])
+	require.Equal(t, eventProperties(), entry.ContextMap()["properties"])
 }
 
 type countingEventCore struct {

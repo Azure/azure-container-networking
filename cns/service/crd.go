@@ -371,7 +371,7 @@ func InitializeCRDState(ctx context.Context, z *zap.Logger, httpRestService *res
 		started, err := nncReconciler.Started(nncReadyCtx)
 		cancel()
 		if ctx.Err() != nil {
-			return context.Cause(ctx)
+			return errors.Wrap(context.Cause(ctx), "waiting for the NNC reconciler")
 		}
 		if !started {
 			z.Sugar().Errorf("NNC reconciler has not started, does the NNC exist? err: %v", err)

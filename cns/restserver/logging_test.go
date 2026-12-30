@@ -76,7 +76,6 @@ func TestIPAMTraces(t *testing.T) {
 	response := client.reports[2]
 	require.Equal(t, resp.Response.ReturnCode.String(), response.CustomDimensions["code"])
 	require.True(t, strings.HasSuffix(response.CustomDimensions["response"], " [truncated]"))
-	responseJSON, err := json.Marshal(resp)
-	require.NoError(t, err)
-	require.Equal(t, "response response="+string(responseJSON), response.Message)
+	wantJSON := `{"podIPInfo":null,"response":{"ReturnCode":0,"Message":"` + resp.Response.Message + `"},"podConfigurations":{}}`
+	require.Equal(t, "response response="+wantJSON, response.Message)
 }

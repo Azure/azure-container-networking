@@ -15,13 +15,14 @@ import (
 )
 
 func TestTelemetryConfig(t *testing.T) {
+	const loggerKey = "logger"
 	for _, tc := range []struct {
 		name, connection, key, loggerKey, want string
 	}{
 		{"connection", "conn", "", "", "connection:conn"},
-		{"connection before keys", "conn", "configured", "logger", "connection:conn"},
-		{"configured key", "", "configured", "logger", "key:configured"},
-		{"logger key", "", "", "logger", "key:logger"},
+		{"connection before keys", "conn", "configured", loggerKey, "connection:conn"},
+		{"configured key", "", "configured", loggerKey, "key:configured"},
+		{"logger key", "", "", loggerKey, "key:logger"},
 		{"build key", "", "", "", "key:" + logger.DefaultIKey()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

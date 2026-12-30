@@ -6,7 +6,7 @@ import (
 )
 
 func (service *HTTPRestService) log() *zap.Logger {
-	return service.Service.Log()
+	return service.Log()
 }
 
 func (service *HTTPRestService) logRequest(operation string, request any, err error) {

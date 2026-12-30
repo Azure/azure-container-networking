@@ -52,23 +52,23 @@ type multiTenantCrdReconciler struct {
 
 // Reconcile is called on multi-tenant CRD status changes.
 func (r *multiTenantCrdReconciler) Reconcile(ctx context.Context, request reconcile.Request) (reconcile.Result, error) {
-	zap.S().Infof("Reconcling MultiTenantNetworkContainer %v", request.NamespacedName.String())
+	zap.S().Infof("Reconcling MultiTenantNetworkContainer %v", request.String())
 
 	var nc ncapi.MultiTenantNetworkContainer
 	if err := r.KubeClient.Get(ctx, request.NamespacedName, &nc); err != nil {
 		if apierrors.IsNotFound(err) {
-			zap.S().Infof("MultiTenantNetworkContainer %s not found, skip reconciling", request.NamespacedName.String())
+			zap.S().Infof("MultiTenantNetworkContainer %s not found, skip reconciling", request.String())
 			return ctrl.Result{}, nil
 		}
 
-		zap.S().Errorf("Failed to fetch network container %s: %v", request.NamespacedName.String(), err)
+		zap.S().Errorf("Failed to fetch network container %s: %v", request.String(), err)
 		return ctrl.Result{}, err
 	}
 
 	if !nc.ObjectMeta.DeletionTimestamp.IsZero() {
 		// Do nothing if the NC has already in Terminated state.
 		if nc.Status.State == NCStateTerminated {
-			zap.S().Infof("MultiTenantNetworkContainer %s already terminated, skip reconciling", request.NamespacedName.String())
+			zap.S().Infof("MultiTenantNetworkContainer %s already terminated, skip reconciling", request.String())
 			return ctrl.Result{}, nil
 		}
 
@@ -78,18 +78,18 @@ func (r *multiTenantCrdReconciler) Reconcile(ctx context.Context, request reconc
 		})
 		err := restserver.ResponseCodeToError(responseCode)
 		if err != nil {
-			zap.S().Errorf("Failed to delete NC %s (UUID: %s) from CNS: %v", request.NamespacedName.String(), nc.Spec.UUID, err)
+			zap.S().Errorf("Failed to delete NC %s (UUID: %s) from CNS: %v", request.String(), nc.Spec.UUID, err)
 			return ctrl.Result{}, err
 		}
 
 		// Update NC state to Terminated.
 		nc.Status.State = NCStateTerminated
 		if err := r.KubeClient.Status().Update(ctx, &nc); err != nil {
-			zap.S().Errorf("Failed to update network container state for %s (UUID: %s): %v", request.NamespacedName.String(), nc.Spec.UUID, err)
+			zap.S().Errorf("Failed to update network container state for %s (UUID: %s): %v", request.String(), nc.Spec.UUID, err)
 			return ctrl.Result{}, err
 		}
 
-		zap.S().Infof("NC has been terminated for %s (UUID: %s)", request.NamespacedName.String(), nc.Spec.UUID)
+		zap.S().Infof("NC has been terminated for %s (UUID: %s)", request.String(), nc.Spec.UUID)
 		return ctrl.Result{}, nil
 	}
 
@@ -97,7 +97,7 @@ func (r *multiTenantCrdReconciler) Reconcile(ctx context.Context, request reconc
 	// For "Succeeded" CRs, we must verify the NC still exists in CNS — it may have been lost
 	// due to CNS restart or state file corruption. If missing, we fall through to reprogram it.
 	if nc.Status.State != NCStateInitialized && nc.Status.State != NCStateSucceeded {
-		zap.S().Infof("MultiTenantNetworkContainer %s in state %s, skip reconciling", request.NamespacedName.String(), nc.Status.State)
+		zap.S().Infof("MultiTenantNetworkContainer %s in state %s, skip reconciling", request.String(), nc.Status.State)
 		return ctrl.Result{}, nil
 	}
 
@@ -130,19 +130,19 @@ func (r *multiTenantCrdReconciler) Reconcile(ctx context.Context, request reconc
 		if updateErr := r.CNSRestService.UpdateNetworkContainerIPv6Configuration(nc.Spec.UUID, config.IPSubnet, config.GatewayIPAddress); updateErr != nil {
 			return ctrl.Result{}, fmt.Errorf("update nc %s ipv6 configuration: %w", nc.Spec.UUID, updateErr)
 		}
-		zap.S().Infof("NC %s (UUID: %s) has already been created in CNS", request.NamespacedName.String(), nc.Spec.UUID)
+		zap.S().Infof("NC %s (UUID: %s) has already been created in CNS", request.String(), nc.Spec.UUID)
 		return ctrl.Result{}, nil
 	}
 
 	// return any error except UnknownContainerID
 	var cnsRESTErr *restserver.CNSRESTError
 	if !errors.As(err, &cnsRESTErr) || cnsRESTErr.ResponseCode != types.UnknownContainerID {
-		zap.S().Errorf("Failed to fetch NC %s (UUID: %s) from CNS: %v", request.NamespacedName.String(), nc.Spec.UUID, err)
+		zap.S().Errorf("Failed to fetch NC %s (UUID: %s) from CNS: %v", request.String(), nc.Spec.UUID, err)
 		return ctrl.Result{}, err
 	}
 
 	if nc.Status.State == NCStateSucceeded {
-		zap.S().Warnf("NC %s (UUID: %s) missing from CNS despite CR state Succeeded, reprogramming", request.NamespacedName.String(), nc.Spec.UUID)
+		zap.S().Warnf("NC %s (UUID: %s) missing from CNS despite CR state Succeeded, reprogramming", request.String(), nc.Spec.UUID)
 	}
 
 	// Check that the MultiTenantInfo is set
@@ -187,18 +187,18 @@ func (r *multiTenantCrdReconciler) Reconcile(ctx context.Context, request reconc
 	responseCode := r.CNSRestService.CreateOrUpdateNetworkContainerInternal(networkContainerRequest)
 	err = restserver.ResponseCodeToError(responseCode)
 	if err != nil {
-		zap.S().Errorf("Failed to persist state for NC %s (UUID: %s) to CNS: %v", request.NamespacedName.String(), nc.Spec.UUID, err)
+		zap.S().Errorf("Failed to persist state for NC %s (UUID: %s) to CNS: %v", request.String(), nc.Spec.UUID, err)
 		return ctrl.Result{}, err
 	}
 
 	// Update NC state to Succeeded.
 	nc.Status.State = NCStateSucceeded
 	if err := r.KubeClient.Status().Update(ctx, &nc); err != nil {
-		zap.S().Errorf("Failed to update network container state for %s (UUID: %s): %v", request.NamespacedName.String(), nc.Spec.UUID, err)
+		zap.S().Errorf("Failed to update network container state for %s (UUID: %s): %v", request.String(), nc.Spec.UUID, err)
 		return ctrl.Result{}, err
 	}
 
-	zap.S().Infof("Reconciled NC %s (UUID: %s)", request.NamespacedName.String(), nc.Spec.UUID)
+	zap.S().Infof("Reconciled NC %s (UUID: %s)", request.String(), nc.Spec.UUID)
 	return reconcile.Result{}, nil
 }
 

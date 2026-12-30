@@ -240,7 +240,6 @@ func (service *HTTPRestService) syncHostNCVersion(ctx context.Context, channelMo
 		if _, exists := nmaProgrammedNCs[ncID]; !exists {
 			nmaProgrammedNCs[strings.ToLower(ncID)] = version
 		} else {
-
 			service.log().Sugar().Warnf("NC %s exists in both NMA and IMDS responses, which is not expected", ncID)
 		}
 	}

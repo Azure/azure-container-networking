@@ -56,26 +56,12 @@ const (
 	cnsReqTimeout = 15 * time.Second
 )
 
-var (
-	rootCtx   context.Context
-	rootErrCh chan error
-)
+var rootErrCh = make(chan error, 1)
 
 // endpointStorePath is used to create the path for EdnpointState file.
 var endpointStorePath string
 
-// init() is executed before main() whenever this package is imported
-// to do pre-run setup of things like exit signal handling and building
-// the root context.
 func init() {
-	var cancel context.CancelCauseFunc
-	rootCtx, cancel = context.WithCancelCause(context.Background())
-
-	rootErrCh = make(chan error, 1)
-
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
-
 	// Fill EndpointStatePath based on the platform
 	if endpointStorePath = os.Getenv("CNSStoreFilePath"); endpointStorePath == "" {
 		if runtime.GOOS == "windows" {
@@ -84,17 +70,6 @@ func init() {
 			endpointStorePath = endpointStoreLocationLinux
 		}
 	}
-	go func() {
-		// Wait until receiving a signal.
-		select {
-		case sig := <-sigCh:
-			zap.S().Errorf("caught exit signal %v, exiting", sig)
-			cancel(nil)
-		case err := <-rootErrCh:
-			zap.S().Errorf("unhandled error %v, exiting", err)
-			cancel(err)
-		}
-	}()
 }
 
 // shouldDisableHostNCApipaEndpointAPIs reports whether the host-NC APIPA endpoint create/delete APIs must be
@@ -131,55 +106,44 @@ func startTelemetryService(ctx context.Context, z *zap.Logger) {
 
 // Main is the entry point for CNS.
 func main() {
-	os.Exit(run())
+	ctx, cancel := context.WithCancelCause(context.Background())
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		select {
+		case sig := <-sigCh:
+			zap.S().Errorf("caught exit signal %v, exiting", sig)
+			cancel(nil)
+		case err := <-rootErrCh:
+			zap.S().Errorf("unhandled error %v, exiting", err)
+			cancel(err)
+		case <-ctx.Done():
+		}
+	}()
+	code := run(ctx)
+	signal.Stop(sigCh)
+	cancel(nil)
+	os.Exit(code)
 }
 
-func run() (exitCode int) {
+func run(ctx context.Context) int {
 	// Initialize and parse command line arguments.
 	acn.ParseArgs(&args, printVersion)
 
-	cniPath := acn.GetArg(acn.OptNetPluginPath).(string)
-	cniConfigFile := acn.GetArg(acn.OptNetPluginConfigFile).(string)
-	cnsURL := acn.GetArg(acn.OptCnsURL).(string)
-	cnsPort := acn.GetArg(acn.OptCnsPort).(string)
 	logLevel := acn.GetArg(acn.OptLogLevel).(int)
 	logTarget := acn.GetArg(acn.OptLogTarget).(int)
 	logDirectory := acn.GetArg(acn.OptLogLocation).(string)
 
 	vers := acn.GetArg(acn.OptVersion).(bool)
-	createDefaultExtNetworkType := acn.GetArg(acn.OptCreateDefaultExtNetworkType).(string)
 	telemetryEnabled := acn.GetArg(acn.OptTelemetry).(bool)
-	httpConnectionTimeout := acn.GetArg(acn.OptHttpConnectionTimeout).(int)
-	httpResponseHeaderTimeout := acn.GetArg(acn.OptHttpResponseHeaderTimeout).(int)
-	storeFileLocation := acn.GetArg(acn.OptStoreFileLocation).(string)
-	managedFlags := configuration.ManagedSettings{
-		PrivateEndpoint:         acn.GetArg(acn.OptPrivateEndpoint).(string),
-		InfrastructureNetworkID: acn.GetArg(acn.OptInfrastructureNetworkID).(string),
-		NodeID:                  acn.GetArg(acn.OptNodeID).(string),
-	}
 	clientDebugCmd := acn.GetArg(acn.OptDebugCmd).(string)
 	clientDebugArg := acn.GetArg(acn.OptDebugArg).(string)
 	cmdLineConfigPath := acn.GetArg(acn.OptCNSConfigPath).(string)
-	telemetryDaemonEnabled := acn.GetArg(acn.OptTelemetryService).(bool)
-	cniConflistFilepathArg := acn.GetArg(acn.OptCNIConflistFilepath).(string)
-	cniConflistScenarioArg := acn.GetArg(acn.OptCNIConflistScenario).(string)
 
 	if vers {
 		printVersion()
 		return 0
 	}
-
-	// Initialize CNS.
-	var (
-		err                error
-		config             common.ServiceConfig
-		endpointStateStore store.KeyValueStore
-	)
-
-	config.Version = version
-	config.Name = name
-	// Create a channel to receive unhandled errors from CNS.
-	config.ErrChan = rootErrCh
 
 	output := loggerv2.Output{Target: logTarget, Directory: logDirectory, Level: zap.InfoLevel}
 	if logLevel == log.LevelDebug {
@@ -193,7 +157,7 @@ func run() (exitCode int) {
 			return 1
 		}
 		defer zap.ReplaceGlobals(debug)()
-		err = cnscli.HandleCNSClientCommands(rootCtx, clientDebugCmd, clientDebugArg)
+		err = cnscli.HandleCNSClientCommands(ctx, clientDebugCmd, clientDebugArg)
 		if err != nil {
 			fmt.Println(err)
 			return 1
@@ -240,40 +204,35 @@ func run() (exitCode int) {
 		z.Error("fatal: " + readErr.Error())
 		return 1
 	}
-	config.IPAMSocket = cnsconfig.EnableIPAMUnixSocket
 	ts := cnsconfig.TelemetrySettings
-	config.Logger = z.With(zap.String("module", "cns service"))
-	config.Telemetry = t
 	if t.HasEvents() && ts.ConfigSnapshotIntervalInMins > 0 {
-		go metric.SendCNSConfigSnapshot(rootCtx, cnsconfig, t.TrackEvent, z)
+		go metric.SendCNSConfigSnapshot(ctx, cnsconfig, t.TrackEvent, z)
 	}
 	z.Info("CNS configuration loaded", zap.String("channelMode", cnsconfig.ChannelMode))
-
+	cniConflistFilepathArg := acn.GetArg(acn.OptCNIConflistFilepath).(string)
+	cniConflistScenarioArg := acn.GetArg(acn.OptCNIConflistScenario).(string)
 	conflistGenerator, err := newConflistGenerator(cnsconfig, cniConflistFilepathArg, cniConflistScenarioArg)
 	if err != nil {
 		z.Error(err.Error())
 		return 1
 	}
+	return runService(ctx, cnsconfig, z, t, conflistGenerator)
+}
 
-	// start the healthz/readyz/metrics server
-	readyCh := make(chan any)
-	readyChecker := healthz.CheckHandler{
-		Checker: healthz.Checker(func(*http.Request) error {
-			select {
-			default:
-				return errors.New("not ready")
-			case <-readyCh:
-			}
-			return nil
-		}),
+func runService(ctx context.Context, cnsconfig *configuration.CNSConfig, z *zap.Logger, t *loggerv2.Telemetry, conflistGenerator restserver.CNIConflistGenerator) (exitCode int) {
+	config := common.ServiceConfig{
+		Version:    version,
+		Name:       name,
+		ErrChan:    rootErrCh,
+		IPAMSocket: cnsconfig.EnableIPAMUnixSocket,
+		Logger:     z.With(zap.String("module", "cns service")),
+		Telemetry:  t,
 	}
-
-	healthzHandler, err := healthserver.NewHealthzHandlerWithChecks(&healthserver.Config{PingAPIServer: cnsconfig.EnableAPIServerHealthPing})
+	readyCh, err := startHealthServer(z, cnsconfig.MetricsBindAddress, cnsconfig.EnableAPIServerHealthPing)
 	if err != nil {
-		z.Sugar().Errorf("unable to initialize a healthz handler: %v", err)
+		z.Error(err.Error())
 		return
 	}
-	go healthserver.Start(z, cnsconfig.MetricsBindAddress, healthzHandler, readyChecker)
 
 	nmaConfig, err := nmagent.NewConfig(cnsconfig.WireserverIP)
 	if err != nil {
@@ -288,6 +247,11 @@ func run() (exitCode int) {
 	}
 
 	managed, _ := acn.GetArg(acn.OptManaged).(bool)
+	managedFlags := configuration.ManagedSettings{
+		PrivateEndpoint:         acn.GetArg(acn.OptPrivateEndpoint).(string),
+		InfrastructureNetworkID: acn.GetArg(acn.OptInfrastructureNetworkID).(string),
+		NodeID:                  acn.GetArg(acn.OptNodeID).(string),
+	}
 	channel := resolveChannel(cnsconfig.ChannelMode, managed, cnsconfig.ManagedSettings, managedFlags)
 	config.ChannelMode = channel.mode
 
@@ -297,14 +261,15 @@ func run() (exitCode int) {
 		defer nmagentMonitor.Stop()
 	}
 
-	if telemetryDaemonEnabled {
+	if acn.GetArg(acn.OptTelemetryService).(bool) {
 		z.Info("CNI Telemetry is enabled")
-		go startTelemetryService(rootCtx, z)
+		go startTelemetryService(ctx, z)
 	}
 
 	// Log platform information.
 	z.Sugar().Infof("Running on %v", platform.GetOSInfo())
 
+	storeFileLocation := acn.GetArg(acn.OptStoreFileLocation).(string)
 	err = platform.CreateDirectory(storeFileLocation)
 	if err != nil {
 		z.Sugar().Errorf("Failed to create File Store directory %s, due to Error:%v", storeFileLocation, err.Error())
@@ -326,6 +291,7 @@ func run() (exitCode int) {
 	}
 
 	// Initialize endpoint state store if cns is managing endpoint state.
+	var endpointStateStore store.KeyValueStore
 	if cnsconfig.ManageEndpointState {
 		z.Info("[Azure CNS] Configured to manage endpoints state")
 		endpointStoreLock, err := processlock.NewFileLock(platform.CNILockPath + endpointStoreName + store.LockExtension) // nolint
@@ -370,13 +336,14 @@ func run() (exitCode int) {
 	}
 
 	// Set CNS options.
-	httpRemoteRestService.SetOption(acn.OptCnsURL, cnsURL)
-	httpRemoteRestService.SetOption(acn.OptCnsPort, cnsPort)
-	httpRemoteRestService.SetOption(acn.OptNetPluginPath, cniPath)
-	httpRemoteRestService.SetOption(acn.OptNetPluginConfigFile, cniConfigFile)
+	createDefaultExtNetworkType := acn.GetArg(acn.OptCreateDefaultExtNetworkType).(string)
+	httpRemoteRestService.SetOption(acn.OptCnsURL, acn.GetArg(acn.OptCnsURL))
+	httpRemoteRestService.SetOption(acn.OptCnsPort, acn.GetArg(acn.OptCnsPort))
+	httpRemoteRestService.SetOption(acn.OptNetPluginPath, acn.GetArg(acn.OptNetPluginPath))
+	httpRemoteRestService.SetOption(acn.OptNetPluginConfigFile, acn.GetArg(acn.OptNetPluginConfigFile))
 	httpRemoteRestService.SetOption(acn.OptCreateDefaultExtNetworkType, createDefaultExtNetworkType)
-	httpRemoteRestService.SetOption(acn.OptHttpConnectionTimeout, httpConnectionTimeout)
-	httpRemoteRestService.SetOption(acn.OptHttpResponseHeaderTimeout, httpResponseHeaderTimeout)
+	httpRemoteRestService.SetOption(acn.OptHttpConnectionTimeout, acn.GetArg(acn.OptHttpConnectionTimeout))
+	httpRemoteRestService.SetOption(acn.OptHttpResponseHeaderTimeout, acn.GetArg(acn.OptHttpResponseHeaderTimeout))
 	httpRemoteRestService.SetOption(acn.OptProgramSNATIPTables, cnsconfig.ProgramSNATIPTables)
 	httpRemoteRestService.SetOption(acn.OptManageEndpointState, cnsconfig.ManageEndpointState)
 	httpRemoteRestService.SetOption(acn.OptEnableStaleHNSCleanupOnNCCreate, cnsconfig.EnableStaleHNSCleanupOnNCCreate)
@@ -384,7 +351,8 @@ func run() (exitCode int) {
 	httpRemoteRestService.SetOption(acn.OptDisableHostNCApipaEndpointAPIs, shouldDisableHostNCApipaEndpointAPIs(config.ChannelMode))
 
 	// Create default ext network if commandline option is set
-	if len(strings.TrimSpace(createDefaultExtNetworkType)) > 0 {
+	createNetwork := strings.TrimSpace(createDefaultExtNetworkType) != ""
+	if createNetwork {
 		if err := hnsclient.CreateDefaultExtNetwork(createDefaultExtNetworkType); err == nil {
 			z.Info("[Azure CNS] Successfully created default ext network")
 		} else {
@@ -420,94 +388,119 @@ func run() (exitCode int) {
 	}
 
 	// Setting the remote ARP MAC address to 12-34-56-78-9a-bc on windows for external traffic if HNS is enabled
-	err = platform.SetSdnRemoteArpMacAddress(rootCtx)
+	err = platform.SetSdnRemoteArpMacAddress(ctx)
 	if err != nil {
 		z.Sugar().Errorf("Failed to set remote ARP MAC address: %v", err)
 		return
 	}
 
 	// Restore state and install middleware before the listeners accept requests.
-	if channel.direct {
-		initializeDirect(rootCtx, httpRemoteRestService, cnsconfig.MellanoxMonitorIntervalSecs)
-	}
-	switch config.ChannelMode {
-	case cns.CRD:
-		t.SetAPIServer(os.Getenv("KUBERNETES_SERVICE_HOST"))
-		if err = initializeCRD(rootCtx, z, httpRemoteRestService, cnsconfig); err != nil {
-			if rootCtx.Err() != nil {
-				if errors.Is(context.Cause(rootCtx), context.Canceled) {
-					return 0
-				}
-				return 1
-			}
-			z.Error(err.Error())
-			return
+	if err = initializeChannel(ctx, channel, httpRemoteRestService, cnsconfig, z, t); err != nil {
+		if channel.mode == cns.CRD && ctx.Err() != nil {
+			return shutdownCode(ctx)
 		}
-	case cns.AzureHost:
-		if err = initializeAzureHost(rootCtx, httpRemoteRestService, cnsconfig.ManageEndpointState); err != nil {
-			z.Error(err.Error())
-			return
-		}
-	case cns.MultiTenantCRD:
-		err = InitializeMultiTenantController(rootCtx, httpRemoteRestService, *cnsconfig)
-		if err != nil {
-			z.Sugar().Errorf("Failed to start multiTenantController, err:%v.\n", err)
-			return
-		}
-
-		if cnsconfig.EnableHomeAZMultitenancy {
-			// Populate the NodeInfo CRD with HomeAZ for multi-tenant nodes
-			if err = createOrUpdateNodeInfoCRDForMultiTenant(rootCtx); err != nil {
-				z.Error("Failed to create or update NodeInfo CRD for multi-tenant", zap.Error(err))
-				return
-			}
-		}
+		z.Error(err.Error())
+		return exitCode
 	}
 
 	// CRD startup can enable SwiftV2 from the node label.
 	if cnsconfig.EnableSwiftV2 && cnsconfig.EnableK8sDevicePlugin {
-		ctx, cancel := context.WithCancel(context.Background())
+		pluginCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		startDevicePlugins(ctx, z)
+		startDevicePlugins(pluginCtx, z)
 	}
 
-	if err = startListeners(rootCtx, z, httpRemoteRestService, &config, cnsconfig.GRPCSettings, cnsconfig.EnablePprof); err != nil {
+	if err = startListeners(ctx, z, httpRemoteRestService, &config, cnsconfig.GRPCSettings, cnsconfig.EnablePprof); err != nil {
 		z.Error(err.Error())
-		return
+		return exitCode
 	}
 
 	if cnsconfig.EnableAsyncPodDelete {
-		startPodDeleteWatcher(rootCtx, z, cnsconfig)
+		startPodDeleteWatcher(ctx, z, cnsconfig)
 	}
 
-	if t.HasMetrics() {
-		send := func(_ context.Context, m aitelemetry.Metric) { t.TrackMetric(m) }
-		if channel.direct {
-			send = metric.WithHomeAZ(t.TrackMetric, nmagentMonitor.GetHomeAz)
-		}
-		go metric.SendHeartBeat(rootCtx, time.Minute*time.Duration(ts.HeartBeatIntervalInMins), send)
-	}
-	if t.HasEvents() {
-		go httpRemoteRestService.SendNCSnapShotPeriodically(rootCtx, ts.SnapshotIntervalInMins)
-	}
+	startReports(ctx, t, cnsconfig.TelemetrySettings, channel.direct, nmagentMonitor, httpRemoteRestService)
 
 	switch config.ChannelMode {
 	case cns.Managed:
-		if err = startManaged(rootCtx, httpRemoteRestService, nmaClient, channel.managed, z); err != nil {
+		if err = startManaged(ctx, httpRemoteRestService, nmaClient, channel.managed, z); err != nil {
 			z.Error(err.Error())
 			return
 		}
 	case cns.AzureHost:
 		// Fetch IPs and publish the conflist only after CNS can serve CNI requests.
-		httpRemoteRestService.StartNodeSubnet(rootCtx)
+		httpRemoteRestService.StartNodeSubnet(ctx)
 	}
 
 	// mark the service as "ready"
 	close(readyCh)
 	// block until process exiting
-	<-rootCtx.Done()
+	<-ctx.Done()
 
-	if len(strings.TrimSpace(createDefaultExtNetworkType)) > 0 {
+	stopService(z, httpRemoteRestService, createNetwork, lockclient)
+	return shutdownCode(ctx)
+}
+
+func initializeChannel(ctx context.Context, channel channelConfig, service *restserver.HTTPRestService, cfg *configuration.CNSConfig,
+	z *zap.Logger, t *loggerv2.Telemetry,
+) error {
+	if channel.direct {
+		initializeDirect(ctx, service, cfg.MellanoxMonitorIntervalSecs)
+	}
+	switch channel.mode {
+	case cns.CRD:
+		t.SetAPIServer(os.Getenv("KUBERNETES_SERVICE_HOST"))
+		return initializeCRD(ctx, z, service, cfg)
+	case cns.AzureHost:
+		return initializeAzureHost(ctx, service, cfg.ManageEndpointState)
+	case cns.MultiTenantCRD:
+		if err := InitializeMultiTenantController(ctx, service, *cfg); err != nil {
+			return errors.Wrap(err, "failed to start multiTenantController")
+		}
+		if cfg.EnableHomeAZMultitenancy {
+			return errors.Wrap(createOrUpdateNodeInfoCRDForMultiTenant(ctx), "failed to create or update NodeInfo CRD for multi-tenant")
+		}
+	}
+	return nil
+}
+
+var errNotReady = errors.New("not ready")
+
+func startHealthServer(z *zap.Logger, address string, pingAPIServer bool) (chan<- struct{}, error) {
+	handler, err := healthserver.NewHealthzHandlerWithChecks(&healthserver.Config{PingAPIServer: pingAPIServer})
+	if err != nil {
+		return nil, errors.Wrap(err, "unable to initialize a healthz handler")
+	}
+	ready := make(chan struct{})
+	checker := healthz.CheckHandler{Checker: healthz.Checker(func(*http.Request) error {
+		select {
+		case <-ready:
+			return nil
+		default:
+			return errNotReady
+		}
+	})}
+	go healthserver.Start(z, address, handler, checker)
+	return ready, nil
+}
+
+func startReports(ctx context.Context, t *loggerv2.Telemetry, ts configuration.TelemetrySettings, direct bool,
+	monitor *restserver.NMAgentMonitor, service *restserver.HTTPRestService,
+) {
+	if t.HasMetrics() {
+		send := func(_ context.Context, m aitelemetry.Metric) { t.TrackMetric(m) }
+		if direct {
+			send = metric.WithHomeAZ(t.TrackMetric, monitor.GetHomeAz)
+		}
+		go metric.SendHeartBeat(ctx, time.Minute*time.Duration(ts.HeartBeatIntervalInMins), send)
+	}
+	if t.HasEvents() {
+		go service.SendNCSnapShotPeriodically(ctx, ts.SnapshotIntervalInMins)
+	}
+}
+
+func stopService(z *zap.Logger, service *restserver.HTTPRestService, createdNetwork bool, lockclient processlock.Interface) {
+	if createdNetwork {
 		if err := hnsclient.DeleteDefaultExtNetwork(); err == nil {
 			z.Info("[Azure CNS] Successfully deleted default ext network")
 		} else {
@@ -516,25 +509,24 @@ func run() (exitCode int) {
 	}
 
 	z.Info("stop cns service")
-	// Cleanup.
-	if httpRemoteRestService != nil {
-		httpRemoteRestService.Stop()
-	}
-
-	if err = lockclient.Unlock(); err != nil {
+	service.Stop()
+	if err := lockclient.Unlock(); err != nil {
 		z.Sugar().Errorf("lockclient cns unlock error:%v", err)
 	}
 
 	z.Info("CNS exited")
-	if !errors.Is(context.Cause(rootCtx), context.Canceled) {
+}
+
+func shutdownCode(ctx context.Context) int {
+	if !errors.Is(context.Cause(ctx), context.Canceled) {
 		return 1
 	}
 	return 0
 }
 
-func loadConfig(cmdPath string) (*configuration.CNSConfig, string, bool, error) {
-	cfg, path, err := configuration.ReadConfigWithPath(cmdPath)
-	missing := errors.Is(err, fs.ErrNotExist)
+func loadConfig(cmdPath string) (cfg *configuration.CNSConfig, path string, missing bool, err error) {
+	cfg, path, err = configuration.ReadConfigWithPath(cmdPath)
+	missing = errors.Is(err, fs.ErrNotExist)
 	if missing {
 		cfg = &configuration.CNSConfig{}
 	} else if err != nil {
