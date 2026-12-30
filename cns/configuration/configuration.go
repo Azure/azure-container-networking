@@ -131,7 +131,7 @@ type GRPCSettings struct {
 func getConfigFilePath(cmdPath string) (string, error) {
 	v := viper.New()
 	if err := v.BindEnv(common.OptCNSConfigPath, EnvCNSConfig); err != nil {
-		return "", err
+		return "", errors.Wrapf(err, "bind %s", EnvCNSConfig)
 	}
 	if strings.TrimSpace(cmdPath) != "" {
 		v.Set(common.OptCNSConfigPath, cmdPath)

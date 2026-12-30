@@ -56,7 +56,9 @@ func newCommand() *cobra.Command {
 	cli.Bool(fs, acn.OptVersion, acn.OptVersionAlias, false, "Print version information")
 	cli.String(fs, acn.OptStoreFileLocation, acn.OptStoreFileLocationAlias, platform.CNMRuntimePath, "Set store file absolute path")
 	cli.String(fs, acn.OptNetPluginPath, acn.OptNetPluginPathAlias, platform.K8SCNIRuntimePath, "Set network plugin binary absolute path to parent (of azure-vnet and azure-vnet-ipam)")
-	cli.String(fs, acn.OptNetPluginConfigFile, acn.OptNetPluginConfigFileAlias, platform.K8SNetConfigPath+string(os.PathSeparator)+defaultCNINetworkConfigFileName, "Set network plugin configuration file absolute path") //nolint:gocritic // Preserve the exact default path.
+	// Keep the platform path verbatim, including any trailing separator.
+	configPath := fmt.Sprintf("%s%c%s", platform.K8SNetConfigPath, os.PathSeparator, defaultCNINetworkConfigFileName)
+	cli.String(fs, acn.OptNetPluginConfigFile, acn.OptNetPluginConfigFileAlias, configPath, "Set network plugin configuration file absolute path")
 	cli.String(fs, acn.OptCreateDefaultExtNetworkType, acn.OptCreateDefaultExtNetworkTypeAlias, "", "Create default external network for windows platform with the specified type (l2bridge)")
 	cli.Bool(fs, acn.OptTelemetry, acn.OptTelemetryAlias, true, "Set to false to disable telemetry. This is deprecated in favor of cns_config.json")
 	cli.String(fs, acn.OptHttpConnectionTimeout, acn.OptHttpConnectionTimeoutAlias, "5", "Set HTTP connection timeout in seconds to be used by http client in CNS")
@@ -77,7 +79,7 @@ func newCommand() *cobra.Command {
 func bindOptions(cmd *cobra.Command) (*viper.Viper, error) {
 	opts := viper.New()
 	if err := opts.BindPFlags(cmd.Flags()); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("bind CNS flags: %w", err)
 	}
 	return opts, nil
 }

@@ -35,7 +35,7 @@ func IPAMUnixSocketEnabled(configured bool) (bool, error) {
 	v := viper.New()
 	v.AllowEmptyEnv(true)
 	if err := v.BindEnv(EnvIPAMUnixSocket, EnvIPAMUnixSocket); err != nil {
-		return false, err
+		return false, errors.Wrapf(err, "bind %s", EnvIPAMUnixSocket)
 	}
 	v.SetDefault(EnvIPAMUnixSocket, configured)
 	// GetBool accepts values that ParseBool rejects, including an empty override.

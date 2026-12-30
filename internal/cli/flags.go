@@ -82,6 +82,34 @@ func ParseOrExit(cmd *cobra.Command) {
 
 var errChoice = errors.New("cli: invalid choice")
 
+// parseError keeps the Go flag messages while preserving the underlying pflag error.
+type parseError struct {
+	cause  error
+	syntax string
+}
+
+func (e *parseError) Unwrap() error { return e.cause }
+
+func (e *parseError) Error() string {
+	if unknown, ok := errors.AsType[*pflag.NotExistError](e.cause); ok {
+		return "flag provided but not defined: -" + unknown.GetSpecifiedName()
+	}
+	if missing, ok := errors.AsType[*pflag.ValueRequiredError](e.cause); ok {
+		return "flag needs an argument: -" + missing.GetSpecifiedName()
+	}
+	if _, ok := errors.AsType[*pflag.InvalidSyntaxError](e.cause); ok {
+		return "bad flag syntax: " + e.syntax
+	}
+	if invalid, ok := errors.AsType[*pflag.InvalidValueError](e.cause); ok {
+		f := invalid.GetFlag()
+		if f.NoOptDefVal == "" {
+			return fmt.Sprintf("invalid value %q for flag -%s: %v", invalid.GetValue(), f.Name, invalid.Unwrap())
+		}
+		return fmt.Sprintf("invalid boolean value %q for -%s: parse error", invalid.GetValue(), f.Name)
+	}
+	return e.cause.Error()
+}
+
 // Parse uses Cobra's flag parser without its built-in help or version commands.
 func Parse(cmd *cobra.Command, args []string) error {
 	fs := cmd.Flags()
@@ -111,20 +139,7 @@ func Parse(cmd *cobra.Command, args []string) error {
 		}
 	}
 	if err := cmd.ParseFlags(args); err != nil {
-		switch e := err.(type) {
-		case *pflag.NotExistError:
-			return fmt.Errorf("flag provided but not defined: -%s", e.GetSpecifiedName())
-		case *pflag.ValueRequiredError:
-			return fmt.Errorf("flag needs an argument: -%s", e.GetSpecifiedName())
-		case *pflag.InvalidSyntaxError:
-			return fmt.Errorf("bad flag syntax: %s", syntax)
-		case *pflag.InvalidValueError:
-			if e.GetFlag().NoOptDefVal == "" {
-				return fmt.Errorf("invalid value %q for flag -%s: %w", e.GetValue(), e.GetFlag().Name, e.Unwrap())
-			}
-			return fmt.Errorf("invalid boolean value %q for -%s: parse error", e.GetValue(), e.GetFlag().Name)
-		}
-		return err
+		return &parseError{cause: err, syntax: syntax}
 	}
 
 	var err error
@@ -141,7 +156,9 @@ func Parse(cmd *cobra.Command, args []string) error {
 				err = errChoice
 				return
 			}
-			err = f.Value.Set(value)
+			if setErr := f.Value.Set(value); setErr != nil {
+				err = fmt.Errorf("normalize flag -%s: %w", f.Name, setErr)
+			}
 		}
 	})
 	return err
