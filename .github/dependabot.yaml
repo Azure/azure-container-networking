@@ -230,7 +230,7 @@ updates:
     commit-message:
       prefix: "deps"
     labels: ["dependencies", "release/1.9"]
-    open-pull-requests-limit: 1
+    open-pull-requests-limit: 2
     target-branch: "release/v1.9"
     groups:
       kubernetes-minor-and-patch:
@@ -268,7 +268,7 @@ updates:
     commit-message:
       prefix: "deps"
     labels: ["dependencies", "azure-ipam", "release/1.9"]
-    open-pull-requests-limit: 1
+    open-pull-requests-limit: 2
     target-branch: "release/v1.9"
     groups:
       kubernetes-minor-and-patch:
@@ -333,7 +333,7 @@ updates:
     commit-message:
       prefix: "deps"
     labels: ["dependencies", "release/1.8"]
-    open-pull-requests-limit: 1
+    open-pull-requests-limit: 2
     target-branch: "release/v1.8"
     groups:
       kubernetes-minor-and-patch:
@@ -371,7 +371,7 @@ updates:
     commit-message:
       prefix: "deps"
     labels: ["dependencies", "azure-ipam", "release/1.8"]
-    open-pull-requests-limit: 1
+    open-pull-requests-limit: 2
     target-branch: "release/v1.8"
     groups:
       kubernetes-minor-and-patch:
@@ -436,7 +436,7 @@ updates:
     commit-message:
       prefix: "deps"
     labels: ["dependencies", "release/1.7"]
-    open-pull-requests-limit: 1
+    open-pull-requests-limit: 2
     target-branch: "release/v1.7"
     groups:
       kubernetes-minor-and-patch:
@@ -474,7 +474,7 @@ updates:
     commit-message:
       prefix: "deps"
     labels: ["dependencies", "azure-ipam", "release/1.7"]
-    open-pull-requests-limit: 1
+    open-pull-requests-limit: 2
     target-branch: "release/v1.7"
     groups:
       kubernetes-minor-and-patch:
@@ -539,7 +539,7 @@ updates:
     commit-message:
       prefix: "deps"
     labels: ["dependencies", "release/1.6"]
-    open-pull-requests-limit: 1
+    open-pull-requests-limit: 2
     target-branch: "release/v1.6"
     groups:
       kubernetes-minor-and-patch:
@@ -579,7 +579,7 @@ updates:
     commit-message:
       prefix: "deps"
     labels: ["dependencies", "azure-ipam", "release/1.6"]
-    open-pull-requests-limit: 1
+    open-pull-requests-limit: 2
     target-branch: "release/v1.6"
     groups:
       kubernetes-minor-and-patch:
