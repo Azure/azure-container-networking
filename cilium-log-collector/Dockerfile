@@ -2,7 +2,7 @@ ARG ARCH
 ARG OS
 
 # mcr.microsoft.com/oss/go/microsoft/golang:1.27-azurelinux3.0
-FROM --platform=linux/${ARCH} mcr.microsoft.com/oss/go/microsoft/golang:1.27-azurelinux3.0@sha256:91634520b1ad12a4fb1e412d4d0e1a6fa04299636d43c5afa4fd96b3f76e03a2 AS go
+FROM --platform=linux/${ARCH} mcr.microsoft.com/oss/go/microsoft/golang:1.27-azurelinux3.0@sha256:7eada3790fbb0c6edd487c0637fa6f17f458336060155e64dda151bf696b36af AS go
 
 FROM go AS fluent-bit-plugin
 ARG VERSION
