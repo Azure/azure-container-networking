@@ -131,10 +131,10 @@ The same conformance pipeline accepts an optional `windowsNpmImage`, a complete
 immutable Windows/amd64 child reference. Supplying it alone enables Windows Lite
 conformance; omitting it, setting it to an empty string, or using
 `__use-default__` preserves the existing Linux-only path. Tag-plus-digest
-references are preserved unchanged. Preflight
-derives the exact Windows2022 `os.version` (`10.0.20348.<revision>`) from the
-digest-verified image config before resource creation. There is no separate OS
-version parameter.
+references are preserved unchanged. The image must be built for Windows2022
+(`10.0.20348.<revision>`). Preflight does not check this, because network
+isolation blocks the agent from downloading image configs from Azure Container
+Registry. The caller must check it before queueing a run.
 
 The independent `WindowsNPMLite` stage runs two parallel jobs on separate
 clusters: `WindowsNPMLite` runs the case corpus below, and
@@ -159,20 +159,20 @@ The upstream job keeps Azure CLI authentication.
 Nodepool changes retry only an explicit AKS operation-in-progress rejection,
 within their existing provisioning deadlines; other errors fail immediately.
 
-The candidate must be anonymously retrievable by the build agent and pullable by
-the new Windows nodes. Preparation verifies the raw child/config digest chain,
-Windows/amd64 platform, and LTSC2022 OS version, builds only the shared test
-executor, and deploys the supplied NPM image without rebuilding, retagging, or
-publishing it. The complete
+The candidate manifest must be anonymously retrievable by the build agent, and the
+image must be pullable by the new Windows nodes. Preparation verifies the raw
+child manifest digest and that it is a single-platform image, builds only the
+shared test executor, and deploys the supplied NPM image without rebuilding,
+retagging, or publishing it. The complete
 [Windows configuration](../.pipelines/npm/windows-npm-config.json) is merged with
 the versioned Lite patch before deployment; both debug APIs remain disabled.
-The derived OS version is logged during preflight, not passed to the executor.
 Actual node pulls and observed runtime identity are still required.
 
 For combined Dalec validation, supply the full mirrored immutable index as
 `npmImage` and its verified mirrored Windows child as `windowsNpmImage` in one
 public run. This retains all existing supplied-image Linux legs, including
-arm64. The caller must establish mirror and descriptor continuity. The runner
+arm64. The caller must establish mirror and descriptor continuity and check the
+Windows child's platform and OS version. The runner
 compares runtime image IDs with the child, never substitutes the index digest,
 and does not assume access to the original staging registry.
 
