@@ -3,9 +3,11 @@ parameters:
   installerImage: "" # azure-cni or azure-ipam
   cniType: "" # CNI_TYPE for the load tests
   scaleup: ""
+  udsInstallerVersion: "" # published installer tag to install with the socket when the branch's own installer cannot read cnsSocketPath
 
 # Switches a running cluster from TCP IPAM to the CNS IPAM Unix socket while pods keep running.
 # Image overrides can select releases that do not support the socket, so the steps run only for images built from source.
+# udsInstallerVersion replaces the source-built installer for the socket phase with a published ACN image.
 steps:
   - script: |
       set -e
@@ -50,6 +52,14 @@ steps:
         CNS=${CNS_VERSION:-$(make cns-version)}
         CNI=${CNI_VERSION:-$(make cni-version)}
         IPAM=${AZURE_IPAM_VERSION:-$(make azure-ipam-version)}
+        UDS_INSTALLER="${{ parameters.udsInstallerVersion }}"
+        if [ -n "$UDS_INSTALLER" ]; then
+          case "${{ parameters.installerImage }}" in
+            azure-cni) CNI=$UDS_INSTALLER; export CNI_IMAGE_REPO=ACN CNI_IMAGE_NAME_OVERRIDE=azure-cni ;;
+            azure-ipam) IPAM=$UDS_INSTALLER; export IPAM_IMAGE_REPO=ACN IPAM_IMAGE_NAME_OVERRIDE=azure-ipam ;;
+          esac
+          echo "Using published ${{ parameters.installerImage }}:$UDS_INSTALLER for the CNS IPAM Unix socket"
+        fi
         sudo -E env "PATH=$PATH" make test-load CNS_ONLY=true INSTALL_CNS=true ${{ parameters.installFlag }}=true CNS_IPAM_UNIX_SOCKET_ENABLED=true OS_TYPE=linux CNI_TYPE=${{ parameters.cniType }} AZURE_IPAM_VERSION=${IPAM} CNS_VERSION=${CNS} CNI_VERSION=${CNI}
         bash hack/scripts/validate-cns-uds.sh
     condition: and(succeeded(), eq(variables['cnsUdsE2E'], 'true'))
