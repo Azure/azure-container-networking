@@ -245,8 +245,13 @@ func main() {
 	}
 	logger.Printf("[Azure CNS] Using config: %+v", cnsconfig)
 
+	managed, _ := acn.GetArg(acn.OptManaged).(bool)
+	channel := resolveChannel(cnsconfig.ChannelMode, managed, cnsconfig.ManagedSettings, managedFlags)
+	config.ChannelMode = channel.mode
+
 	var conflistGenerator restserver.CNIConflistGenerator
-	if _, enabled := os.LookupEnv(envVarEnableCNIConflistGeneration); cnsconfig.EnableCNIConflistGeneration || enabled {
+	// Only an explicit scenario flag can opt in independently of the channel.
+	if shouldGenerateConflist(cnsconfig.EnableCNIConflistGeneration, channel.mode, cniConflistScenarioArg) {
 		conflistGenerator, err = newConflistGenerator(
 			cmp.Or(cniConflistFilepathArg, cnsconfig.CNIConflistFilepath),
 			cmp.Or(cniConflistScenarioArg, cnsconfig.CNIConflistScenario),
@@ -325,10 +330,6 @@ func main() {
 		logger.Errorf("[Azure CNS] Failed to start nmagent client due to error: %v", err)
 		return
 	}
-
-	managed, _ := acn.GetArg(acn.OptManaged).(bool)
-	channel := resolveChannel(cnsconfig.ChannelMode, managed, cnsconfig.ManagedSettings, managedFlags)
-	config.ChannelMode = channel.mode
 
 	nmagentMonitor := restserver.NewNMAgentMonitor(nmaClient, time.Duration(cnsconfig.AZRSettings.PopulateHomeAzCacheRetryIntervalSecs)*time.Second)
 	if channel.direct {
@@ -501,21 +502,16 @@ func main() {
 		return
 	}
 
-	if cnsconfig.EnableAsyncPodDelete {
-		z.Info("AsyncPodDelete is enabled")
-		logger.Log.Printf("AsyncPodDelete is enabled")
-		client, clientErr := cnsclient.NewWithUnixSocket("", ipamSocketPath, cnsReqTimeout)
-		if clientErr != nil {
-			z.Error("failed to create cnsclient", zap.Error(clientErr))
-		} else {
-			startPodDeleteWatcher(
-				rootCtx,
-				z,
-				endpointmanager.WithPlatformReleaseIPsManager(client),
-				cnsconfig.AsyncPodDeletePath,
-			)
-		}
+	deleteClient, err := cnsclient.NewWithUnixSocket("", ipamSocketPath, cnsReqTimeout)
+	if err != nil {
+		z.Fatal("failed to create the CNS client for pod deletion", zap.Error(err))
 	}
+	startPodDeleteWatcher(
+		rootCtx,
+		z,
+		endpointmanager.WithPlatformReleaseIPsManager(deleteClient),
+		cnsconfig.AsyncPodDeletePath,
+	)
 
 	if !disableTelemetry {
 		go metric.SendHeartBeat(rootCtx, time.Minute*time.Duration(cnsconfig.TelemetrySettings.HeartBeatIntervalInMins), nmagentMonitor, cnsconfig.ChannelMode)

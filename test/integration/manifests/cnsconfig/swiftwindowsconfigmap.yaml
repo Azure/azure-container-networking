@@ -23,6 +23,5 @@ data:
       },
       "AsyncPodDeletePath": "/var/run/azure-vnet/deleteIDs",
       "ChannelMode": "CRD",
-      "EnableAsyncPodDelete": true,
       "ProgramSNATIPTables": false
     }

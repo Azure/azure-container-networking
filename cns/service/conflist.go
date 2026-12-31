@@ -15,7 +15,10 @@ import (
 // envVarEnableCNIConflistGeneration enables cni conflist generation if set (value doesn't matter)
 const envVarEnableCNIConflistGeneration = "CNS_ENABLE_CNI_CONFLIST_GENERATION"
 
-var errUnknownConflistScenario = errors.New("unable to generate cni conflist for unknown scenario")
+var (
+	errMissingConflistPath     = errors.New("missing CNI conflist path")
+	errUnknownConflistScenario = errors.New("unable to generate cni conflist for unknown scenario")
+)
 
 type cniConflistScenario string
 
@@ -29,6 +32,9 @@ const (
 )
 
 func newConflistGenerator(path, scenario, cnsSocketPath string) (restserver.CNIConflistGenerator, error) {
+	if path == "" {
+		return nil, errMissingConflistPath
+	}
 	writer, err := acnfs.NewAtomicWriter(path)
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to create atomic writer to generate cni conflist")

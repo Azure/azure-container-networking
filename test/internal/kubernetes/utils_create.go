@@ -30,9 +30,8 @@ const (
 	EnvInstallAzilium            CNSScenario = "INSTALL_AZILIUM"
 	EnvInstallAzureVnet          CNSScenario = "INSTALL_AZURE_VNET"
 	EnvInstallAzureVnetStateless CNSScenario = "INSTALL_AZURE_VNET_STATELESS"
-	// EnvInstallAzureVnetStatelessSwift installs Swift (podsubnet) with the stateless azure-vnet CNI,
-	// and CNS generates the swift conflist on Linux when EnableCNIConflistGeneration is set.
-	// The Windows ConfigMap disables conflist generation. See the swiftstateless*configmap.yaml manifests.
+	// EnvInstallAzureVnetStatelessSwift installs Swift (podsubnet) with the stateless azure-vnet CNI.
+	// CNS owns endpoint state and writes the Swift conflist on Linux.
 	EnvInstallAzureVnetStatelessSwift CNSScenario = "INSTALL_AZURE_VNET_STATELESS_SWIFT"
 	EnvInstallOverlay                 CNSScenario = "INSTALL_OVERLAY"
 	EnvInstallAzureCNIOverlay         CNSScenario = "INSTALL_AZURE_CNI_OVERLAY"
@@ -449,7 +448,6 @@ func initCNSScenarioVars() (map[CNSScenario]map[corev1.OSName]cnsDetails, error)
 					"deploy",
 					"azure-vnet", "-o", "/opt/cni/bin/azure-vnet",
 					"azure-vnet-telemetry", "-o", "/opt/cni/bin/azure-vnet-telemetry",
-					"azure-swift.conflist", "-o", "/etc/cni/net.d/10-azure.conflist",
 				},
 				initContainerName:  initContainerNameCNI,
 				configMapPath:      cnsSwiftLinuxConfigMapPath,
