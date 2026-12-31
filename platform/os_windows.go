@@ -8,8 +8,10 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -118,27 +120,6 @@ func (p *execClient) GetLastRebootTime() (time.Time, error) {
 	return rebootTime.UTC(), nil
 }
 
-// Deprecated: ExecuteRawCommand is deprecated, it is recommended to use ExecuteCommand when possible
-func (p *execClient) ExecuteRawCommand(command string) (string, error) {
-	if p.logger != nil {
-		p.logger.Info("[Azure-Utils]", zap.String("ExecuteRawCommand", command))
-	} else {
-		log.Printf("[Azure-Utils] ExecuteRawCommand: %q", command)
-	}
-
-	var stderr, stdout bytes.Buffer
-
-	cmd := exec.Command("cmd", "/c", command)
-	cmd.Stderr = &stderr
-	cmd.Stdout = &stdout
-
-	if err := cmd.Run(); err != nil {
-		return "", errors.Wrapf(err, "ExecuteRawCommand failed. stdout: %q, stderr: %q", stdout.String(), stderr.String())
-	}
-
-	return stdout.String(), nil
-}
-
 // ExecuteCommand passes its parameters to an exec.CommandContext, runs the command, and returns its output, or an error if the command fails or times out
 func (p *execClient) ExecuteCommand(ctx context.Context, command string, args ...string) (string, error) {
 	if p.logger != nil {
@@ -164,7 +145,7 @@ func (p *execClient) ExecuteCommand(ctx context.Context, command string, args ..
 	return stdout.String(), nil
 }
 
-func SetOutboundSNAT(subnet string) error {
+func SetOutboundSNAT(_ context.Context, _ netip.Prefix) error {
 	return nil
 }
 
@@ -173,9 +154,7 @@ func SetOutboundSNAT(subnet string) error {
 func (p *execClient) ClearNetworkConfiguration() (bool, error) {
 	jsonStore := CNIRuntimePath + "azure-vnet.json"
 	p.logger.Info("Deleting the json", zap.String("store", jsonStore))
-	cmd := exec.Command("cmd", "/c", "del", jsonStore)
-
-	if err := cmd.Run(); err != nil {
+	if err := os.Remove(jsonStore); err != nil && !errors.Is(err, os.ErrNotExist) {
 		p.logger.Info("Error deleting the json", zap.String("store", jsonStore))
 		return true, err
 	}
@@ -184,9 +163,8 @@ func (p *execClient) ClearNetworkConfiguration() (bool, error) {
 }
 
 func (p *execClient) KillProcessByName(processName string) error {
-	cmd := fmt.Sprintf("taskkill /IM %v /F", processName)
-	_, err := p.ExecuteRawCommand(cmd)
-	return err // nolint
+	_, err := p.ExecuteCommand(context.TODO(), "taskkill", "/IM", processName, "/F")
+	return err
 }
 
 // ExecutePowershellCommand executes powershell command
@@ -473,8 +451,11 @@ func GetOSDetails() (map[string]string, error) {
 }
 
 func GetProcessNameByID(pidstr string) (string, error) {
-	pidstr = strings.Trim(pidstr, "\r\n")
-	cmd := fmt.Sprintf("Get-Process -Id %s|Format-List", pidstr)
+	pid, err := strconv.Atoi(strings.TrimSpace(pidstr))
+	if err != nil {
+		return "", errors.Wrapf(err, "invalid pid %q", pidstr)
+	}
+	cmd := fmt.Sprintf("Get-Process -Id %d|Format-List", pid)
 	p := NewExecClient(nil)
 	out, err := p.ExecutePowershellCommand(cmd)
 	if err != nil {
