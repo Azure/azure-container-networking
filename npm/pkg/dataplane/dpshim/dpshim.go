@@ -172,12 +172,9 @@ func (dp *DPShim) AddToSets(setMetadatas []*ipsets.IPSetMetadata, podMetadata *d
 			return npmerrors.Errorf(npmerrors.AppendIPSet, false, fmt.Sprintf("ipset %s is not a hash set", prefixedSetName))
 		}
 
-		cachedPodMetadata, ok := set.IPPodMetadata[podMetadata.PodIP]
-		if ok && cachedPodMetadata.PodKey == podMetadata.PodKey {
-			continue
+		if set.AddPod(podMetadata) {
+			dp.dirtyCache.modifyAddorUpdateSets(prefixedSetName)
 		}
-		set.IPPodMetadata[podMetadata.PodIP] = podMetadata
-		dp.dirtyCache.modifyAddorUpdateSets(prefixedSetName)
 	}
 
 	return nil
@@ -203,20 +200,9 @@ func (dp *DPShim) RemoveFromSets(setMetadatas []*ipsets.IPSetMetadata, podMetada
 			return npmerrors.Errorf(npmerrors.AppendIPSet, false, fmt.Sprintf("RemoveFromSets, ipset %s is not a hash set", prefixedSetName))
 		}
 
-		// in case the IP belongs to a new Pod, then ignore this Delete call as this might be stale
-		cachedPod, exists := set.IPPodMetadata[podMetadata.PodIP]
-		if !exists {
-			continue
+		if set.RemovePod(podMetadata) {
+			dp.dirtyCache.modifyAddorUpdateSets(prefixedSetName)
 		}
-		if cachedPod.PodKey != podMetadata.PodKey {
-			klog.Infof("DeleteFromSet: PodOwner has changed for Ip: %s, setName:%s, Old podKey: %s, new podKey: %s. Ignore the delete as this is stale update",
-				cachedPod.PodIP, prefixedSetName, cachedPod.PodKey, podMetadata.PodKey)
-			continue
-		}
-
-		// update the IP ownership with podkey
-		delete(set.IPPodMetadata, podMetadata.PodIP)
-		dp.dirtyCache.modifyAddorUpdateSets(prefixedSetName)
 	}
 	return nil
 }

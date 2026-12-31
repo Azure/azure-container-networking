@@ -944,6 +944,42 @@ func TestCreateForAllSetTypes(t *testing.T) {
 	}
 }
 
+func TestSharedIPRestore(t *testing.T) {
+	const ip = "10.224.0.23"
+	for _, tc := range []struct {
+		set    *IPSetMetadata
+		suffix string
+		format string
+	}{
+		{keyLabelOfPodSet, "", createNethashFormat},
+		{portSet, ",tcp:80", createPorthashFormat},
+	} {
+		t.Run(tc.set.Name, func(t *testing.T) {
+			mgr := NewIPSetManager(applyAlwaysCfg, common.NewMockIOShim(nil))
+			sets := []*IPSetMetadata{tc.set}
+			member := ip + tc.suffix
+			alias := ip + "/32" + tc.suffix
+			name := tc.set.GetHashedName()
+			require.NoError(t, mgr.AddToSets(sets, alias, "one/pod"))
+			require.NoError(t, mgr.AddToSets(sets, member, "two/pod"))
+
+			restore := mgr.fileCreatorForApply(1).ToString()
+			require.Equal(t, 1, strings.Count(restore, "-A "))
+			require.Contains(t, restore, "-A "+name+" "+member+"\n")
+			save := fmt.Sprintf(tc.format, name) + "\nadd " + name + " " + member + "\n"
+			retry := mgr.fileCreatorForApplyWithSaveFile(1, []byte(save)).ToString()
+			require.NotContains(t, retry, "-A ")
+			require.NotContains(t, retry, "-D ")
+
+			mgr.clearDirtyCache()
+			require.NoError(t, mgr.RemoveFromSets(sets, alias, "one/pod"))
+			require.Zero(t, mgr.dirtyCache.numSetsToAddOrUpdate())
+			require.NoError(t, mgr.RemoveFromSets(sets, member, "two/pod"))
+			require.Contains(t, mgr.fileCreatorForApply(1).ToString(), "-D "+name+" "+member+"\n")
+		})
+	}
+}
+
 func TestDestroy(t *testing.T) {
 	tests := []struct {
 		name         string

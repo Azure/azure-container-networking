@@ -7,12 +7,14 @@ import (
 
 	"github.com/Azure/azure-container-networking/npm/pkg/controlplane"
 	"github.com/Azure/azure-container-networking/npm/pkg/dataplane"
+	"github.com/Azure/azure-container-networking/npm/pkg/dataplane/dpshim"
 	"github.com/Azure/azure-container-networking/npm/pkg/dataplane/ipsets"
 	dpmocks "github.com/Azure/azure-container-networking/npm/pkg/dataplane/mocks"
 	"github.com/Azure/azure-container-networking/npm/pkg/dataplane/policies"
 	"github.com/Azure/azure-container-networking/npm/pkg/protos"
 	"github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/util/wait"
 )
 
@@ -138,6 +140,82 @@ func TestIPSetsApply(t *testing.T) {
 	time.Sleep(sleepAfterChanSent)
 
 	gsp.processNext(wait.NeverStop)
+}
+
+func TestSharedIPHydration(t *testing.T) {
+	const ip = "10.224.0.23"
+	for _, tc := range []struct {
+		set    *ipsets.IPSetMetadata
+		suffix string
+	}{
+		{testKeyPodSet, ""},
+		{ipsets.NewIPSetMetadata("http", ipsets.NamedPorts), ",TCP:80"},
+	} {
+		t.Run(tc.set.Name, func(t *testing.T) {
+			dp := dpmocks.NewDataPlaneWithMockIO(t)
+			controller, err := dpshim.NewDPSim(t.Context().Done())
+			require.NoError(t, err)
+			gsp := &GoalStateProcessor{dp: dp}
+			member := ip + tc.suffix
+			sets := []*ipsets.IPSetMetadata{tc.set}
+			hydrate := func(want ...string) {
+				t.Helper()
+				event, err := controller.HydrateClients()
+				require.NoError(t, err)
+				_, err = gsp.processIPSetsApplyEvent(event.GetPayload()[controlplane.IpsetApply])
+				require.NoError(t, err)
+				cached := dp.GetIPSet(tc.set.GetPrefixName())
+				require.NotNil(t, cached)
+				var keys []string
+				for entry, key := range cached.PodOwners {
+					require.Equal(t, member, entry)
+					keys = append(keys, key)
+				}
+				require.Equal(t, want, keys)
+			}
+			first := dataplane.NewPodMetadata("ns/a", member, "node-a")
+			second := dataplane.NewPodMetadata("ns/b", member, "node-b")
+			alias := dataplane.NewPodMetadata("other/c", ip+"/32"+tc.suffix, "")
+			for _, pod := range []*dataplane.PodMetadata{second, first, second, alias} {
+				require.NoError(t, controller.AddToSets(sets, pod))
+			}
+			hydrate(first.PodKey, second.PodKey, alias.PodKey)
+			hydrate(first.PodKey, second.PodKey, alias.PodKey)
+
+			// Reconnect after missing changes to several owners and a different IP.
+			require.NoError(t, dp.AddToSets(sets, dataplane.NewPodMetadata("old/one", member, "")))
+			require.NoError(t, dp.AddToSets(sets, dataplane.NewPodMetadata("old/two", "10.224.0.24"+tc.suffix, "")))
+			require.NoError(t, controller.RemoveFromSets(sets, first))
+			require.NoError(t, controller.RemoveFromSets(sets, dataplane.NewPodMetadata(alias.PodKey, member, "")))
+			hydrate(second.PodKey)
+			require.NoError(t, controller.RemoveFromSets(sets, second))
+			hydrate()
+		})
+	}
+}
+
+func TestApplySetsLegacyHostPrefix(t *testing.T) {
+	const prefix = "10.224.0.23/32"
+	dp := dpmocks.NewDataPlaneWithMockIO(t)
+	gsp := &GoalStateProcessor{dp: dp}
+	for _, tc := range []struct {
+		set    *ipsets.IPSetMetadata
+		key    string
+		member string
+	}{
+		{testKeyPodSet, "ns/pod", "10.224.0.23"},
+		{ipsets.NewIPSetMetadata("policy", ipsets.CIDRBlocks), "", prefix},
+	} {
+		desired := controlplane.NewControllerIPSets(tc.set)
+		desired.IPPodMetadata[prefix] = dataplane.NewPodMetadata(tc.key, prefix, "")
+		require.NoError(t, gsp.applySets(desired, nil))
+		cached := dp.GetIPSet(tc.set.GetPrefixName())
+		require.NoError(t, gsp.applySets(desired, cached))
+		require.Equal(t, map[string]string{tc.member: tc.key}, cached.IPPodKey)
+		delete(desired.IPPodMetadata, prefix)
+		require.NoError(t, gsp.applySets(desired, cached))
+		require.Empty(t, cached.IPPodKey)
+	}
 }
 
 func TestIPSetsApplyUpdateMembers(t *testing.T) {
