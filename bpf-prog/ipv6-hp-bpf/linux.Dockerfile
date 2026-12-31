@@ -1,7 +1,7 @@
 ARG ARCH
 # IMG=mcr.microsoft.com/oss/go/microsoft/golang:1.26.10-1
 # echo "${IMG}@$(skopeo inspect docker://${IMG} --format '{{.Digest}}')"
-FROM --platform=linux/${ARCH} mcr.microsoft.com/oss/go/microsoft/golang:1.26.12-1@sha256:737a087b06020b14076f26436ad0a4677a3f87714606b02a9745f35bf59f1f8a AS go
+FROM --platform=linux/${ARCH} mcr.microsoft.com/oss/go/microsoft/golang:1.26.12-1@sha256:bf3397483bb8974520834c99d9f55270297d084eb8ef398602586d75e96aa0bc AS go
 ARG VERSION
 ARG DEBUG
 ARG OS
