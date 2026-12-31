@@ -8,9 +8,6 @@ const (
 	StaleHNSCleanupMetricStr = "StaleHNSResourceCleanup"
 
 	// Dimensions
-	orchestratorTypeKey             = "OrchestratorType"
-	nodeIDKey                       = "NodeID"
-	dncPartitionKeyKey              = "DncPartitionKey"
 	HomeAZStr                       = "HomeAZ"
 	IsAZRSupportedStr               = "IsAZRSupported"
 	IsAZRDualStackFixPresentStr     = "IsAZRDualStackFixPresent"
@@ -18,9 +15,8 @@ const (
 	HomeAZErrorMsgStr               = "HomeAZErrorMsg"
 	CNSConfigPropertyStr            = "CNSConfiguration"
 	CNSConfigMD5CheckSumPropertyStr = "CNSConfigurationMD5Checksum"
-	apiServerKey                    = "APIServer"
 
-	// CNS NC Snspshot properties
+	// CNS NC snapshot properties
 	CnsNCSnapshotEventStr         = "CNSNCSnapshot"
 	IpConfigurationStr            = "IPConfiguration"
 	LocalIPConfigurationStr       = "LocalIPConfiguration"

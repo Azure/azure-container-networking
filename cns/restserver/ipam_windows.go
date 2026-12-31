@@ -8,7 +8,7 @@ import (
 	"github.com/Azure/azure-container-networking/aitelemetry"
 	"github.com/Azure/azure-container-networking/cns"
 	"github.com/Azure/azure-container-networking/cns/hnsclient"
-	"github.com/Azure/azure-container-networking/cns/logger"
+	"github.com/Azure/azure-container-networking/cns/logger/v2"
 )
 
 type HNSClient interface {
@@ -97,7 +97,7 @@ func (service *HTTPRestService) ncAlreadyExistsForMAC(ncID, mac string) bool {
 // and any APIPA endpoints) for a SwiftV2 container, then removes the container from EndpointState.
 // Caller must hold the service lock.
 func (service *HTTPRestService) cleanupContainerHNSResources(containerID string) (hnsEndpointID, hnsNetworkID string, _ error) {
-	logger.Printf("[cleanupContainerHNSResources] cleaning up all HNS resources for container %s", containerID) //nolint:staticcheck // TODO: migrate to zap logger
+	service.log().Sugar().Infof("[cleanupContainerHNSResources] cleaning up all HNS resources for container %s", containerID)
 
 	var apipaEndpointID string
 	if endpointKey, ok := resolveEndpointStateKey(service.EndpointState, containerID); ok {
@@ -114,21 +114,21 @@ func (service *HTTPRestService) cleanupContainerHNSResources(containerID string)
 	}
 
 	if apipaEndpointID != "" {
-		logger.Printf("[cleanupContainerHNSResources] deleting APIPA HNS endpoint %s in container %s", apipaEndpointID, containerID) //nolint:staticcheck // TODO: migrate to zap logger
+		service.log().Sugar().Infof("[cleanupContainerHNSResources] deleting APIPA HNS endpoint %s in container %s", apipaEndpointID, containerID)
 		if err := defaultHNSClient.DeleteEndpointByID(apipaEndpointID); err != nil {
 			return hnsEndpointID, hnsNetworkID, fmt.Errorf("failed to delete APIPA HNS endpoint %s in container %s: %w", apipaEndpointID, containerID, err)
 		}
 	}
 
 	if hnsEndpointID != "" {
-		logger.Printf("[cleanupContainerHNSResources] deleting HNS endpoint %s in container %s", hnsEndpointID, containerID) //nolint:staticcheck // TODO: migrate to zap logger
+		service.log().Sugar().Infof("[cleanupContainerHNSResources] deleting HNS endpoint %s in container %s", hnsEndpointID, containerID)
 		if err := defaultHNSClient.DeleteEndpointByID(hnsEndpointID); err != nil {
 			return hnsEndpointID, hnsNetworkID, fmt.Errorf("failed to delete HNS endpoint %s: %w", hnsEndpointID, err)
 		}
 	}
 
 	if hnsNetworkID != "" {
-		logger.Printf("[cleanupContainerHNSResources] deleting HNS network %s in container %s", hnsNetworkID, containerID) //nolint:staticcheck // TODO: migrate to zap logger
+		service.log().Sugar().Infof("[cleanupContainerHNSResources] deleting HNS network %s in container %s", hnsNetworkID, containerID)
 		if err := defaultHNSClient.DeleteNetworkByID(hnsNetworkID); err != nil {
 			return hnsEndpointID, hnsNetworkID, fmt.Errorf("failed to delete HNS network %s: %w", hnsNetworkID, err)
 		}
@@ -138,7 +138,7 @@ func (service *HTTPRestService) cleanupContainerHNSResources(containerID string)
 		return hnsEndpointID, hnsNetworkID, fmt.Errorf("failed to remove container %s from endpoint state file: %w", containerID, err)
 	}
 
-	logger.Printf("[cleanupContainerHNSResources] successfully removed all HNS resources and state for container %s", containerID) //nolint:staticcheck // TODO: migrate to zap logger
+	service.log().Sugar().Infof("[cleanupContainerHNSResources] successfully removed all HNS resources and state for container %s", containerID)
 
 	return hnsEndpointID, hnsNetworkID, nil
 }
@@ -162,7 +162,7 @@ func (service *HTTPRestService) cleanupStaleHNSResources(ncID, mac, apipaIP stri
 			result = "failure"
 			errMsg = returnErr.Error()
 		}
-		logger.SendMetric(aitelemetry.Metric{ //nolint:staticcheck // TODO: migrate to zap logger
+		service.telemetry.TrackMetric(aitelemetry.Metric{
 			Name:  logger.StaleHNSCleanupMetricStr,
 			Value: 1.0,
 			CustomDimensions: map[string]string{

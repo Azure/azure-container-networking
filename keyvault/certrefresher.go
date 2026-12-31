@@ -26,7 +26,7 @@ type tlsCertFetcher interface {
 }
 
 type logger interface {
-	Printf(format string, args ...any)
+	Infof(format string, args ...any)
 	Errorf(format string, args ...any)
 }
 
@@ -55,7 +55,7 @@ func NewCertRefresher(ctx context.Context, kvc tlsCertFetcher, l logger, certNam
 	}
 
 	cf.cert = &cert
-	cf.logger.Printf("initial certificate fetched: %s", &cf)
+	cf.logger.Infof("initial certificate fetched: %s", &cf)
 	return &cf, nil
 }
 
@@ -113,13 +113,13 @@ func (c *CertRefresher) refresh(ctx context.Context) error {
 	defer c.m.Unlock()
 
 	if latestCert.Leaf.Equal(c.cert.Leaf) {
-		c.logger.Printf("certificate unchanged. certificate %s", c)
+		c.logger.Infof("certificate unchanged. certificate %s", c)
 		return nil
 	}
 
 	oldThumbprint := sha1String(c.cert.Leaf.Raw)
 	c.cert = &latestCert
-	c.logger.Printf("certificate refreshed. old sha1 thumbprint: %s, certificate: %s", oldThumbprint, c)
+	c.logger.Infof("certificate refreshed. old sha1 thumbprint: %s, certificate: %s", oldThumbprint, c)
 
 	return nil
 }

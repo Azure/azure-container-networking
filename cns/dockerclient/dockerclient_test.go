@@ -9,25 +9,11 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/wireserver"
 	"github.com/stretchr/testify/require"
 )
 
-func setupLogger(t *testing.T) {
-	t.Helper()
-	previous := logger.Log
-	testLogger, err := logger.New("dockerclient", 0, 0, t.TempDir())
-	require.NoError(t, err)
-	logger.Log = testLogger
-	t.Cleanup(func() {
-		testLogger.Close()
-		logger.Log = previous
-	})
-}
-
 func TestNetworkNameInRequestPath(t *testing.T) {
-	setupLogger(t)
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -48,7 +34,6 @@ func TestNetworkNameInRequestPath(t *testing.T) {
 }
 
 func TestCreateNetworkPreservesSubnet(t *testing.T) {
-	setupLogger(t)
 	const subnet = "2001:0DB8:0001::/64"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var cfg NetworkConfiguration
@@ -77,7 +62,6 @@ func (f cleanupInterfaces) GetInterfaces(ctx context.Context) (*wireserver.GetIn
 }
 
 func TestDeleteNetworkFinishesCleanupAfterDisconnect(t *testing.T) {
-	setupLogger(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

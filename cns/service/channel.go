@@ -47,7 +47,7 @@ func initializeAzureHost(ctx context.Context, service *restserver.HTTPRestServic
 	}
 
 	cns.GlobalPodInfoScheme = cns.InfraIDPodInfoScheme
-	provider, err := getPodInfoByIPProvider(manageEndpointState, service.EndpointStateStore)
+	provider, err := getPodInfoByIPProvider(manageEndpointState, service.EndpointStateStore, service.Log())
 	if err != nil {
 		return errors.Wrap(err, "[Azure CNS] Failed to get PodInfoByIPProvider")
 	}

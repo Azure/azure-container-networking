@@ -7,12 +7,11 @@ import (
 	"github.com/Azure/azure-container-networking/zapai"
 	"github.com/microsoft/ApplicationInsights-Go/appinsights"
 	"github.com/pkg/errors"
-	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
 
 type AppInsightsConfig struct {
-	level            zapcore.Level   `json:"-"` // Zero value is default Info level.
+	level            zapcore.Level   `json:"-"`
 	Level            string          `json:"level"`
 	IKey             string          `json:"ikey"`
 	GracePeriod      time.Duration   `json:"grace_period"`
@@ -42,26 +41,11 @@ func (c *AppInsightsConfig) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// ApplicationInsightsCore builds a zapcore.Core that sends logs to Application Insights.
-// The first return is the core, the second is a function to close the sink.
-func ApplicationInsightsCore(cfg *AppInsightsConfig) (zapcore.Core, func(), error) {
-	// build the AI config
-	aicfg := *appinsights.NewTelemetryConfiguration(cfg.IKey)
-	aicfg.MaxBatchSize = cfg.MaxBatchSize
-	aicfg.MaxBatchInterval = cfg.MaxBatchInterval.Duration
-	sinkcfg := zapai.SinkConfig{
-		GracePeriod:            cfg.GracePeriod.Duration,
-		TelemetryConfiguration: aicfg,
+func ApplicationInsightsCore(cfg *AppInsightsConfig, track func(*appinsights.TraceTelemetry), flush func()) zapcore.Core {
+	// CNS sends debug traces even when local logs start at info.
+	level := zapcore.DebugLevel
+	if cfg.Level != "" {
+		level = cfg.level
 	}
-	// open the AI zap sink
-	sink, aiclose, err := zap.Open(sinkcfg.URI())
-	if err != nil {
-		return nil, aiclose, errors.Wrap(err, "failed to open AI sink")
-	}
-	// build the AI core
-	core := zapai.NewCore(cfg.level, sink)
-	core = core.WithFieldMappers(zapai.DefaultMappers)
-	// add normalized fields for the built-in AI Tags
-
-	return core.With(cfg.Fields), aiclose, nil
+	return zapai.NewTraceCore(level, track, flush).WithFieldMappers(zapai.DefaultMappers).With(cfg.Fields)
 }

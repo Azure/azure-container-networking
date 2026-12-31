@@ -51,5 +51,11 @@ func FileCore(cfg *FileConfig) (zapcore.Core, func(), error) {
 	encoderConfig := zap.NewProductionEncoderConfig()
 	encoderConfig.EncodeTime = zapcore.ISO8601TimeEncoder
 	jsonEncoder := zapcore.NewJSONEncoder(encoderConfig)
-	return zapcore.NewCore(&ctrlzap.KubeAwareEncoder{Encoder: jsonEncoder}, zapcore.AddSync(filesink), cfg.level), func() { _ = filesink.Close() }, nil
+	return zapcore.NewCore(&ctrlzap.KubeAwareEncoder{Encoder: jsonEncoder}, zapcore.AddSync(filesink), cfg.level).With(cfg.Fields), func() { _ = filesink.Close() }, nil
+}
+
+func (cfg *FileConfig) SetDefaultLevel(level zapcore.Level) {
+	if cfg.Level == "" {
+		cfg.level = level
+	}
 }

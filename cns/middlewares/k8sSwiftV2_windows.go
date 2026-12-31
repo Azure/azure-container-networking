@@ -9,12 +9,12 @@ import (
 
 	"github.com/Azure/azure-container-networking/cns"
 	"github.com/Azure/azure-container-networking/cns/configuration"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/middlewares/utils"
 	"github.com/Azure/azure-container-networking/cns/types"
 	"github.com/Azure/azure-container-networking/crd/multitenancy/api/v1alpha1"
 	"github.com/Azure/azure-container-networking/network/policy"
 	"github.com/pkg/errors"
+	"go.uber.org/zap"
 	v1 "k8s.io/api/core/v1"
 )
 
@@ -154,9 +154,9 @@ func (k *K8sSWIFTv2Middleware) IPConfigsRequestHandlerWrapper(defaultHandler, fa
 				if podRespCode == types.Success {
 					defaultDenyEnabled, labelErr := defaultDenyEnabledOnPod(pod)
 					if labelErr != nil {
-						logger.Errorf("[SWIFTv2Middleware] Error parsing default-deny label, not applying default deny: %v", labelErr)
+						k.log().Sugar().Errorf("[SWIFTv2Middleware] Error parsing default-deny label, not applying default deny: %v", labelErr)
 					} else if defaultDenyEnabled {
-						applyDefaultDenyToInfraNIC(podInfo, ipConfigsResp)
+						k.applyDefaultDenyToInfraNIC(podInfo, ipConfigsResp)
 					}
 				}
 			}
@@ -196,7 +196,7 @@ func (k *K8sSWIFTv2Middleware) IPConfigsRequestHandlerWrapper(defaultHandler, fa
 			if err != nil {
 				_, err = failureHandler(ctx, req)
 				if err != nil {
-					logger.Errorf("failed to release default IP config : %v", err)
+					k.log().Sugar().Errorf("failed to release default IP config : %v", err)
 				}
 			}
 		}()
@@ -287,7 +287,7 @@ func defaultDenyEnabledOnPod(pod v1.Pod) (bool, error) {
 // The caller is responsible for checking that the pod opts in via
 // configuration.LabelPodDefaultDeny before invoking this. The resulting Block ACLs
 // are installed on the InfraNIC HCN endpoint in HNS without requiring a PNI/MTPNC.
-func applyDefaultDenyToInfraNIC(podInfo cns.PodInfo, resp *cns.IPConfigsResponse) {
+func (k *K8sSWIFTv2Middleware) applyDefaultDenyToInfraNIC(podInfo cns.PodInfo, resp *cns.IPConfigsResponse) {
 	if resp == nil || len(resp.PodIPInfo) == 0 {
 		return
 	}
@@ -296,7 +296,7 @@ func applyDefaultDenyToInfraNIC(podInfo cns.PodInfo, resp *cns.IPConfigsResponse
 		// Match InfraNIC explicitly or the legacy/empty NICType, mirroring cns.NICType.IsInfraOrLegacy().
 		if ipInfo.NICType == cns.InfraNIC || ipInfo.NICType == "" {
 			ipInfo.EndpointPolicies = append(ipInfo.EndpointPolicies, defaultDenyEgressPolicy, defaultDenyIngressPolicy)
-			logger.Printf("[DefaultDenyLabel] applied default-deny ACLs to InfraNIC for pod %s", podInfo.Name())
+			k.log().Info("applied default-deny ACLs to InfraNIC", zap.String("pod", podInfo.Name()))
 			return
 		}
 	}

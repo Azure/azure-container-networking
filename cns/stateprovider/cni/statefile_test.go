@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -38,8 +37,4 @@ func TestWriteObjectToFile(t *testing.T) {
 	b, err := os.ReadFile(name)
 	require.NoError(t, err)
 	assert.Equal(t, string(b), "{}")
-}
-
-func init() {
-	logger.InitLogger("testlogs", 0, 0, "./")
 }

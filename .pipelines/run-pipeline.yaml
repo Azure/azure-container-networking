@@ -49,7 +49,7 @@ stages:
     ACN_DIR: drop_setup_env_source
     ACN_PACKAGE_PATH: github.com/Azure/azure-container-networking
     CNI_AI_PATH: $(ACN_PACKAGE_PATH)/telemetry.aiMetadata
-    CNS_AI_PATH: $(ACN_PACKAGE_PATH)/cns/logger.aiMetadata
+    CNS_AI_PATH: $(ACN_PACKAGE_PATH)/cns/logger/v2.aiMetadata
     NPM_AI_PATH: $(ACN_PACKAGE_PATH)/npm.aiMetadata
 
     STORAGE_ID: $[ stageDependencies.setup.env.outputs['EnvironmentalVariables.StorageID'] ]

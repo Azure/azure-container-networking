@@ -6,11 +6,11 @@ import (
 	"os"
 	"sync"
 
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/multitenantcontroller"
 	"github.com/Azure/azure-container-networking/cns/restserver"
 	"github.com/Azure/azure-container-networking/crd"
 	ncapi "github.com/Azure/azure-container-networking/crd/multitenantnetworkcontainer/api/v1alpha1"
+	"go.uber.org/zap"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
@@ -39,11 +39,6 @@ type requestController struct {
 
 // New creates a new multi-tenant CRD operator.
 func New(restService *restserver.HTTPRestService, kubeconfig *rest.Config, enableIPv6 bool) (*requestController, error) { //nolint:revive // Preserve the existing concrete return type.
-	// Check that logger package has been initialized.
-	if logger.Log == nil {
-		return nil, errors.New("Must initialize logger before calling")
-	}
-
 	// Check that NODENAME environment variable is set. NODENAME is name of node running this program.
 	nodeName := os.Getenv(nodeNameEnvVar)
 	if nodeName == "" {
@@ -67,7 +62,7 @@ func New(restService *restserver.HTTPRestService, kubeconfig *rest.Config, enabl
 		Metrics: ctrlmetrics.Options{BindAddress: prometheusAddress},
 	})
 	if err != nil {
-		logger.Errorf("Error creating new multiTenantController: %v", err)
+		zap.S().Errorf("Error creating new multiTenantController: %v", err)
 		return nil, err
 	}
 
@@ -79,7 +74,7 @@ func New(restService *restserver.HTTPRestService, kubeconfig *rest.Config, enabl
 		EnableIPv6:     enableIPv6,
 	}
 	if err := reconciler.SetupWithManager(mgr); err != nil {
-		logger.Errorf("Error setting up new multiTenantCrdReconciler: %v", err)
+		zap.S().Errorf("Error setting up new multiTenantCrdReconciler: %v", err)
 		return nil, err
 	}
 
@@ -94,17 +89,17 @@ func New(restService *restserver.HTTPRestService, kubeconfig *rest.Config, enabl
 
 // StartMultiTenantController starts the Reconciler loop which watches for CRD status updates.
 func (rc *requestController) Start(ctx context.Context) error {
-	logger.Printf("Starting MultiTenantController")
+	zap.L().Info("Starting MultiTenantController")
 
 	// Setting the started state
 	rc.lock.Lock()
 	rc.Started = true
 	rc.lock.Unlock()
 
-	logger.Printf("Starting reconcile loop")
+	zap.L().Info("Starting reconcile loop")
 	if err := rc.mgr.Start(ctx); err != nil {
 		if crd.IsNotDefined(err) {
-			logger.Errorf("multi-tenant CRD is not defined on cluster, starting reconcile loop failed: %v", err)
+			zap.S().Errorf("multi-tenant CRD is not defined on cluster, starting reconcile loop failed: %v", err)
 			os.Exit(1)
 		}
 

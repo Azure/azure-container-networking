@@ -13,11 +13,11 @@ import (
 	"net/url"
 	"regexp"
 
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/wireserver"
 	"github.com/Azure/azure-container-networking/common"
 	"github.com/Azure/azure-container-networking/platform"
 	"github.com/pkg/errors"
+	"go.uber.org/zap"
 )
 
 const (
@@ -60,7 +60,7 @@ func NewDefaultClient(wscli interfaceGetter) (*Client, error) {
 
 // NetworkExists tries to retrieve a network from docker (if it exists).
 func (c *Client) NetworkExists(networkName string) error {
-	logger.Printf("[Azure CNS] NetworkExists")
+	zap.L().Info("[Azure CNS] NetworkExists")
 
 	if err := ValidateNetworkName(networkName); err != nil {
 		return err
@@ -68,7 +68,7 @@ func (c *Client) NetworkExists(networkName string) error {
 	res, err := http.Get(
 		c.connectionURL + inspectNetworkPath + url.PathEscape(networkName))
 	if err != nil {
-		logger.Errorf("[Azure CNS] Error received from http Post for docker network inspect %v %v", networkName, err.Error())
+		zap.S().Errorf("[Azure CNS] Error received from http Post for docker network inspect %v %v", networkName, err.Error())
 		return err
 	}
 
@@ -76,13 +76,13 @@ func (c *Client) NetworkExists(networkName string) error {
 
 	// network exists
 	if res.StatusCode == 200 {
-		logger.Debugf("[Azure CNS] Network with name %v already exists. Docker return code: %v", networkName, res.StatusCode)
+		zap.S().Debugf("[Azure CNS] Network with name %v already exists. Docker return code: %v", networkName, res.StatusCode)
 		return nil
 	}
 
 	// network not found
 	if res.StatusCode == 404 {
-		logger.Debugf("[Azure CNS] Network with name %v does not exist. Docker return code: %v", networkName, res.StatusCode)
+		zap.S().Debugf("[Azure CNS] Network with name %v does not exist. Docker return code: %v", networkName, res.StatusCode)
 		return fmt.Errorf("Network not found")
 	}
 
@@ -91,7 +91,7 @@ func (c *Client) NetworkExists(networkName string) error {
 
 // CreateNetwork creates a network using docker network create.
 func (c *Client) CreateNetwork(ctx context.Context, networkName string, nicInfo *wireserver.InterfaceInfo, options map[string]interface{}) error {
-	logger.Printf("[Azure CNS] CreateNetwork")
+	zap.L().Info("[Azure CNS] CreateNetwork")
 
 	if err := ValidateNetworkName(networkName); err != nil {
 		return err
@@ -132,7 +132,7 @@ func (c *Client) CreateNetwork(ctx context.Context, networkName string, nicInfo 
 		netConfig.Options[networkMode] = bridgeMode
 	}
 
-	logger.Printf("[Azure CNS] Going to create network with config: %+v", netConfig)
+	zap.S().Infof("[Azure CNS] Going to create network with config: %+v", netConfig)
 
 	netConfigJSON := new(bytes.Buffer)
 	err = json.NewEncoder(netConfigJSON).Encode(netConfig)
@@ -145,7 +145,7 @@ func (c *Client) CreateNetwork(ctx context.Context, networkName string, nicInfo 
 		common.JsonContent,
 		netConfigJSON)
 	if err != nil {
-		logger.Printf("[Azure CNS] Error received from http Post for docker network create %v", networkName)
+		zap.S().Infof("[Azure CNS] Error received from http Post for docker network create %v", networkName)
 		return err
 	}
 
@@ -167,7 +167,7 @@ func (c *Client) CreateNetwork(ctx context.Context, networkName string, nicInfo 
 		// Docker created the network. Finish SNAT even if the caller disconnects.
 		err = platform.SetOutboundSNAT(context.WithoutCancel(ctx), subnet)
 		if err != nil {
-			logger.Printf("[Azure CNS] Error setting up SNAT outbound rule %v", err)
+			zap.S().Infof("[Azure CNS] Error setting up SNAT outbound rule %v", err)
 		}
 	}
 
@@ -176,7 +176,7 @@ func (c *Client) CreateNetwork(ctx context.Context, networkName string, nicInfo 
 
 // DeleteNetwork removes the Docker network and its outbound SNAT rule.
 func (c *Client) DeleteNetwork(ctx context.Context, networkName string) error {
-	logger.Printf("[Azure CNS] DeleteNetwork")
+	zap.L().Info("[Azure CNS] DeleteNetwork")
 
 	if err := ValidateNetworkName(networkName); err != nil {
 		return err
@@ -186,7 +186,7 @@ func (c *Client) DeleteNetwork(ctx context.Context, networkName string) error {
 	ctx = context.WithoutCancel(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, deleteURL, nil)
 	if err != nil {
-		logger.Printf("[Azure CNS] Error received while creating http DELETE request for network delete %v %v", networkName, err.Error())
+		zap.S().Infof("[Azure CNS] Error received while creating http DELETE request for network delete %v %v", networkName, err.Error())
 		return err
 	}
 
@@ -194,7 +194,7 @@ func (c *Client) DeleteNetwork(ctx context.Context, networkName string) error {
 	client := &http.Client{}
 	res, err := client.Do(req)
 	if err != nil {
-		logger.Printf("[Azure CNS] HTTP Post returned error %v", err.Error())
+		zap.S().Infof("[Azure CNS] HTTP Post returned error %v", err.Error())
 		return err
 	}
 
@@ -219,7 +219,7 @@ func (c *Client) DeleteNetwork(ctx context.Context, networkName string) error {
 			"-m", "iprange", "!", "--dst-range", "168.63.129.16", "-m", "addrtype", "!", "--dst-type", "local",
 			"!", "-d", prefix.String(), "-j", "MASQUERADE")
 		if err != nil {
-			logger.Printf("[Azure CNS] Error Removing Outbound SNAT rule %v", err)
+			zap.S().Infof("[Azure CNS] Error Removing Outbound SNAT rule %v", err)
 		}
 
 		return nil

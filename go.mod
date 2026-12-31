@@ -5,7 +5,7 @@ go 1.26.6
 toolchain go1.27.5
 
 require (
-	github.com/Azure/azure-container-networking/zapai v0.0.3
+	github.com/Azure/azure-container-networking/zapai v0.0.3-0.20261215212126-ebf89cb40300
 	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.24.1
 	github.com/Azure/azure-sdk-for-go/sdk/azidentity v1.15.0
 	github.com/Azure/azure-sdk-for-go/sdk/keyvault/azsecrets v0.12.0
@@ -187,6 +187,9 @@ require (
 	sigs.k8s.io/randfill v1.0.0 // indirect
 	sigs.k8s.io/structured-merge-diff/v6 v6.4.2 // indirect
 )
+
+// v0.0.3 lacks NewTraceCore but sorts above the pinned pseudo-version.
+exclude github.com/Azure/azure-container-networking/zapai v0.0.3
 
 replace (
 	github.com/onsi/ginkgo => github.com/onsi/ginkgo v1.12.0

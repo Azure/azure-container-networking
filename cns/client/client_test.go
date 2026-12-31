@@ -20,7 +20,6 @@ import (
 	"github.com/Azure/azure-container-networking/cns"
 	"github.com/Azure/azure-container-networking/cns/common"
 	"github.com/Azure/azure-container-networking/cns/fakes"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/restserver"
 	"github.com/Azure/azure-container-networking/cns/types"
 	acncommon "github.com/Azure/azure-container-networking/common"
@@ -29,6 +28,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 )
 
 const (
@@ -144,28 +144,15 @@ func runTestMain(m *testing.M) int {
 	_ = tmpFileState.Close()
 	defer os.Remove(tmpFileState.Name())
 
-	tmpLogDir, err := os.MkdirTemp("", "cns-")
-	fmt.Printf("logdir: %+v", tmpLogDir)
-
-	if err != nil {
-		fmt.Println(err)
-		return 1
-	}
-
-	defer os.RemoveAll(tmpLogDir)
-
-	logName := "azure-cns.log"
-	fmt.Printf("Test logger file: %v", tmpLogDir+"/"+logName)
 	fmt.Printf("Test state :%v", tmpFileState.Name())
 
-	logger.InitLogger(logName, 0, 0, tmpLogDir+"/")
 	config := common.ServiceConfig{}
 
 	httpRestService, err := restserver.NewHTTPRestService(&config, &fakes.WireserverClientFake{},
 		&fakes.WireserverProxyFake{}, &restserver.IPtablesProvider{}, &fakes.NMAgentClientFake{}, nil, nil, nil,
 		fakes.NewMockIMDSClient())
 	if err != nil {
-		logger.Errorf("Failed to create CNS object, err:%v.\n", err)
+		zap.S().Errorf("Failed to create CNS object, err:%v.\n", err)
 		return 1
 	}
 	svc = httpRestService
@@ -176,7 +163,7 @@ func runTestMain(m *testing.M) int {
 
 		err = httpRestService.Init(&config)
 		if err != nil {
-			logger.Errorf("Failed to initialize HttpService, err:%v.\n", err)
+			zap.S().Errorf("Failed to initialize HttpService, err:%v.\n", err)
 			return 1
 		}
 		defer httpRestService.Stop()

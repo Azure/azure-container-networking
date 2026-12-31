@@ -9,7 +9,6 @@ import (
 
 	"github.com/Azure/azure-container-networking/cns/configuration"
 	"github.com/Azure/azure-container-networking/cns/deviceplugin"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/crd/multitenancy"
 	mtv1alpha1 "github.com/Azure/azure-container-networking/crd/multitenancy/api/v1alpha1"
 	"github.com/google/go-cmp/cmp"
@@ -74,7 +73,7 @@ func startDevicePlugins(ctx context.Context, z *zap.Logger) {
 func pollNodeInfoCRDAndUpdatePlugin(ctx context.Context, zlog *zap.Logger, pluginManager *deviceplugin.PluginManager) error {
 	kubeConfig, err := ctrl.GetConfig()
 	if err != nil {
-		logger.Log.Errorf("Failed to get kubeconfig for request controller: %v", err)
+		zlog.Sugar().Errorf("Failed to get kubeconfig for request controller: %v", err)
 		return errors.Wrap(err, "failed to get kubeconfig")
 	}
 	kubeConfig.UserAgent = "azure-cns-" + version

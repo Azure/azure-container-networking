@@ -14,10 +14,10 @@ import (
 
 	"github.com/Azure/azure-container-networking/cns"
 	"github.com/Azure/azure-container-networking/cns/configuration"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	acn "github.com/Azure/azure-container-networking/common"
 	"github.com/avast/retry-go/v4"
 	"github.com/pkg/errors"
+	"go.uber.org/zap"
 )
 
 const (
@@ -31,7 +31,7 @@ var (
 	errDNCRegistration        = errors.New("[Azure CNS] Failed to register node, DNC replied with http status code")
 )
 
-func startManaged(ctx context.Context, service cns.HTTPService, nmaClient NodeInterrogator, settings configuration.ManagedSettings) error {
+func startManaged(ctx context.Context, service cns.HTTPService, nmaClient NodeInterrogator, settings configuration.ManagedSettings, z *zap.Logger) error {
 	privateEndpoint, infravnet, nodeID := settings.PrivateEndpoint, settings.InfrastructureNetworkID, settings.NodeID
 	if privateEndpoint == "" || infravnet == "" || nodeID == "" {
 		return fmt.Errorf("%w: PrivateEndpoint: %s InfrastructureNetworkID: %s NodeID: %s",
@@ -42,10 +42,13 @@ func startManaged(ctx context.Context, service cns.HTTPService, nmaClient NodeIn
 	service.SetOption(acn.OptInfrastructureNetworkID, infravnet)
 	service.SetOption(acn.OptNodeID, nodeID)
 
-	if err := registerNode(ctx, http.DefaultClient, service, privateEndpoint, infravnet, nodeID, nmaClient); err != nil {
+	z = z.With(zap.String("nodeID", nodeID), zap.String("infraVnet", infravnet), zap.String("privateEndpoint", privateEndpoint))
+	z.Info("registering node")
+	if err := registerNode(ctx, http.DefaultClient, service, privateEndpoint, infravnet, nodeID, nmaClient, z); err != nil {
 		return fmt.Errorf("[Azure CNS] Registering Node failed with error: %w PrivateEndpoint: %s InfrastructureNetworkID: %s NodeID: %s",
 			err, privateEndpoint, infravnet, nodeID)
 	}
+	z.Info("node registered")
 	go func() {
 		tickerChannel := time.Tick(time.Duration(settings.NodeSyncIntervalInSeconds) * time.Second)
 		for range tickerChannel {
@@ -66,9 +69,7 @@ type httpDoer interface {
 }
 
 // RegisterNode - Tries to register node with DNC when CNS is started in managed DNC mode
-func registerNode(ctx context.Context, httpClient httpDoer, httpRestService cns.HTTPService, dncEP, infraVnet, nodeID string, ni NodeInterrogator) error {
-	logger.Log.Printf("[Azure CNS] Registering node %s with Infrastructure Network: %s PrivateEndpoint: %s", nodeID, infraVnet, dncEP)
-
+func registerNode(ctx context.Context, httpClient httpDoer, httpRestService cns.HTTPService, dncEP, infraVnet, nodeID string, ni NodeInterrogator, z *zap.Logger) error {
 	var (
 		numCPU              = runtime.NumCPU()
 		url                 = fmt.Sprintf(acn.RegisterNodeURLFmt, dncEP, infraVnet, nodeID, dncAPIVersion)
@@ -93,7 +94,8 @@ func registerNode(ctx context.Context, httpClient httpDoer, httpRestService cns.
 	// CNS tries to register Node for maximum of an hour.
 	err := retry.Do(func() error {
 		return errors.Wrap(sendRegisterNodeRequest(ctx, httpClient, httpRestService, nodeRegisterRequest, url), "failed to sendRegisterNodeRequest")
-	}, retry.Delay(acn.FiveSeconds), retry.Attempts(maxRetryNodeRegister), retry.DelayType(retry.FixedDelay))
+	}, retry.Delay(acn.FiveSeconds), retry.Attempts(maxRetryNodeRegister), retry.DelayType(retry.FixedDelay),
+		retry.OnRetry(func(_ uint, err error) { z.Error("node registration failed", zap.Error(err)) }))
 
 	return errors.Wrap(err, fmt.Sprintf("[Azure CNS] Failed to register node %s after maximum reties for an hour with Infrastructure Network: %s PrivateEndpoint: %s",
 		nodeID, infraVnet, dncEP))
@@ -104,7 +106,6 @@ func sendRegisterNodeRequest(ctx context.Context, httpClient httpDoer, httpRestS
 	var body bytes.Buffer
 	err := json.NewEncoder(&body).Encode(nodeRegisterRequest) //nolint:musttag // DNC uses the existing Go field names.
 	if err != nil {
-		logger.Log.Errorf("Failed to register node while encoding json failed with non-retryable err %v", err)
 		return errors.Wrap(retry.Unrecoverable(err), "failed to sendRegisterNodeRequest")
 	}
 
@@ -123,18 +124,15 @@ func sendRegisterNodeRequest(ctx context.Context, httpClient httpDoer, httpRestS
 
 	if response.StatusCode != http.StatusOK {
 		err = fmt.Errorf("%w %d", errDNCRegistration, response.StatusCode)
-		logger.Log.Errorf("%s", err.Error())
 		return errors.Wrap(err, "failed to sendRegisterNodeRequest")
 	}
 
 	var req cns.SetOrchestratorTypeRequest
 	err = json.NewDecoder(response.Body).Decode(&req) //nolint:musttag // DNC uses the existing Go field names.
 	if err != nil {
-		logger.Log.Errorf("decoding Node Register response json failed with err %v", err)
 		return errors.Wrap(err, "failed to sendRegisterNodeRequest")
 	}
 	httpRestService.SetNodeOrchestrator(&req)
 
-	logger.Log.Printf("[Azure CNS] Node Registered")
 	return nil
 }

@@ -10,7 +10,6 @@ import (
 	"github.com/Azure/azure-container-networking/cns/common"
 	"github.com/Azure/azure-container-networking/cns/configuration"
 	"github.com/Azure/azure-container-networking/cns/grpc"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/restserver"
 	restserverv2 "github.com/Azure/azure-container-networking/cns/restserver/v2"
 	"github.com/pkg/errors"
@@ -42,13 +41,13 @@ func startListeners(ctx context.Context, z *zap.Logger, service *restserver.HTTP
 		// Start the gRPC server
 		go func() {
 			if grpcErr := server.Start(); grpcErr != nil {
-				logger.Log.Errorf("[Listener] Could not start gRPC server: %v", grpcErr)
+				z.Sugar().Errorf("[Listener] Could not start gRPC server: %v", grpcErr)
 				return
 			}
 		}()
 	}
 
-	logger.Log.Printf("[Azure CNS] Start HTTP Remote server")
+	z.Info("[Azure CNS] Start HTTP Remote server")
 	if enablePprof {
 		service.RegisterPProfEndpoints()
 	}
@@ -59,7 +58,7 @@ func startListeners(ctx context.Context, z *zap.Logger, service *restserver.HTTP
 	// if user does not provide cns url by -c option, then start http local server
 	// TODO: we will deprecated -c option in next phase and start local server in any case
 	if config.Server.EnableLocalServer {
-		logger.Log.Printf("[Azure CNS] Start HTTP local server")
+		z.Info("[Azure CNS] Start HTTP local server")
 
 		var localServerURL string
 		if config.Server.Port != "" {
@@ -73,7 +72,7 @@ func startListeners(ctx context.Context, z *zap.Logger, service *restserver.HTTP
 			go func() {
 				err := httpLocalRestService.Start(ctx, localServerURL)
 				if err != nil {
-					logger.Log.Errorf("Failed to start local echo server, err:%v.\n", err)
+					z.Sugar().Errorf("Failed to start local echo server, err:%v.\n", err)
 					return
 				}
 			}()

@@ -5,7 +5,6 @@ import (
 	"net/http"
 
 	"github.com/Azure/azure-container-networking/cns"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/restserver"
 	"github.com/labstack/echo/v4"
 	"github.com/pkg/errors"
@@ -49,14 +48,12 @@ func (s Server) Start(ctx context.Context, addr string) error {
 	e := s.newEcho()
 
 	if err := e.Start(addr); err != nil {
-		logger.Errorf("failed to run echo server due to %+v", err)
 		return errors.Wrap(err, "failed to start echo server")
 	}
 
 	// after context is done, shutdown local server
 	<-ctx.Done()
 	if err := e.Shutdown(ctx); err != nil {
-		logger.Errorf("failed to shutdown echo server due to %+v", err)
 		return errors.Wrap(err, "failed to shutdown echo server")
 	}
 

@@ -9,8 +9,8 @@ import (
 	"os"
 
 	"github.com/Azure/azure-container-networking/cns"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/containernetworking/cni/libcni"
+	"go.uber.org/zap"
 )
 
 func createOrUpdateInterface(createNetworkContainerRequest cns.CreateNetworkContainerRequest) error {
@@ -22,35 +22,35 @@ func setWeakHostOnInterface(ipAddress, ncID string) error {
 }
 
 func updateInterface(createNetworkContainerRequest cns.CreateNetworkContainerRequest, netpluginConfig *NetPluginConfiguration) error {
-	logger.Printf("[Azure CNS] update interface operation called.")
+	zap.L().Info("[Azure CNS] update interface operation called.")
 
 	// Currently update via CNI is only supported for ACI type
 	if createNetworkContainerRequest.NetworkContainerType != cns.AzureContainerInstance {
-		logger.Printf("[Azure CNS] operation is only supported for AzureContainerInstance types.")
+		zap.L().Info("[Azure CNS] operation is only supported for AzureContainerInstance types.")
 		return nil
 	}
 
 	if netpluginConfig == nil {
 		err := errors.New("Network plugin configuration cannot be nil.")
-		logger.Printf("[Azure CNS] Update interface failed with error %v", err)
+		zap.S().Infof("[Azure CNS] Update interface failed with error %v", err)
 		return err
 	}
 
 	if _, err := os.Stat(netpluginConfig.path); err != nil {
 		if os.IsNotExist(err) {
 			msg := "[Azure CNS] Unable to find " + netpluginConfig.path + ", cannot continue."
-			logger.Printf("%s", msg) //nolint:staticcheck // will migrate to logger/v2
+			zap.S().Infof("%s", msg)
 			return errors.New(msg)
 		}
 	}
 
 	podInfo, err := cns.UnmarshalPodInfo(createNetworkContainerRequest.OrchestratorContext)
 	if err != nil {
-		logger.Printf("[Azure CNS] Unmarshalling %s failed with error %v", createNetworkContainerRequest.NetworkContainerType, err)
+		zap.S().Infof("[Azure CNS] Unmarshalling %s failed with error %v", createNetworkContainerRequest.NetworkContainerType, err)
 		return err
 	}
 
-	logger.Printf("[Azure CNS] Going to update networking for the pod with Pod info %+v", podInfo)
+	zap.S().Infof("[Azure CNS] Going to update networking for the pod with Pod info %+v", podInfo)
 
 	rt := &libcni.RuntimeConf{
 		ContainerID: "", // Not needed for CNI update operation
@@ -62,19 +62,19 @@ func updateInterface(createNetworkContainerRequest cns.CreateNetworkContainerReq
 		},
 	}
 
-	logger.Printf("[Azure CNS] run time configuration for CNI plugin info %+v", rt)
+	zap.S().Infof("[Azure CNS] run time configuration for CNI plugin info %+v", rt)
 
 	netConfig, err := getNetworkConfig(netpluginConfig.networkConfigPath)
 	if err != nil {
-		logger.Printf("[Azure CNS] Failed to build network configuration with error %v", err)
+		zap.S().Infof("[Azure CNS] Failed to build network configuration with error %v", err)
 		return err
 	}
 
-	logger.Printf("[Azure CNS] network configuration info %v", string(netConfig))
+	zap.S().Infof("[Azure CNS] network configuration info %v", string(netConfig))
 
 	err = execPlugin(rt, netConfig, cniUpdate, netpluginConfig.path)
 	if err != nil {
-		logger.Printf("[Azure CNS] Failed to update network with error %v", err)
+		zap.S().Infof("[Azure CNS] Failed to update network with error %v", err)
 		return err
 	}
 

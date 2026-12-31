@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/Azure/azure-container-networking/cns"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	cnstypes "github.com/Azure/azure-container-networking/cns/types"
 	"github.com/Azure/azure-container-networking/crd/nodenetworkconfig/api/v1alpha"
 	"github.com/pkg/errors"
@@ -19,7 +18,6 @@ import (
 )
 
 func TestReconcilePlatformSink(t *testing.T) {
-	logger.InitLogger("", 0, 0, "") //nolint:staticcheck // legacy reconciler logger
 
 	ipv6 := validOverlayNC
 	ipv6.ID, ipv6.PrimaryIP, ipv6.SubnetAddressSpace = "ipv6", "fd00::7/120", "fd00::/64"

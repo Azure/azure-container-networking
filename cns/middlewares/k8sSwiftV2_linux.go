@@ -7,7 +7,6 @@ import (
 
 	"github.com/Azure/azure-container-networking/cns"
 	"github.com/Azure/azure-container-networking/cns/configuration"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/middlewares/utils"
 	"github.com/Azure/azure-container-networking/cns/types"
 	"github.com/Azure/azure-container-networking/crd/multitenancy/api/v1alpha1"
@@ -16,7 +15,7 @@ import (
 
 // setRoutes sets the routes for podIPInfo used in SWIFT V2 scenario.
 func (k *K8sSWIFTv2Middleware) setRoutes(podIPInfo *cns.PodIpInfo) error {
-	logger.Printf("[SWIFTv2Middleware] set routes for pod with nic type : %s", podIPInfo.NICType)
+	k.log().Sugar().Infof("[SWIFTv2Middleware] set routes for pod with nic type : %s", podIPInfo.NICType)
 	var routes []cns.Route
 
 	switch podIPInfo.NICType {
@@ -142,7 +141,7 @@ func (k *K8sSWIFTv2Middleware) IPConfigsRequestHandlerWrapper(defaultHandler, fa
 			if err != nil {
 				_, err = failureHandler(ctx, req)
 				if err != nil {
-					logger.Errorf("failed to release default IP config : %v", err)
+					k.log().Sugar().Errorf("failed to release default IP config : %v", err)
 				}
 			}
 		}()

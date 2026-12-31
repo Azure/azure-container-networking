@@ -141,7 +141,7 @@ func readAndCollect(ctx context.Context, cf *CertRefresher, thumbprintSet *strin
 
 type testLogger struct{ *testing.T }
 
-func (t testLogger) Printf(format string, args ...any) {
+func (t testLogger) Infof(format string, args ...any) {
 	t.Logf(format, args...)
 }
 

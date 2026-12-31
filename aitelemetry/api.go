@@ -10,6 +10,7 @@ import (
 
 // Application trace/log structure
 type Report struct {
+	Tags             map[string]string `json:"-"`
 	Message          string
 	Level            contracts.SeverityLevel
 	Context          string

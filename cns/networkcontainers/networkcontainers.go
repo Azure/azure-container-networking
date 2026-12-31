@@ -14,10 +14,10 @@ import (
 	"os/exec"
 
 	"github.com/Azure/azure-container-networking/cns"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/containernetworking/cni/libcni"
 	"github.com/containernetworking/cni/pkg/invoke"
 	cniTypes "github.com/containernetworking/cni/pkg/types"
+	"go.uber.org/zap"
 )
 
 const (
@@ -52,20 +52,20 @@ func InterfaceExists(iFaceName string) (bool, error) {
 	_, err := net.InterfaceByName(iFaceName)
 	if err != nil {
 		errMsg := fmt.Sprintf("[Azure CNS] Unable to get interface by name %s. Error: %v", iFaceName, err)
-		logger.Printf("%s", errMsg) //nolint:staticcheck // will migrate to logger/v2
+		zap.S().Infof("%s", errMsg)
 		return false, errors.New(errMsg)
 	}
 
-	logger.Printf("[Azure CNS] Found interface by name %s", iFaceName)
+	zap.S().Infof("[Azure CNS] Found interface by name %s", iFaceName)
 
 	return true, nil
 }
 
 // Create creates a network container.
 func (cn *NetworkContainers) Create(createNetworkContainerRequest cns.CreateNetworkContainerRequest) error {
-	logger.Printf("[Azure CNS] NetworkContainers.Create called for NC: %s", createNetworkContainerRequest.NetworkContainerid)
+	zap.S().Infof("[Azure CNS] NetworkContainers.Create called for NC: %s", createNetworkContainerRequest.NetworkContainerid)
 	err := createOrUpdateInterface(createNetworkContainerRequest)
-	logger.Printf("[Azure CNS] NetworkContainers.Create completed for NC: %s with error: %v",
+	zap.S().Infof("[Azure CNS] NetworkContainers.Create completed for NC: %s with error: %v",
 		createNetworkContainerRequest.NetworkContainerid, err)
 
 	return err
@@ -73,9 +73,9 @@ func (cn *NetworkContainers) Create(createNetworkContainerRequest cns.CreateNetw
 
 // Update updates a network container.
 func (cn *NetworkContainers) Update(createNetworkContainerRequest cns.CreateNetworkContainerRequest, netpluginConfig *NetPluginConfiguration) error {
-	logger.Printf("[Azure CNS] NetworkContainers.Update called for NC: %s", createNetworkContainerRequest.NetworkContainerid)
+	zap.S().Infof("[Azure CNS] NetworkContainers.Update called for NC: %s", createNetworkContainerRequest.NetworkContainerid)
 	err := updateInterface(createNetworkContainerRequest, netpluginConfig)
-	logger.Printf("[Azure CNS] NetworkContainers.Update completed for NC: %s with error: %v",
+	zap.S().Infof("[Azure CNS] NetworkContainers.Update completed for NC: %s with error: %v",
 		createNetworkContainerRequest.NetworkContainerid, err)
 
 	return err
@@ -83,9 +83,9 @@ func (cn *NetworkContainers) Update(createNetworkContainerRequest cns.CreateNetw
 
 // Delete deletes a network container.
 func (cn *NetworkContainers) Delete(networkContainerID string) error {
-	logger.Printf("[Azure CNS] NetworkContainers.Delete called for NC: %s", networkContainerID)
+	zap.S().Infof("[Azure CNS] NetworkContainers.Delete called for NC: %s", networkContainerID)
 	err := deleteInterface(networkContainerID)
-	logger.Printf("[Azure CNS] NetworkContainers.Delete completed for NC: %s with error: %v", networkContainerID, err)
+	zap.S().Infof("[Azure CNS] NetworkContainers.Delete completed for NC: %s with error: %v", networkContainerID, err)
 
 	return err
 }
@@ -114,7 +114,7 @@ func getNetworkConfig(configFilePath string) ([]byte, error) {
 
 	var configMap map[string]interface{}
 	if err = json.Unmarshal(content, &configMap); err != nil {
-		logger.Printf("[Azure CNS] Failed to unmarshal network configuration with error %v", err)
+		zap.S().Infof("[Azure CNS] Failed to unmarshal network configuration with error %v", err)
 		return nil, err
 	}
 
@@ -126,7 +126,7 @@ func getNetworkConfig(configFilePath string) ([]byte, error) {
 
 	if flatNetConfigMap == nil {
 		msg := "[Azure CNS] " + pluginsStr + " section of the network configuration cannot be empty."
-		logger.Printf("%s", msg) //nolint:staticcheck // will migrate to logger/v2
+		zap.S().Infof("%s", msg)
 		return nil, errors.New(msg)
 	}
 
@@ -137,7 +137,7 @@ func getNetworkConfig(configFilePath string) ([]byte, error) {
 	// convert into bytes format
 	netConfig, err := json.Marshal(flatNetConfigMap)
 	if err != nil {
-		logger.Printf("[Azure CNS] Failed to marshal flat network configuration with error %v", err)
+		zap.S().Infof("[Azure CNS] Failed to marshal flat network configuration with error %v", err)
 		return nil, err
 	}
 
@@ -185,7 +185,7 @@ func execPlugin(rt *libcni.RuntimeConf, netconf []byte, operation, path string) 
 		fallthrough
 	case cniUpdate:
 		environ := args(operation, path, rt).AsEnv()
-		logger.Printf("[Azure CNS] CNI called with environ variables %v", environ)
+		zap.S().Infof("[Azure CNS] CNI called with environ variables %v", environ)
 		stdout := &bytes.Buffer{}
 		command := exec.Command(path + string(os.PathSeparator) + "azure-vnet")
 		command.Env = environ
@@ -199,16 +199,16 @@ func execPlugin(rt *libcni.RuntimeConf, netconf []byte, operation, path string) 
 
 // Attach - attaches network container to network.
 func (cn *NetworkContainers) Attach(podInfo cns.PodInfo, dockerContainerid string, netPluginConfig *NetPluginConfiguration) error {
-	logger.Printf("[Azure CNS] NetworkContainers.Attach called")
+	zap.L().Info("[Azure CNS] NetworkContainers.Attach called")
 	err := configureNetworkContainerNetworking(cniAdd, podInfo.Name(), podInfo.Namespace(), dockerContainerid, netPluginConfig)
-	logger.Printf("[Azure CNS] NetworkContainers.Attach finished")
+	zap.L().Info("[Azure CNS] NetworkContainers.Attach finished")
 	return err
 }
 
 // Detach - detaches network container from network.
 func (cn *NetworkContainers) Detach(podInfo cns.PodInfo, dockerContainerid string, netPluginConfig *NetPluginConfiguration) error {
-	logger.Printf("[Azure CNS] NetworkContainers.Detach called")
+	zap.L().Info("[Azure CNS] NetworkContainers.Detach called")
 	err := configureNetworkContainerNetworking(cniDelete, podInfo.Name(), podInfo.Namespace(), dockerContainerid, netPluginConfig)
-	logger.Printf("[Azure CNS] NetworkContainers.Detach finished")
+	zap.L().Info("[Azure CNS] NetworkContainers.Detach finished")
 	return err
 }

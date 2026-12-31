@@ -12,7 +12,6 @@ data:
       "EnableAsyncPodDelete": true,
       "EnableCNIConflistGeneration": true,
       "EnableK8sDevicePlugin": true,
-      "EnableLoggerV2": true,
       "EnableStateMigration": true,
       "InitializeFromCNI": false,
       "Logger": {

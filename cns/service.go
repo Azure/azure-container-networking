@@ -15,13 +15,13 @@ import (
 	"strings"
 
 	"github.com/Azure/azure-container-networking/cns/common"
-	"github.com/Azure/azure-container-networking/cns/logger"
 	acn "github.com/Azure/azure-container-networking/common"
 	"github.com/Azure/azure-container-networking/keyvault"
 	localtls "github.com/Azure/azure-container-networking/server/tls"
 	"github.com/Azure/azure-container-networking/store"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"github.com/pkg/errors"
+	"go.uber.org/zap"
 )
 
 const (
@@ -50,12 +50,24 @@ func NewService(name, version, channelMode string, store store.KeyValueStore) (*
 	}, nil
 }
 
+// Log keeps services constructed without a logger independent of the process logger.
+func (service *Service) Log() *zap.Logger {
+	if service == nil || service.Service == nil || service.Logger == nil {
+		return zap.NewNop()
+	}
+	return service.Logger
+}
+
 func (service *Service) AddListener(config *common.ServiceConfig) error {
 	var (
 		err     error
 		nodeURL *url.URL
 	)
 
+	if config.Logger != nil {
+		service.Logger = config.Logger
+	}
+	z := service.Log()
 	// if cnsURL is empty the VM primary interface IP will be used
 	// if customer specifies -c option, then use this URL with warning message and it will be deprecated soon
 	cnsURL, ok := service.GetOption(acn.OptCnsURL).(string)
@@ -86,7 +98,7 @@ func (service *Service) AddListener(config *common.ServiceConfig) error {
 		}
 	} else {
 		// use the URL that customer provides by -c
-		logger.Printf("user specifies -c option")
+		z.Info("user specifies -c option")
 
 		// do not enable local server if customer uses -c option
 		config.Server.EnableLocalServer = false
@@ -96,7 +108,7 @@ func (service *Service) AddListener(config *common.ServiceConfig) error {
 		}
 	}
 
-	logger.Debugf("CNS remote server url: %+v", nodeURL)
+	z.Debug("CNS remote server", zap.Stringer("url", nodeURL))
 
 	nodeListener, err := acn.NewListener(nodeURL)
 	if err != nil {
@@ -112,11 +124,11 @@ func (service *Service) AddListener(config *common.ServiceConfig) error {
 		tlsAddress := net.JoinHostPort(tlsHost, config.TLSSettings.TLSPort)
 
 		// Start the listener and HTTP and HTTPS server.
-		tlsConfig, err := getTLSConfig(config.TLSSettings, config.ErrChan) //nolint
+		tlsConfig, err := getTLSConfig(config.TLSSettings, config.ErrChan, z)
 		if err != nil {
-			logger.Printf("Failed to compose Tls Configuration with error: %+v", err)
 			return errors.Wrap(err, "could not get tls config")
 		}
+		z.Debug("TLS configured")
 
 		if err := nodeListener.StartTLS(config.ErrChan, tlsConfig, tlsAddress); err != nil {
 			return errors.Wrap(err, "could not start tls")
@@ -124,15 +136,13 @@ func (service *Service) AddListener(config *common.ServiceConfig) error {
 	}
 
 	service.Listener = nodeListener
-	logger.Debugf("[Azure CNS] Successfully initialized a service with config: %+v", config)
+	z.Debug("CNS listener initialized")
 
 	return nil
 }
 
 // Initialize initializes the service and starts the listener.
 func (service *Service) Initialize(config *common.ServiceConfig) error {
-	logger.Debugf("[Azure CNS] Going to initialize a service with config: %+v", config)
-
 	// Initialize the base service.
 	if err := service.Service.Initialize(config); err != nil {
 		return errors.Wrap(err, "failed to initialize")
@@ -145,13 +155,13 @@ func (service *Service) Initialize(config *common.ServiceConfig) error {
 	return nil
 }
 
-func getTLSConfig(tlsSettings localtls.TlsSettings, errChan chan<- error) (*tls.Config, error) {
+func getTLSConfig(tlsSettings localtls.TlsSettings, errChan chan<- error, z *zap.Logger) (*tls.Config, error) {
 	if tlsSettings.TLSCertificatePath != "" {
 		return getTLSConfigFromFile(tlsSettings)
 	}
 
 	if tlsSettings.KeyVaultURL != "" {
-		return getTLSConfigFromKeyVault(tlsSettings, errChan)
+		return getTLSConfigFromKeyVault(tlsSettings, errChan, z)
 	}
 
 	return nil, errors.Errorf("invalid tls settings: %+v", tlsSettings)
@@ -260,12 +270,11 @@ func getTLSConfigFromFile(tlsSettings localtls.TlsSettings) (*tls.Config, error)
 			return verifyPeerCertificate(verifiedChains, tlsSettings.MtlsClientCertSubjectName)
 		}
 	}
-	logger.Debugf("TLS configured successfully from file: %+v", tlsSettings)
 
 	return tlsConfig, nil
 }
 
-func getTLSConfigFromKeyVault(tlsSettings localtls.TlsSettings, errChan chan<- error) (*tls.Config, error) {
+func getTLSConfigFromKeyVault(tlsSettings localtls.TlsSettings, errChan chan<- error, z *zap.Logger) (*tls.Config, error) {
 	credOpts := azidentity.ManagedIdentityCredentialOptions{ID: azidentity.ResourceID(tlsSettings.MSIResourceID)}
 	cred, err := azidentity.NewManagedIdentityCredential(&credOpts)
 	if err != nil {
@@ -279,7 +288,7 @@ func getTLSConfigFromKeyVault(tlsSettings localtls.TlsSettings, errChan chan<- e
 
 	ctx := context.TODO()
 
-	cr, err := keyvault.NewCertRefresher(ctx, kvs, logger.Log, tlsSettings.KeyVaultCertificateName)
+	cr, err := keyvault.NewCertRefresher(ctx, kvs, z.Sugar(), tlsSettings.KeyVaultCertificateName)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not create new cert refresher")
 	}
@@ -314,8 +323,6 @@ func getTLSConfigFromKeyVault(tlsSettings localtls.TlsSettings, errChan chan<- e
 			return verifyPeerCertificate(verifiedChains, tlsSettings.MtlsClientCertSubjectName)
 		}
 	}
-
-	logger.Debugf("TLS configured successfully from KV: %+v", tlsSettings)
 
 	return &tlsConfig, nil
 }
@@ -362,11 +369,9 @@ func mtlsRootCAsFromCertificate(tlsCert *tls.Certificate) (*x509.CertPool, error
 }
 
 func (service *Service) StartListener(config *common.ServiceConfig) error {
-	logger.Debugf("[Azure CNS] Going to start listener: %+v", config)
-
 	// Initialize the listener.
 	if service.Listener != nil {
-		logger.Debugf("[Azure CNS] Starting listener: %+v", config)
+		service.Log().Debug("starting listener", zap.Stringer("url", service.Listener.URL))
 		// Start the listener.
 		// continue to listen on the normal endpoint for http traffic, this will be supported
 		// for sometime until partners migrate fully to https
@@ -396,7 +401,7 @@ func (service *Service) ParseOptions(options OptionMap) OptionMap {
 func (service *Service) SendErrorResponse(w http.ResponseWriter, errMsg error) {
 	resp := errorResponse{errMsg.Error()}
 	err := acn.Encode(w, &resp)
-	logger.Errorf("[%s] %+v %s.", service.Name, &resp, err.Error())
+	service.Log().Error("CNS error response", zap.String("service", service.Name), zap.Error(errMsg), zap.NamedError("encodeError", err))
 }
 
 // parseTLSVersionName returns the version number for the provided TLS version name

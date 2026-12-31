@@ -7,10 +7,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Azure/azure-container-networking/cns/logger"
 	"github.com/Azure/azure-container-networking/cns/nodesubnet"
 	"github.com/Azure/azure-container-networking/nmagent"
 	"github.com/Azure/azure-container-networking/refresh"
+	"go.uber.org/zap"
 )
 
 // Mock client that simply tracks if refresh has been called
@@ -125,7 +125,7 @@ func TestRefresh(t *testing.T) {
 	}
 
 	consumerPtr := &TestConsumer{}
-	fetcher := refresh.NewFetcher[nmagent.Interfaces](clientPtr.GetInterfaceIPInfo, 0, 0, consumerPtr.ConsumeInterfaces, logger.Log)
+	fetcher := refresh.NewFetcher[nmagent.Interfaces](clientPtr.GetInterfaceIPInfo, 0, 0, consumerPtr.ConsumeInterfaces, zap.NewNop().Sugar())
 	ticker := refresh.NewMockTickProvider()
 	fetcher.SetTicker(ticker)
 	ctx, cancel := testContext(t)
@@ -154,8 +154,4 @@ func testContext(t *testing.T) (context.Context, context.CancelFunc) {
 		return context.WithDeadline(context.Background(), deadline)
 	}
 	return context.WithCancel(context.Background())
-}
-
-func init() {
-	logger.InitLogger("testlogs", 0, 0, "./")
 }
