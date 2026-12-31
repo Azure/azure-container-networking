@@ -16,7 +16,11 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
-const defaultServerName = "cns-ipam.local"
+const (
+	// SocketPath is reserved for authenticated IPAM requests.
+	SocketPath        = "/var/run/azure-cns/cns-mtls.sock"
+	defaultServerName = "cns-ipam.local"
+)
 
 // Files contains the optional IPAMTLS settings in the CNS configuration.
 type Files struct {
@@ -66,9 +70,23 @@ func validateName(name string) error {
 }
 
 func (c ClientConfig) TLSConfig() (*tls.Config, error) {
+	load, err := c.TLSLoader()
+	if err != nil {
+		return nil, err
+	}
+	return load()
+}
+
+// TLSLoader validates the paths and server name now. The returned function
+// reads the files only when the caller needs the credentials.
+func (c ClientConfig) TLSLoader() (func() (*tls.Config, error), error) {
 	if err := c.Validate(); err != nil {
 		return nil, err
 	}
+	return c.loadTLS, nil
+}
+
+func (c ClientConfig) loadTLS() (*tls.Config, error) {
 	ca, err := os.ReadFile(c.CAFilePath)
 	if err != nil {
 		return nil, fmt.Errorf("reading IPAM CA: %w", err)
