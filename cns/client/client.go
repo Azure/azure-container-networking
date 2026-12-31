@@ -810,16 +810,16 @@ func (c *Client) CreateNetworkContainer(ctx context.Context, cncr cns.CreateNetw
 	defer resp.Body.Close()
 
 	// decode the response
-	var out cns.Response
-	err = json.NewDecoder(resp.Body).Decode(&out)
+	var out cns.CreateNetworkContainerResponse
+	err = json.NewDecoder(resp.Body).Decode(&out) //nolint:musttag // response types use their existing Go field names as JSON keys
 	if err != nil {
 		return errors.Wrap(err, "decoding JSON response")
 	}
 
 	// if there was a non-zero response code, this is an error that
 	// should be communicated back to the caller...
-	if out.ReturnCode != 0 {
-		return errors.New(out.Message)
+	if out.Response.ReturnCode != 0 {
+		return errors.New(out.Response.Message)
 	}
 
 	// ...otherwise the request was successful so
@@ -1025,8 +1025,11 @@ func (c *Client) PostAllNetworkContainers(ctx context.Context, createNcRequest c
 	// Decode the response
 	var response cns.PostNetworkContainersResponse
 	err = json.NewDecoder(resp.Body).Decode(&response)
-	if err != nil || response.Response.ReturnCode != types.Success {
+	if err != nil {
 		return errors.Wrap(err, "decoding PostNetworkContainersResponse as JSON")
+	}
+	if response.Response.ReturnCode != types.Success {
+		return errors.New(response.Response.Message)
 	}
 
 	return nil

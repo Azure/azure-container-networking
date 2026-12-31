@@ -2,10 +2,12 @@ package restserver
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/pprof"
+	"slices"
 	"sync"
 	"time"
 
@@ -311,10 +313,10 @@ func (service *HTTPRestService) Init(config *common.ServiceConfig) error {
 	listener.AddHandler(cns.CreateNetworkPath, service.createNetwork)
 	listener.AddHandler(cns.DeleteNetworkPath, service.deleteNetwork)
 	listener.AddHandler(cns.GetHostLocalIPPath, service.getHostLocalIP)
-	listener.AddHandler(cns.CreateOrUpdateNetworkContainer, service.createOrUpdateNetworkContainer)
-	listener.AddHandler(cns.DeleteNetworkContainer, service.deleteNetworkContainer)
+	listener.AddHandler(cns.CreateOrUpdateNetworkContainer, rejectInCRDMode(config.ChannelMode, service.createOrUpdateNetworkContainer, createNCRejection))
+	listener.AddHandler(cns.DeleteNetworkContainer, rejectInCRDMode(config.ChannelMode, service.deleteNetworkContainer, deleteNCRejection))
 	listener.AddHandler(cns.GetInterfaceForContainer, service.getInterfaceForContainer)
-	listener.AddHandler(cns.SetOrchestratorType, service.setOrchestratorType)
+	listener.AddHandler(cns.SetOrchestratorType, rejectInCRDMode(config.ChannelMode, service.setOrchestratorType, flatRejection))
 	listener.AddHandler(cns.GetNetworkContainerByOrchestratorContext, service.GetNetworkContainerByOrchestratorContext)
 	listener.AddHandler(cns.GetAllNetworkContainers, service.GetAllNetworkContainers)
 	listener.AddHandler(cns.AttachContainerToNetwork, service.attachNetworkContainerToNetwork)
@@ -324,8 +326,8 @@ func (service *HTTPRestService) Init(config *common.ServiceConfig) error {
 	listener.AddHandler(cns.NumberOfCPUCoresPath, service.getNumberOfCPUCores)
 	listener.AddHandler(cns.CreateHostNCApipaEndpointPath, service.CreateHostNCApipaEndpoint)
 	listener.AddHandler(cns.DeleteHostNCApipaEndpointPath, service.DeleteHostNCApipaEndpoint)
-	listener.AddHandler(cns.PublishNetworkContainer, service.publishNetworkContainer)
-	listener.AddHandler(cns.UnpublishNetworkContainer, service.unpublishNetworkContainer)
+	listener.AddHandler(cns.PublishNetworkContainer, rejectInCRDMode(config.ChannelMode, service.publishNetworkContainer, publishNCRejection))
+	listener.AddHandler(cns.UnpublishNetworkContainer, rejectInCRDMode(config.ChannelMode, service.unpublishNetworkContainer, unpublishNCRejection))
 	if !config.IPAMSocket {
 		listener.AddHandler(cns.RequestIPConfig, NewIPAMHandler(service.RequestIPConfigHandler, "tcp"))
 		listener.AddHandler(cns.RequestIPConfigs, NewIPAMHandler(service.RequestIPConfigsHandler, "tcp"))
@@ -336,7 +338,7 @@ func (service *HTTPRestService) Init(config *common.ServiceConfig) error {
 	listener.AddHandler(cns.PathDebugIPAddresses, service.HandleDebugIPAddresses)
 	listener.AddHandler(cns.PathDebugPodContext, service.HandleDebugPodContext)
 	listener.AddHandler(cns.PathDebugRestData, service.HandleDebugRestData)
-	listener.AddHandler(cns.NetworkContainersURLPath, service.getOrRefreshNetworkContainers)
+	listener.AddHandler(cns.NetworkContainersURLPath, rejectInCRDMode(config.ChannelMode, service.getOrRefreshNetworkContainers, postNCsRejection, http.MethodPost))
 	listener.AddHandler(cns.GetHomeAz, service.getHomeAz)
 	listener.AddHandler(cns.EndpointPath, service.EndpointHandlerAPI)
 	listener.AddHandler(cns.GetNICResources, service.getNICResources)
@@ -353,10 +355,10 @@ func (service *HTTPRestService) Init(config *common.ServiceConfig) error {
 	listener.AddHandler(cns.V2Prefix+cns.CreateNetworkPath, service.createNetwork)
 	listener.AddHandler(cns.V2Prefix+cns.DeleteNetworkPath, service.deleteNetwork)
 	listener.AddHandler(cns.V2Prefix+cns.GetHostLocalIPPath, service.getHostLocalIP)
-	listener.AddHandler(cns.V2Prefix+cns.CreateOrUpdateNetworkContainer, service.createOrUpdateNetworkContainer)
-	listener.AddHandler(cns.V2Prefix+cns.DeleteNetworkContainer, service.deleteNetworkContainer)
+	listener.AddHandler(cns.V2Prefix+cns.CreateOrUpdateNetworkContainer, rejectInCRDMode(config.ChannelMode, service.createOrUpdateNetworkContainer, createNCRejection))
+	listener.AddHandler(cns.V2Prefix+cns.DeleteNetworkContainer, rejectInCRDMode(config.ChannelMode, service.deleteNetworkContainer, deleteNCRejection))
 	listener.AddHandler(cns.V2Prefix+cns.GetInterfaceForContainer, service.getInterfaceForContainer)
-	listener.AddHandler(cns.V2Prefix+cns.SetOrchestratorType, service.setOrchestratorType)
+	listener.AddHandler(cns.V2Prefix+cns.SetOrchestratorType, rejectInCRDMode(config.ChannelMode, service.setOrchestratorType, flatRejection))
 	listener.AddHandler(cns.V2Prefix+cns.GetNetworkContainerByOrchestratorContext, service.GetNetworkContainerByOrchestratorContext)
 	listener.AddHandler(cns.V2Prefix+cns.GetAllNetworkContainers, service.GetAllNetworkContainers)
 	listener.AddHandler(cns.V2Prefix+cns.AttachContainerToNetwork, service.attachNetworkContainerToNetwork)
@@ -385,6 +387,52 @@ func (service *HTTPRestService) Init(config *common.ServiceConfig) error {
 	logger.Printf("[Azure CNS]  Listening.")
 
 	return nil
+}
+
+// rejectionEnvelope wraps a rejection in the response type that a route's handler normally returns,
+// so that callers decoding that type (cns/client does not check the HTTP status) see the error.
+type rejectionEnvelope func(cns.Response) any
+
+func flatRejection(r cns.Response) any { return &r }
+
+func createNCRejection(r cns.Response) any { return &cns.CreateNetworkContainerResponse{Response: r} }
+
+func deleteNCRejection(r cns.Response) any { return &cns.DeleteNetworkContainerResponse{Response: r} }
+
+func publishNCRejection(r cns.Response) any { return &cns.PublishNetworkContainerResponse{Response: r} }
+
+func unpublishNCRejection(r cns.Response) any {
+	return &cns.UnpublishNetworkContainerResponse{Response: r}
+}
+
+func postNCsRejection(r cns.Response) any { return &cns.PostNetworkContainersResponse{Response: r} }
+
+// rejectInCRDMode guards an HTTP route for a network container lifecycle API that has no legitimate
+// HTTP caller in CRD channel mode (AKS). In that mode NCs are sourced from the NodeNetworkConfig CRD and
+// CNS sets its orchestrator type itself, both through internal calls that do not go through the HTTP
+// listener, so these routes are only reachable by other processes on the node and are rejected.
+// The rejection is written in the route's own response type via envelope. If methods is set, only
+// requests with those methods are rejected. Outside CRD mode next is returned unchanged.
+func rejectInCRDMode(channelMode string, next http.HandlerFunc, envelope rejectionEnvelope, methods ...string) http.HandlerFunc {
+	if channelMode != cns.CRD {
+		return next
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		if len(methods) > 0 && !slices.Contains(methods, r.Method) {
+			next(w, r)
+			return
+		}
+		resp := cns.Response{
+			ReturnCode: types.InvalidRequest,
+			Message:    fmt.Sprintf("%s %s is disabled in %s channel mode", r.Method, r.URL.Path, cns.CRD),
+		}
+		logger.Printf("[Azure CNS] rejected request: %s", resp.Message) //nolint:staticcheck // will migrate to logger/v2
+		w.Header().Set(acn.ContentType, acn.JsonContent)
+		w.WriteHeader(http.StatusForbidden)
+		if err := json.NewEncoder(w).Encode(envelope(resp)); err != nil {
+			logger.Errorf("[Azure CNS] failed to encode rejection response: %v", err) //nolint:staticcheck // will migrate to logger/v2
+		}
+	}
 }
 
 func (service *HTTPRestService) RegisterPProfEndpoints() {
