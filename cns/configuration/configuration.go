@@ -13,6 +13,7 @@ import (
 	loggerv2 "github.com/Azure/azure-container-networking/cns/logger/v2"
 	"github.com/Azure/azure-container-networking/common"
 	"github.com/pkg/errors"
+	"github.com/spf13/viper"
 )
 
 const (
@@ -128,13 +129,15 @@ type GRPCSettings struct {
 }
 
 func getConfigFilePath(cmdPath string) (string, error) {
-	// If config path is set from cmd line, return that.
-	if strings.TrimSpace(cmdPath) != "" {
-		return cmdPath, nil
+	v := viper.New()
+	if err := v.BindEnv(common.OptCNSConfigPath, EnvCNSConfig); err != nil {
+		return "", errors.Wrapf(err, "bind %s", EnvCNSConfig)
 	}
-	// If config path is set from env, return that.
-	if envPath := os.Getenv(EnvCNSConfig); strings.TrimSpace(envPath) != "" {
-		return envPath, nil
+	if strings.TrimSpace(cmdPath) != "" {
+		v.Set(common.OptCNSConfigPath, cmdPath)
+	}
+	if path := v.GetString(common.OptCNSConfigPath); strings.TrimSpace(path) != "" {
+		return path, nil
 	}
 	// otherwise compose the default config path and return that.
 	dir, err := common.GetExecutableDirectory()
@@ -161,6 +164,7 @@ func readConfigFromFile(f string) (*CNSConfig, error) {
 	if err != nil {
 		return nil, errors.Wrapf(err, "failed to read config file %s", f)
 	}
+	// Keep JSON type checks, field tags and the platform logger's UnmarshalJSON.
 	var config CNSConfig
 	if err := json.Unmarshal(content, &config); err != nil {
 		return nil, errors.Wrap(err, "failed to unmarshal config")

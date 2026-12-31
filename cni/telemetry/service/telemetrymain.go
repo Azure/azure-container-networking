@@ -12,9 +12,9 @@ import (
 	"github.com/Azure/azure-container-networking/aitelemetry"
 	"github.com/Azure/azure-container-networking/cni/log"
 	acn "github.com/Azure/azure-container-networking/common"
+	"github.com/Azure/azure-container-networking/internal/cli"
 	"github.com/Azure/azure-container-networking/telemetry"
 	"go.uber.org/zap"
-	"go.uber.org/zap/zapcore"
 )
 
 const (
@@ -32,41 +32,6 @@ const (
 )
 
 var version string
-
-var args = acn.ArgumentList{
-	{
-		Name:         acn.OptLogLevel,
-		Shorthand:    acn.OptLogLevelAlias,
-		Description:  "Set the logging level",
-		Type:         "int",
-		DefaultValue: acn.OptLogLevelInfo,
-		ValueMap: map[string]interface{}{
-			acn.OptLogLevelInfo:  zapcore.InfoLevel,
-			acn.OptLogLevelError: zapcore.ErrorLevel,
-		},
-	},
-	{
-		Name:         acn.OptLogLocation,
-		Shorthand:    acn.OptLogLocationAlias,
-		Description:  "Set the directory location where logs will be saved",
-		Type:         "string",
-		DefaultValue: "",
-	},
-	{
-		Name:         acn.OptVersion,
-		Shorthand:    acn.OptVersionAlias,
-		Description:  "Print version information",
-		Type:         "bool",
-		DefaultValue: false,
-	},
-	{
-		Name:         acn.OptTelemetryConfigDir,
-		Shorthand:    acn.OptTelemetryConfigDirAlias,
-		Description:  "Set the telmetry config directory",
-		Type:         "string",
-		DefaultValue: telemetry.CniInstallDir,
-	},
-}
 
 // Prints description and version information.
 func printVersion() {
@@ -106,11 +71,15 @@ func main() {
 	var configPath string
 	var err error
 
-	acn.ParseArgs(&args, printVersion)
-	configDirectory := acn.GetArg(acn.OptTelemetryConfigDir).(string)
-	vers := acn.GetArg(acn.OptVersion).(bool)
+	cmd := cli.New(printVersion)
+	fs := cmd.Flags()
+	cli.String(fs, acn.OptLogLevel, acn.OptLogLevelAlias, acn.OptLogLevelInfo, "Set the logging level", acn.OptLogLevelInfo, acn.OptLogLevelError)
+	cli.String(fs, acn.OptLogLocation, acn.OptLogLocationAlias, "", "Set the directory location where logs will be saved")
+	vers := cli.Bool(fs, acn.OptVersion, acn.OptVersionAlias, false, "Print version information")
+	configDirectory := cli.String(fs, acn.OptTelemetryConfigDir, acn.OptTelemetryConfigDirAlias, telemetry.CniInstallDir, "Set the telmetry config directory")
+	cli.ParseOrExit(cmd)
 
-	if vers {
+	if *vers {
 		printVersion()
 		os.Exit(0)
 	}
@@ -120,9 +89,9 @@ func main() {
 	logger.Info("Telemetry invocation info", zap.Any("arguments", os.Args))
 
 	if runtime.GOOS == "linux" {
-		configPath = fmt.Sprintf("%s/%s%s", configDirectory, azureVnetTelemetry, configExtension)
+		configPath = fmt.Sprintf("%s/%s%s", *configDirectory, azureVnetTelemetry, configExtension)
 	} else {
-		configPath = fmt.Sprintf("%s\\%s%s", configDirectory, azureVnetTelemetry, configExtension)
+		configPath = fmt.Sprintf("%s\\%s%s", *configDirectory, azureVnetTelemetry, configExtension)
 	}
 
 	logger.Info("Config path", zap.String("path", configPath))

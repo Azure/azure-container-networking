@@ -14,6 +14,7 @@ import (
 	zapLog "github.com/Azure/azure-container-networking/cni/log"
 	"github.com/Azure/azure-container-networking/cni/network"
 	"github.com/Azure/azure-container-networking/common"
+	"github.com/Azure/azure-container-networking/internal/cli"
 	"github.com/Azure/azure-container-networking/log"
 	"github.com/Azure/azure-container-networking/nns"
 	"github.com/Azure/azure-container-networking/platform"
@@ -33,17 +34,6 @@ const (
 
 // Version is populated by make during build.
 var version string
-
-// Command line arguments for CNI plugin.
-var args = common.ArgumentList{
-	{
-		Name:         common.OptVersion,
-		Shorthand:    common.OptVersionAlias,
-		Description:  "Print version information",
-		Type:         "bool",
-		DefaultValue: false,
-	},
-}
 
 // Prints version information.
 func printVersion() {
@@ -168,10 +158,12 @@ func rootExecute() error {
 // Main is the entry point for CNI network plugin.
 func main() {
 	// Initialize and parse command line arguments.
-	common.ParseArgs(&args, printVersion)
-	vers := common.GetArg(common.OptVersion).(bool)
+	cmd := cli.New(printVersion)
+	fs := cmd.Flags()
+	vers := cli.Bool(fs, common.OptVersion, common.OptVersionAlias, false, "Print version information")
+	cli.ParseOrExit(cmd)
 
-	if vers {
+	if *vers {
 		printVersion()
 		os.Exit(0)
 	}

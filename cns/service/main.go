@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -33,6 +34,7 @@ import (
 	"github.com/Azure/azure-container-networking/cns/restserver"
 	"github.com/Azure/azure-container-networking/cns/wireserver"
 	acn "github.com/Azure/azure-container-networking/common"
+	"github.com/Azure/azure-container-networking/internal/cli"
 	"github.com/Azure/azure-container-networking/nmagent"
 	"github.com/Azure/azure-container-networking/platform"
 	"github.com/Azure/azure-container-networking/processlock"
@@ -122,45 +124,46 @@ func startTelemetryService(ctx context.Context) {
 
 // Main is the entry point for CNS.
 func main() {
-	// Initialize and parse command line arguments.
-	acn.ParseArgs(&args, printVersion)
-
-	cniPath := acn.GetArg(acn.OptNetPluginPath).(string)
-	cniConfigFile := acn.GetArg(acn.OptNetPluginConfigFile).(string)
-	cnsURL := acn.GetArg(acn.OptCnsURL).(string)
-	cnsPort := acn.GetArg(acn.OptCnsPort).(string)
-	logLevel := acn.GetArg(acn.OptLogLevel).(int)
-	logTarget := acn.GetArg(acn.OptLogTarget).(int)
-	logDirectory := acn.GetArg(acn.OptLogLocation).(string)
-
-	vers := acn.GetArg(acn.OptVersion).(bool)
-	createDefaultExtNetworkType := acn.GetArg(acn.OptCreateDefaultExtNetworkType).(string)
-	telemetryEnabled := acn.GetArg(acn.OptTelemetry).(bool)
-	httpConnectionTimeout := acn.GetArg(acn.OptHttpConnectionTimeout).(int)
-	httpResponseHeaderTimeout := acn.GetArg(acn.OptHttpResponseHeaderTimeout).(int)
-	storeFileLocation := acn.GetArg(acn.OptStoreFileLocation).(string)
-	managedFlags := configuration.ManagedSettings{
-		PrivateEndpoint:         acn.GetArg(acn.OptPrivateEndpoint).(string),
-		InfrastructureNetworkID: acn.GetArg(acn.OptInfrastructureNetworkID).(string),
-		NodeID:                  acn.GetArg(acn.OptNodeID).(string),
+	cmd := newCommand()
+	cli.ParseOrExit(cmd)
+	opts, err := bindOptions(cmd)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
-	clientDebugCmd := acn.GetArg(acn.OptDebugCmd).(string)
-	clientDebugArg := acn.GetArg(acn.OptDebugArg).(string)
-	cmdLineConfigPath := acn.GetArg(acn.OptCNSConfigPath).(string)
-	telemetryDaemonEnabled := acn.GetArg(acn.OptTelemetryService).(bool)
-	cniConflistFilepathArg := acn.GetArg(acn.OptCNIConflistFilepath).(string)
-	cniConflistScenarioArg := acn.GetArg(acn.OptCNIConflistScenario).(string)
-
-	if vers {
+	if opts.GetBool(acn.OptVersion) {
 		printVersion()
 		os.Exit(0)
 	}
 
+	cniPath := opts.GetString(acn.OptNetPluginPath)
+	cniConfigFile := opts.GetString(acn.OptNetPluginConfigFile)
+	cnsURL := opts.GetString(acn.OptCnsURL)
+	cnsPort := opts.GetString(acn.OptCnsPort)
+	logLevel := logLevels[opts.GetString(acn.OptLogLevel)]
+	logTarget := logTargets[opts.GetString(acn.OptLogTarget)]
+	logDirectory := opts.GetString(acn.OptLogLocation)
+
+	createDefaultExtNetworkType := opts.GetString(acn.OptCreateDefaultExtNetworkType)
+	telemetryEnabled := opts.GetBool(acn.OptTelemetry)
+	// Keep decimal conversion and the legacy result on malformed or overflowing input.
+	httpConnectionTimeout, _ := strconv.Atoi(opts.GetString(acn.OptHttpConnectionTimeout))
+	httpResponseHeaderTimeout, _ := strconv.Atoi(opts.GetString(acn.OptHttpResponseHeaderTimeout))
+	storeFileLocation := opts.GetString(acn.OptStoreFileLocation)
+	managedFlags := configuration.ManagedSettings{
+		PrivateEndpoint:         opts.GetString(acn.OptPrivateEndpoint),
+		InfrastructureNetworkID: opts.GetString(acn.OptInfrastructureNetworkID),
+		NodeID:                  opts.GetString(acn.OptNodeID),
+	}
+	clientDebugCmd := opts.GetString(acn.OptDebugCmd)
+	clientDebugArg := opts.GetString(acn.OptDebugArg)
+	cmdLineConfigPath := opts.GetString(acn.OptCNSConfigPath)
+	telemetryDaemonEnabled := opts.GetBool(acn.OptTelemetryService)
+	cniConflistFilepathArg := opts.GetString(acn.OptCNIConflistFilepath)
+	cniConflistScenarioArg := opts.GetString(acn.OptCNIConflistScenario)
+
 	// Initialize CNS.
-	var (
-		err    error
-		config common.ServiceConfig
-	)
+	var config common.ServiceConfig
 
 	config.Version = version
 	config.Name = name
@@ -236,7 +239,7 @@ func main() {
 	}
 	logger.Printf("[Azure CNS] Using config: %+v", cnsconfig)
 
-	managed, _ := acn.GetArg(acn.OptManaged).(bool)
+	managed := opts.GetBool(acn.OptManaged)
 	channel := resolveChannel(cnsconfig, managed, managedFlags)
 	config.ChannelMode = channel.mode
 
