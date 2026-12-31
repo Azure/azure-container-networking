@@ -19,22 +19,22 @@ import (
 )
 
 type ipStateStoreMock struct {
+	active                  int64
 	pendingReleaseIPConfigs map[string]cns.IPConfigurationStatus
 	err                     error
 }
 
-func (m *ipStateStoreMock) GetPendingReleaseIPConfigs() []cns.IPConfigurationStatus {
-	return slices.Collect(maps.Values(m.pendingReleaseIPConfigs))
-}
-
-func (m *ipStateStoreMock) MarkNIPsPendingRelease(n int) (map[string]cns.IPConfigurationStatus, error) {
+func (m *ipStateStoreMock) PreparePoolRelease(target int64, _ []string) ([]string, error) {
 	if m.err != nil {
 		return nil, m.err
 	}
-	newPendingRelease := pendingReleaseGenerator(n)
-	maps.Copy(newPendingRelease, m.pendingReleaseIPConfigs)
-	m.pendingReleaseIPConfigs = newPendingRelease
-	return m.pendingReleaseIPConfigs, nil
+	if m.active > target {
+		newPendingRelease := pendingReleaseGenerator(int(m.active - target))
+		maps.Copy(newPendingRelease, m.pendingReleaseIPConfigs)
+		m.pendingReleaseIPConfigs = newPendingRelease
+		m.active = target
+	}
+	return slices.Collect(maps.Keys(m.pendingReleaseIPConfigs)), nil
 }
 
 // pendingReleaseGenerator generates a variable number of random pendingRelease IPConfigs.
@@ -69,50 +69,112 @@ func TestPendingReleaseIPConfigsGenerator(t *testing.T) {
 	}
 }
 
-func TestBuildNNCSpec(t *testing.T) {
-	tests := []struct {
-		name                    string
-		pendingReleaseIPConfigs map[string]cns.IPConfigurationStatus
-		request                 int64
-	}{
-		{
-			name:    "without no pending release",
-			request: 16,
-		},
-		{
-			name:                    "with pending release",
-			pendingReleaseIPConfigs: pendingReleaseGenerator(16),
-			request:                 16,
-		},
-	}
-	for _, tt := range tests {
-		tt := tt
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			pm := &Monitor{
-				store: &ipStateStoreMock{
-					pendingReleaseIPConfigs: tt.pendingReleaseIPConfigs,
-				},
-			}
-			spec := pm.buildNNCSpec(tt.request)
-			assert.Equal(t, tt.request, spec.RequestedIPCount)
-			assert.Len(t, spec.IPsNotInUse, len(tt.pendingReleaseIPConfigs))
-			assert.ElementsMatch(t, slices.Collect(maps.Keys(tt.pendingReleaseIPConfigs)), spec.IPsNotInUse)
-		})
-	}
-}
-
 type nncClientMock struct {
-	req v1alpha.NodeNetworkConfigSpec
-	err error
+	req      v1alpha.NodeNetworkConfigSpec
+	err      error
+	attempts []v1alpha.NodeNetworkConfigSpec
 }
 
 func (m *nncClientMock) PatchSpec(_ context.Context, spec *v1alpha.NodeNetworkConfigSpec, _ string) (*v1alpha.NodeNetworkConfig, error) {
+	m.attempts = append(m.attempts, *spec)
 	if m.err != nil {
 		return nil, m.err
 	}
 	m.req = *spec
 	return nil, nil
+}
+
+func TestReconcileAfterPatchFailure(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		demand int64
+		want   int64
+	}{
+		{"unchanged demand", 5, 16},
+		{"demand returns to the observed count", 20, 32},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			client := &nncClientMock{err: errors.New("patch failed")}
+			store := &ipStateStoreMock{active: 32}
+			pm := &Monitor{
+				z:      zap.NewNop(),
+				demand: 5,
+				scaler: scaler{batch: 16, max: 250, buffer: .5},
+				store:  store,
+				nnccli: client,
+			}
+			nnc := &v1alpha.NodeNetworkConfig{Spec: v1alpha.NodeNetworkConfigSpec{RequestedIPCount: 32}}
+			require.ErrorIs(t, pm.reconcile(t.Context(), nnc), client.err)
+			require.Len(t, client.attempts, 1)
+			first := client.attempts[0]
+			require.Len(t, first.IPsNotInUse, 16)
+			client.err = nil
+			pm.demand = tt.demand
+			require.NoError(t, pm.reconcile(t.Context(), nnc))
+			require.Len(t, client.attempts, 2)
+			assert.Equal(t, tt.want, client.req.RequestedIPCount)
+			assert.Equal(t, first.IPsNotInUse, client.req.IPsNotInUse)
+
+			// An observation can report the same IDs in a different order.
+			nnc.Spec = client.req
+			nnc.Spec.IPsNotInUse = slices.Clone(client.req.IPsNotInUse)
+			slices.Reverse(nnc.Spec.IPsNotInUse)
+			require.NoError(t, pm.reconcile(t.Context(), nnc))
+			assert.Len(t, client.attempts, 2)
+			assert.Equal(t, first.IPsNotInUse[15], nnc.Spec.IPsNotInUse[0])
+		})
+	}
+}
+
+func TestReconcilePartiallyAllocatedPool(t *testing.T) {
+	t.Parallel()
+	client := &nncClientMock{}
+	store := &ipStateStoreMock{active: 20}
+	pm := &Monitor{
+		z:      zap.NewNop(),
+		demand: 5,
+		scaler: scaler{batch: 16, max: 250, buffer: .5},
+		store:  store,
+		nnccli: client,
+	}
+	nnc := &v1alpha.NodeNetworkConfig{Spec: v1alpha.NodeNetworkConfigSpec{RequestedIPCount: 32}}
+	require.NoError(t, pm.reconcile(t.Context(), nnc))
+	assert.Equal(t, int64(16), client.req.RequestedIPCount)
+	assert.Len(t, client.req.IPsNotInUse, 4)
+}
+
+func TestMonitorIPLimit(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		maxIPs int64
+		demand int64
+		want   int64
+	}{
+		{"omitted limit keeps batch size", 0, 5, 16},
+		{"omitted limit caps demand", 0, 300, 250},
+		{"negative limit uses default", -1, 300, 250},
+		{"explicit limit below batch size", 8, 12, 8},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			updates := make(chan v1alpha.NodeNetworkConfig, 1)
+			updates <- v1alpha.NodeNetworkConfig{Status: v1alpha.NodeNetworkConfigStatus{
+				Scaler: v1alpha.Scaler{MaxIPCount: tt.maxIPs, BatchSize: 16},
+			}}
+			client := &nncClientMock{}
+			pm := NewMonitor(zap.NewNop(), &ipStateStoreMock{}, client, nil, updates)
+			pm.demand = tt.demand
+			pm.WithLegacyMetricsObserver(func(context.Context) error {
+				cancel()
+				return nil
+			})
+			require.ErrorIs(t, pm.Start(ctx), context.Canceled)
+			assert.Equal(t, tt.want, client.req.RequestedIPCount)
+		})
+	}
 }
 
 func TestReconcile(t *testing.T) {
@@ -337,23 +399,22 @@ func TestReconcile(t *testing.T) {
 			tt := tt
 			t.Parallel()
 			pm := &Monitor{
-				z:       zap.NewNop(),
-				demand:  tt.demand,
-				request: tt.request,
-				scaler:  tt.scaler,
-				nnccli:  &tt.nnccli,
-				store:   &tt.store,
+				z:      zap.NewNop(),
+				demand: tt.demand,
+				scaler: tt.scaler,
+				nnccli: &tt.nnccli,
+				store:  &tt.store,
 			}
-			err := pm.reconcile(context.Background())
+			tt.store.active = tt.request
+			nnc := &v1alpha.NodeNetworkConfig{Spec: v1alpha.NodeNetworkConfigSpec{RequestedIPCount: tt.request}}
+			err := pm.reconcile(t.Context(), nnc)
 			if tt.wantErr {
 				require.Error(t, err)
 			} else {
 				require.NoError(t, err)
 			}
-			assert.Equal(t, tt.wantRequest, pm.request)
 			assert.Equal(t, tt.wantRequest, tt.nnccli.req.RequestedIPCount)
 			assert.Len(t, tt.nnccli.req.IPsNotInUse, tt.wantPendingRelease)
-			assert.Equal(t, tt.wantRequest, pm.request)
 		})
 	}
 }

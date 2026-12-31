@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -675,6 +676,39 @@ func (service *HTTPRestService) removeEndpointStateUntransacted(podInfo cns.PodI
 	return nil
 }
 
+// PreparePoolRelease returns all pending release IDs for the dynamic pool.
+// Counting and reserving under the same lock makes a repeated target safe after a failed patch.
+func (service *HTTPRestService) PreparePoolRelease(target int64, ncIDs []string) ([]string, error) {
+	defer service.publishIPStateMetrics()
+	service.Lock()
+	defer service.Unlock()
+
+	inPool := func(id string) bool { return slices.Contains(ncIDs, id) }
+	var pending []string
+	var active int64
+	for id, ip := range service.PodIPConfigState { //nolint:gocritic // map values are not addressable
+		if !inPool(ip.NCID) {
+			continue
+		}
+		if ip.GetState() == types.PendingRelease {
+			pending = append(pending, id)
+		} else {
+			active++
+		}
+	}
+	if active <= target {
+		return pending, nil
+	}
+	marked, err := service.markNIPsPendingReleaseLocked(int(active-target), inPool)
+	if err != nil {
+		return nil, err
+	}
+	for id := range marked {
+		pending = append(pending, id)
+	}
+	return pending, nil
+}
+
 // MarkNIPsPendingRelease sets n IPs to the PendingRelease state.
 // MarkNIPsPendingRelease marks PendingProgramming IPs first, then Available IPs.
 // If fewer than n IPs are eligible, MarkNIPsPendingRelease restores prior states and returns an error.
@@ -683,13 +717,17 @@ func (service *HTTPRestService) MarkNIPsPendingRelease(n int) (map[string]cns.IP
 	defer service.publishIPStateMetrics()
 	service.Lock()
 	defer service.Unlock()
+	return service.markNIPsPendingReleaseLocked(n, func(string) bool { return true })
+}
+
+func (service *HTTPRestService) markNIPsPendingReleaseLocked(n int, inPool func(string) bool) (map[string]cns.IPConfigurationStatus, error) {
 	// try to release from PendingProgramming
 	pendingProgrammingIPs := make(map[string]cns.IPConfigurationStatus)
 	for uuid, ipConfig := range service.PodIPConfigState { //nolint:gocritic // intentional value copy
 		if n <= 0 {
 			break
 		}
-		if ipConfig.GetState() == types.PendingProgramming {
+		if ipConfig.GetState() == types.PendingProgramming && inPool(ipConfig.NCID) {
 			updatedIPConfig, err := service.updateIPConfigState(uuid, types.PendingRelease, ipConfig.PodInfo)
 			if err != nil {
 				return nil, err
@@ -706,7 +744,7 @@ func (service *HTTPRestService) MarkNIPsPendingRelease(n int) (map[string]cns.IP
 		if n <= 0 {
 			break
 		}
-		if ipConfig.GetState() == types.Available {
+		if ipConfig.GetState() == types.Available && inPool(ipConfig.NCID) {
 			updatedIPConfig, err := service.updateIPConfigState(uuid, types.PendingRelease, ipConfig.PodInfo)
 			if err != nil {
 				return nil, err

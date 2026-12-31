@@ -34,6 +34,14 @@ As shown, if the demand is for $25$ IPs, and the Batch is $16$, and the Min Free
 This algorithm will significantly improve the time-to-pod-ready for large changes in the quantity of scheduled Pods on a Node, due to eliminating all iterations required for CNS to converge on the final Requested IP Count.
 
 
+### Reconciliation after a scale-down request
+
+CNS counts pods that do not use the host network. When a pod enters or leaves `Succeeded` or `Failed`, CNS refreshes demand. If `maxIPCount` is missing or nonpositive, CNS uses 250 before it calculates the batch size.
+
+The store counts dynamic secondary IPs, including assigned IPs but excluding those already pending release. CNS reserves only the excess above the target. It selects IPs that await programming before available IPs. It never selects assigned IPs.
+
+For example, if CNS requests 32 IPs but receives 20, a target of 16 requires only four releases. If the patch fails, those four IPs stay pending. On the next pass, CNS counts 16 remaining IPs and reserves no more. CNS patches `NodeNetworkConfig` only if the target count or the set of pending IDs differs from the observed spec.
+
 ### Including PrimaryIPs
 
 The IPAM Pool scaling operates only on NC SecondaryIPs. However, CNS is allocated an additional `PrimaryIP` for every NC as a prerequisite of that NC's existence. Therefore, to align the **real allocated** IP Count to the Batch size, CNS should deduct those PrimaryIPs from its Requested (Secondary) IP Count.
