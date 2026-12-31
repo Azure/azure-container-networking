@@ -5,6 +5,7 @@ package restserver
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"net"
@@ -18,8 +19,10 @@ import (
 	"github.com/Azure/azure-container-networking/cns"
 	"github.com/Azure/azure-container-networking/cns/common"
 	"github.com/Azure/azure-container-networking/cns/fakes"
+	"github.com/Azure/azure-container-networking/cns/ipamtls"
 	"github.com/Azure/azure-container-networking/cns/logger"
 	acn "github.com/Azure/azure-container-networking/common"
+	"github.com/Azure/azure-container-networking/internal/ipamtest"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/require"
 )
@@ -152,7 +155,7 @@ func TestIPAMServerExposesOnlyIPAMRoutes(t *testing.T) {
 	requireRootSocketTests(t)
 	initSocketTestLogger(t)
 	socketPath := filepath.Join(socketTestDirectory(t), "cns.sock")
-	server, err := startIPAMServer(socketPath, &HTTPRestService{}, make(chan error, 1))
+	server, err := startIPAMServer(socketPath, nil, &HTTPRestService{}, make(chan error, 1))
 	require.NoError(t, err)
 	t.Cleanup(server.stop)
 
@@ -191,11 +194,75 @@ func TestIPAMServerExposesOnlyIPAMRoutes(t *testing.T) {
 	_, err = os.Lstat(socketPath)
 	require.ErrorIs(t, err, os.ErrNotExist)
 
-	restarted, err := startIPAMServer(socketPath, &HTTPRestService{}, make(chan error, 1))
+	restarted, err := startIPAMServer(socketPath, nil, &HTTPRestService{}, make(chan error, 1))
 	require.NoError(t, err)
 	restarted.stop()
 	_, err = os.Lstat(socketPath)
 	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestIPAMServerRequiresMTLS(t *testing.T) {
+	requireRootSocketTests(t)
+	initSocketTestLogger(t)
+	path := filepath.Join(socketTestDirectory(t), "cns-mtls.sock")
+	files, otherClient := ipamtest.Certificates(t)
+	creds, err := ipamtls.Prepare(files, false)
+	require.NoError(t, err)
+	server, err := startIPAMServer(path, creds.Server, &HTTPRestService{}, make(chan error, 1))
+	require.NoError(t, err)
+	t.Cleanup(server.stop)
+
+	noCert := creds.ClientTLS.Clone()
+	noCert.Certificates = nil
+	other := *creds.Client
+	other.ClientCertPath = otherClient
+	otherTLS, err := other.TLSConfig()
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name    string
+		config  *tls.Config
+		allowed bool
+	}{
+		{"configured client", creds.ClientTLS, true},
+		{"other client from the same CA", otherTLS, false},
+		{"no client certificate", noCert, false},
+		{"plaintext", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &http.Client{Timeout: time.Second, Transport: &http.Transport{
+				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+					var dialer net.Dialer
+					return dialer.DialContext(ctx, "unix", path)
+				},
+				TLSClientConfig: tc.config,
+			}}
+			t.Cleanup(client.CloseIdleConnections)
+			counter := ipamRequests.WithLabelValues(cns.RequestIPConfigs, "unix")
+			before := testutil.ToFloat64(counter)
+			scheme := "https"
+			if tc.config == nil {
+				scheme = "http"
+			}
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, scheme+"://localhost"+cns.RequestIPConfigs, bytes.NewBufferString("{"))
+			require.NoError(t, err)
+			resp, err := client.Do(req)
+			if resp != nil {
+				require.NoError(t, resp.Body.Close())
+			}
+			if tc.allowed {
+				require.NoError(t, err)
+				require.InDelta(t, before+1, testutil.ToFloat64(counter), 0)
+				return
+			}
+			// net/http can send HTTP 400 to a plaintext client before routing the request.
+			if tc.config == nil && err == nil {
+				require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+			} else {
+				require.Error(t, err)
+			}
+			require.InDelta(t, before, testutil.ToFloat64(counter), 0)
+		})
+	}
 }
 
 func TestTCPIPAMRequestMetrics(t *testing.T) {
@@ -226,7 +293,7 @@ func TestTCPIPAMRequestMetrics(t *testing.T) {
 
 func TestTCPIPAMRoutesDisabledWhenUnixSocketEnabled(t *testing.T) {
 	initSocketTestLogger(t)
-	config := &common.ServiceConfig{IPAMSocket: true}
+	config := &common.ServiceConfig{IPAMSocketPath: IPAMUnixSocketPath}
 	service, err := NewHTTPRestService(config, &fakes.WireserverClientFake{}, nil, nil, nil, nil, nil, nil, nil)
 	require.NoError(t, err)
 	service.SetOption(acn.OptCnsURL, "tcp://127.0.0.1:0")

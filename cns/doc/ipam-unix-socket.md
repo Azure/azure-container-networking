@@ -2,9 +2,9 @@
 
 On Linux, `EnableIPAMUnixSocket` moves the CNS IPAM routes from TCP to a Unix socket listener.
 The setting defaults to `false`.
-The socket path is `/var/run/azure-cns/cns.sock`.
+The plaintext socket path is `/var/run/azure-cns/cns.sock`.
 TCP continues to serve all non-IPAM routes.
-If `EnableIPAMUnixSocket` is true, CNI configurations must set `cnsSocketPath` to `/var/run/azure-cns/cns.sock`.
+If `EnableIPAMUnixSocket` is true, CNI configurations must set `cnsSocketPath` to the active socket path.
 
 Before enabling the listener, provision `/var/run/azure-cns` as a root-owned directory without group or other write permission.
 CNS accepts mode `0755`, which Kubernetes uses for `DirectoryOrCreate` host volumes.
@@ -38,6 +38,45 @@ The CNI binary must read `cnsSocketPath` before CNS enables UDS.
 CNS must also generate the CNI conflist, because the conflist carries `cnsSocketPath` to the CNI.
 CNS releases older than this variable ignore it and keep IPAM on TCP.
 Do not set this variable on Windows. Windows CNS rejects the enabled setting and exits.
+
+## Mutual TLS for IPAM
+
+Mutual TLS (mTLS) authenticates both ends of the Linux IPAM socket.
+CNS reads these pod variables once at startup. Both default to `false`.
+The DNC HTTPS and mTLS configuration does not affect IPAM.
+
+| `CNS_IPAM_GENERATE_MTLS_CERTS` | `CNS_IPAM_ENFORCE_MTLS` | CNS behavior |
+| --- | --- | --- |
+| `false` | `false` | CNS does not read or write IPAM credentials. |
+| `true` | `false` | CNS prepares credentials without changing the listener or conflist. |
+| `false` | `true` | CNS requires valid credentials for this boot or external files. It only reads the files. |
+| `true` | `true` | CNS prepares credentials and requires mTLS. |
+
+Before enforcement, install an `azure-vnet` release that reads `cnsIPAMMTLS`.
+If Cilium delegates IPAM to `azure-ipam`, wait for a separate `azure-ipam` release that supports mTLS.
+Plaintext socket support alone is not sufficient.
+
+Enforcement requires the Unix socket and CNS conflist generation.
+CNS serves the four IPAM routes only on `/var/run/azure-cns/cns-mtls.sock`.
+It publishes that path and `cnsIPAMMTLS` with `clientCertPath`, `caFilePath`, and `serverName` in the conflist.
+Use the same paths for the socket, client certificate, and CA bundle on the host and in CNS.
+The deferred delete watcher reuses the credentials from startup.
+
+For generation, mount `/var/run/azure-cns` as described above.
+CNS stores credentials for the current boot in `mtls/` under that directory.
+It reuses valid credentials and discards the private key of the certificate authority (CA).
+Root owns the directory (`0700`) and files (`0600`).
+
+For external credentials, disable generation and set three absolute paths under `IPAMTLS` in the CNS JSON configuration:
+
+- `TLSCertificatePath`: The server certificate chain and private key in PEM format.
+- `TLSClientCertificatePath`: The client certificate chain and a different private key in PEM format.
+- `TLSCAFilePath`: The CA bundle in PEM format.
+
+`IPAMTLS.ServerName` defaults to `cns-ipam.local`. The server certificate must cover that DNS name.
+Restart CNS after you replace external credentials.
+Invalid configuration or any enforcement error stops startup. CNS never falls back to plaintext or TCP.
+If generation alone fails with valid configuration, CNS logs a warning and continues.
 
 ## Transitions
 
