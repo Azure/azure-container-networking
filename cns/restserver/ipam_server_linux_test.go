@@ -152,9 +152,10 @@ func TestIPAMServerExposesOnlyIPAMRoutes(t *testing.T) {
 	requireRootSocketTests(t)
 	initSocketTestLogger(t)
 	socketPath := filepath.Join(socketTestDirectory(t), "cns.sock")
-	server, err := startIPAMServer(socketPath, &HTTPRestService{}, make(chan error, 1))
-	require.NoError(t, err)
-	t.Cleanup(server.stop)
+	service := NewHTTPTestService(t, common.ServiceConfig{IPAMSocket: true})
+	service.ipamRoutes.unix.path = socketPath
+	// Start must use the transport selected by Init, even with a fresh configuration.
+	require.NoError(t, service.Start(&common.ServiceConfig{ErrChan: make(chan error, 1)}))
 
 	client := &http.Client{
 		Transport: &http.Transport{
@@ -173,9 +174,17 @@ func TestIPAMServerExposesOnlyIPAMRoutes(t *testing.T) {
 		require.NoError(t, requestErr)
 		response, responseErr := client.Do(req)
 		require.NoError(t, responseErr)
-		_, _ = io.Copy(io.Discard, response.Body)
+		body, readErr := io.ReadAll(response.Body)
 		require.NoError(t, response.Body.Close())
-		require.NotEqual(t, http.StatusNotFound, response.StatusCode)
+		require.NoError(t, readErr)
+		require.Equal(t, http.StatusBadRequest, response.StatusCode)
+		require.Equal(t, "text/plain; charset=utf-8", response.Header.Get("Content-Type"))
+		want := "Failed to decode request: unexpected EOF\n"
+		if route == cns.ReleaseIPConfig || route == cns.ReleaseIPConfigs {
+			// The release handlers append a CNS response after the HTTP error.
+			want += `{"ReturnCode":99,"Message":"unexpected EOF"}` + "\n"
+		}
+		require.Equal(t, want, string(body))
 		require.InDelta(t, before+1, testutil.ToFloat64(counter), 0)
 	}
 
@@ -183,15 +192,17 @@ func TestIPAMServerExposesOnlyIPAMRoutes(t *testing.T) {
 	require.NoError(t, err)
 	response, err := client.Do(request)
 	require.NoError(t, err)
-	_, _ = io.Copy(io.Discard, response.Body)
+	body, readErr := io.ReadAll(response.Body)
 	require.NoError(t, response.Body.Close())
+	require.NoError(t, readErr)
 	require.Equal(t, http.StatusNotFound, response.StatusCode)
+	require.Equal(t, "404 page not found\n", string(body))
 
-	server.stop()
+	service.Stop()
 	_, err = os.Lstat(socketPath)
 	require.ErrorIs(t, err, os.ErrNotExist)
 
-	restarted, err := startIPAMServer(socketPath, &HTTPRestService{}, make(chan error, 1))
+	restarted, err := service.ipamRoutes.unix.start(make(chan error, 1))
 	require.NoError(t, err)
 	restarted.stop()
 	_, err = os.Lstat(socketPath)
