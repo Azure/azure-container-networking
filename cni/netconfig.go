@@ -5,6 +5,8 @@ package cni
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/Azure/azure-container-networking/network/policy"
@@ -15,6 +17,8 @@ const (
 	PolicyStr       string = "Policy"
 	AzureCiliumIPAM string = "azure-cilium-ipam"
 )
+
+var errInvalidCNSRequestTimeout = errors.New("cnsRequestTimeoutSeconds must not be negative")
 
 // KVPair represents a K-V pair of a json object.
 type KVPair struct {
@@ -78,6 +82,7 @@ type NetworkConfig struct {
 	DisableAsyncDelete            bool            `json:"disableAsyncDelete,omitempty"`
 	CNSUrl                        string          `json:"cnsurl,omitempty"`
 	CNSSocketPath                 string          `json:"cnsSocketPath,omitempty"`
+	CNSRequestTimeoutSeconds      *int            `json:"cnsRequestTimeoutSeconds,omitempty"` // unset uses the 15s default; 0 disables the timeout
 	ExecutionMode                 string          `json:"executionMode,omitempty"`
 	IPAM                          IPAM            `json:"ipam,omitempty"`
 	DNS                           cniTypes.DNS    `json:"dns,omitempty"`
@@ -122,6 +127,10 @@ func ParseNetworkConfig(b []byte) (*NetworkConfig, error) {
 	err := json.Unmarshal(b, &nwCfg)
 	if err != nil {
 		return nil, err
+	}
+
+	if nwCfg.CNSRequestTimeoutSeconds != nil && *nwCfg.CNSRequestTimeoutSeconds < 0 {
+		return nil, fmt.Errorf("%w: %d", errInvalidCNSRequestTimeout, *nwCfg.CNSRequestTimeoutSeconds)
 	}
 
 	if nwCfg.CNIVersion == "" {
