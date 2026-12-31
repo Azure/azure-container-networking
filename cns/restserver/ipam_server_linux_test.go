@@ -201,7 +201,7 @@ func TestIPAMServerExposesOnlyIPAMRoutes(t *testing.T) {
 func TestTCPIPAMRequestMetrics(t *testing.T) {
 	initSocketTestLogger(t)
 	config := &common.ServiceConfig{}
-	service, err := NewHTTPRestService(config, &fakes.WireserverClientFake{}, nil, nil, nil, nil, nil, nil, nil)
+	service, err := NewHTTPRestService(config, &fakes.WireserverClientFake{}, nil, nil, nil, newTestEndpointStore(t), nil, nil, nil)
 	require.NoError(t, err)
 	service.SetOption(acn.OptCnsURL, "tcp://127.0.0.1:0")
 	service.SetOption(acn.OptCnsPort, "")
@@ -227,7 +227,7 @@ func TestTCPIPAMRequestMetrics(t *testing.T) {
 func TestTCPIPAMRoutesDisabledWhenUnixSocketEnabled(t *testing.T) {
 	initSocketTestLogger(t)
 	config := &common.ServiceConfig{IPAMSocket: true}
-	service, err := NewHTTPRestService(config, &fakes.WireserverClientFake{}, nil, nil, nil, nil, nil, nil, nil)
+	service, err := NewHTTPRestService(config, &fakes.WireserverClientFake{}, nil, nil, nil, newTestEndpointStore(t), nil, nil, nil)
 	require.NoError(t, err)
 	service.SetOption(acn.OptCnsURL, "tcp://127.0.0.1:0")
 	service.SetOption(acn.OptCnsPort, "")

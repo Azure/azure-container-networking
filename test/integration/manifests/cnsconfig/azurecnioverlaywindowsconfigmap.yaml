@@ -27,9 +27,6 @@ data:
       "CNIConflistScenario": "overlay",
       "EnableAsyncPodDelete": true,
       "EnableCNIConflistGeneration": false,
-      "EnableStateMigration": false,
-      "InitializeFromCNI": true,
-      "ManageEndpointState": false,
       "MetricsBindAddress": ":10092",
       "ProgramSNATIPTables": false
     }

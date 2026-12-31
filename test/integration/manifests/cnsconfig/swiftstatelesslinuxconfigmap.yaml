@@ -27,8 +27,5 @@ data:
       "CNIConflistScenario": "swift",
       "EnableAsyncPodDelete": true,
       "EnableCNIConflistGeneration": true,
-      "EnableStateMigration": false,
-      "InitializeFromCNI": false,
-      "ManageEndpointState": true,
       "ProgramSNATIPTables": false
     }
