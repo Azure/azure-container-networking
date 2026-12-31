@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/Azure/azure-container-networking/cns/cniconflist"
+	"github.com/Azure/azure-container-networking/cns/ipamtls"
 	"github.com/stretchr/testify/require"
 )
 
@@ -79,22 +80,30 @@ func TestGenerateAzurecniCiliumConflist(t *testing.T) {
 }
 
 func TestGeneratorsEmitCNSSocketPath(t *testing.T) {
-	const socketPath = "/var/run/azure-cns/cns.sock"
+	testGenerators(t, "/var/run/azure-cns/cns.sock", nil)
+}
+
+func TestGeneratorsEmitCNSIPAMMTLS(t *testing.T) {
+	testGenerators(t, ipamtls.SocketPath, &ipamtls.ClientConfig{ClientCertPath: "/client.pem", CAFilePath: "/ca.pem", ServerName: "cns.local"})
+}
+
+func testGenerators(t *testing.T, socketPath string, mtls *ipamtls.ClientConfig) {
+	t.Helper()
 	tests := []struct {
 		name string
 		new  func(*bufferWriteCloser) interface{ Generate() error }
 	}{
 		{name: "overlay", new: func(writer *bufferWriteCloser) interface{ Generate() error } {
-			return &cniconflist.OverlayGenerator{Writer: writer, CNSSocketPath: socketPath}
+			return &cniconflist.OverlayGenerator{Writer: writer, CNSSocketPath: socketPath, CNSIPAMMTLS: mtls}
 		}},
 		{name: "cilium", new: func(writer *bufferWriteCloser) interface{ Generate() error } {
-			return &cniconflist.CiliumGenerator{Writer: writer, CNSSocketPath: socketPath}
+			return &cniconflist.CiliumGenerator{Writer: writer, CNSSocketPath: socketPath, CNSIPAMMTLS: mtls}
 		}},
 		{name: "swift", new: func(writer *bufferWriteCloser) interface{ Generate() error } {
-			return &cniconflist.SWIFTGenerator{Writer: writer, CNSSocketPath: socketPath}
+			return &cniconflist.SWIFTGenerator{Writer: writer, CNSSocketPath: socketPath, CNSIPAMMTLS: mtls}
 		}},
 		{name: "azure cni chained cilium", new: func(writer *bufferWriteCloser) interface{ Generate() error } {
-			return &cniconflist.AzureCNIChainedCiliumGenerator{Writer: writer, CNSSocketPath: socketPath}
+			return &cniconflist.AzureCNIChainedCiliumGenerator{Writer: writer, CNSSocketPath: socketPath, CNSIPAMMTLS: mtls}
 		}},
 	}
 
@@ -104,12 +113,23 @@ func TestGeneratorsEmitCNSSocketPath(t *testing.T) {
 			require.NoError(t, tt.new(&bufferWriteCloser{buffer}).Generate())
 
 			var conflist struct {
-				Plugins []struct {
-					CNSSocketPath string `json:"cnsSocketPath"`
-				} `json:"plugins"`
+				Plugins []map[string]any `json:"plugins"`
 			}
 			require.NoError(t, json.Unmarshal(buffer.Bytes(), &conflist))
-			require.Equal(t, socketPath, conflist.Plugins[0].CNSSocketPath)
+			require.NotEmpty(t, conflist.Plugins)
+			require.Equal(t, socketPath, conflist.Plugins[0]["cnsSocketPath"])
+			if mtls == nil {
+				require.NotContains(t, conflist.Plugins[0], "cnsIPAMMTLS")
+				return
+			}
+			require.Equal(t, map[string]any{
+				"clientCertPath": mtls.ClientCertPath,
+				"caFilePath":     mtls.CAFilePath,
+				"serverName":     mtls.ServerName,
+			}, conflist.Plugins[0]["cnsIPAMMTLS"])
+			for _, plugin := range conflist.Plugins[1:] {
+				require.NotContains(t, plugin, "cnsIPAMMTLS")
+			}
 		})
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/Azure/azure-container-networking/cni/api"
 	"github.com/Azure/azure-container-networking/cni/util"
 	"github.com/Azure/azure-container-networking/cns"
+	"github.com/Azure/azure-container-networking/cns/ipamtls"
 	"github.com/Azure/azure-container-networking/common"
 	acnnetwork "github.com/Azure/azure-container-networking/network"
 	"github.com/Azure/azure-container-networking/network/networkutils"
@@ -71,6 +73,61 @@ func GetTestResources() *NetPlugin {
 	plugin.nm = mockNetworkManager
 	plugin.ipamInvoker = NewMockIpamInvoker(isIPv6, false, false, false, false)
 	return plugin
+}
+
+func TestCNSIPAMMTLS(t *testing.T) {
+	dir := t.TempDir()
+	cfg := nwCfg
+	cfg.CNSSocketPath = ipamtls.SocketPath
+	cfg.CNSIPAMMTLS = &ipamtls.ClientConfig{
+		ClientCertPath: filepath.Join(dir, "client.pem"),
+		CAFilePath:     filepath.Join(dir, "ca.pem"),
+		ServerName:     "not a DNS name",
+	}
+	cmd := *args
+	cmd.StdinData = cfg.Serialize()
+
+	t.Run("CNS ADD", func(t *testing.T) {
+		plugin := GetTestResources()
+		plugin.ipamInvoker = nil
+		require.ErrorIs(t, plugin.Add(&cmd), ipamtls.ErrInvalidConfig)
+	})
+	t.Run("CNS DEL", func(t *testing.T) {
+		plugin := GetTestResources()
+		plugin.ipamInvoker = nil
+		require.ErrorIs(t, plugin.Delete(&cmd), ipamtls.ErrInvalidConfig)
+	})
+	t.Run("injected invoker", func(t *testing.T) {
+		plugin := GetTestResources()
+		invoker := NewMockIpamInvoker(false, false, false, false, false)
+		plugin.ipamInvoker = invoker
+		require.NoError(t, plugin.Add(&cmd))
+		require.Len(t, invoker.ipMap, 1)
+		require.NoError(t, plugin.Delete(&cmd))
+		require.Empty(t, invoker.ipMap)
+	})
+	t.Run("multitenancy without an infra VNet", func(t *testing.T) {
+		plugin := GetTestResources()
+		plugin.ipamInvoker = nil
+		plugin.multitenancyClient = NewMockMultitenancy(false, []*cns.GetNetworkContainerResponse{GetTestCNSResponse1()})
+		multiCfg, multiCmd := cfg, cmd
+		multiCfg.MultiTenancy = true
+		multiCmd.StdinData = multiCfg.Serialize()
+		require.NoError(t, plugin.Add(&multiCmd))
+		require.NoError(t, plugin.Delete(&multiCmd))
+	})
+	t.Run("multitenant DEL validates before removing endpoints", func(t *testing.T) {
+		plugin := GetTestResources()
+		plugin.ipamInvoker = nil
+		plugin.multitenancyClient = NewMockMultitenancy(false, []*cns.GetNetworkContainerResponse{GetTestCNSResponse1()})
+		multiCfg, multiCmd := cfg, cmd
+		multiCfg.MultiTenancy = true
+		multiCfg.PodNamespaceForDualNetwork = []string{"test-pod-namespace"}
+		multiCmd.StdinData = multiCfg.Serialize()
+		require.NoError(t, plugin.Add(&multiCmd))
+		require.ErrorIs(t, plugin.Delete(&multiCmd), ipamtls.ErrInvalidConfig)
+		require.Len(t, plugin.nm.GetEndpointInfosFromContainerID(multiCmd.ContainerID), 1)
+	})
 }
 
 // Happy path scenario for add and delete
