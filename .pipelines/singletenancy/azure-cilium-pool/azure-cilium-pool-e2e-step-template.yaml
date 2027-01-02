@@ -1,0 +1,47 @@
+parameters:
+  name: ""
+  clusterName: ""
+
+steps:
+  - bash: |
+      go version
+      go env
+      mkdir -p '$(GOBIN)'
+      mkdir -p '$(GOPATH)/pkg'
+      mkdir -p '$(modulePath)'
+      echo '##vso[task.prependpath]$(GOBIN)'
+      echo '##vso[task.prependpath]$(GOROOT)/bin'
+    name: "GoEnv"
+    displayName: "Set up the Go environment"
+
+  - task: KubectlInstaller@0
+    inputs:
+      kubectlVersion: latest
+
+  - task: AzureCLI@2
+    inputs:
+      azureSubscription: $(BUILD_VALIDATIONS_SERVICE_CONNECTION)
+      scriptLocation: "inlineScript"
+      scriptType: "bash"
+      addSpnToEnvironment: true
+      inlineScript: |
+        set -e
+        make -C ./hack/aks set-kubeconf AZCLI=az CLUSTER=${{ parameters.clusterName }}
+    name: "kubeconfig"
+    displayName: "Set Kubeconfig"
+
+  # Goldpinger checks that every pod receives a pool address and that all pods
+  # can reach each other while the deployment scales up and back down.
+  - task: AzureCLI@2
+    inputs:
+      azureSubscription: $(BUILD_VALIDATIONS_SERVICE_CONNECTION)
+      scriptLocation: inlineScript
+      scriptType: bash
+      inlineScript: |
+        set -e
+        kubectl get po -owide -A
+        kubectl get ciliumnodes -o wide
+        sudo -E env "PATH=$PATH" make test-integration
+    retryCountOnTaskFailure: 2
+    name: "goldpingerTests"
+    displayName: "Run Goldpinger Integration Tests"

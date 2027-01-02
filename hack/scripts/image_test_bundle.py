@@ -11,11 +11,12 @@ SUITES = {
     "cilium_nodesubnet_e2e", "cilium_overlay_e2e", "cilium_dualstackoverlay_e2e",
     "cilium_ebpf_overlay_e2e", "cilium_ebpf_ds_e2e", "cilium_h_overlay_e2e",
     "linux_azure_overlay_e2e", "win_azure_overlay_e2e", "azure_overlay_stateless_e2e",
+    "azure_cilium_pool_e2e",
     "aks_swift_e2e", "aks_swift_vnetscale_e2e",
     "aks_ubuntu_22_linux_e2e", "aks_windows_22_e2e",
     "linux_dualstackoverlay_e2e", "win_dualstackoverlay_e2e",
 }
-CNIV2 = SUITES - {"aks_ubuntu_22_linux_e2e", "aks_windows_22_e2e"}
+CNIV2 = SUITES - {"aks_ubuntu_22_linux_e2e", "aks_windows_22_e2e", "azure_cilium_pool_e2e"}
 BUNDLES = {
     "full": SUITES,
     "cni-cns": SUITES,
@@ -26,6 +27,7 @@ BUNDLES = {
     },
     "cilium-masq": {"cilium_ebpf_overlay_e2e", "cilium_ebpf_ds_e2e"},
     "ipv6-bpf": {"cilium_dualstackoverlay_e2e", "cilium_ebpf_ds_e2e"},
+    "cilium-pool": {"azure_cilium_pool_e2e"},
 }
 IMAGE_ENV = {
     "cni": "CNI_IMAGE", "cns": "CNS_IMAGE", "azure-ipam": "IPAM_IMAGE",

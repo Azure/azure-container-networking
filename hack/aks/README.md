@@ -25,6 +25,7 @@ AKS Clusters
   cilium-up                                 Alias to swift-cilium-up
   up                                        Alias to swift-up
   nodesubnet-byocni-nokubeproxy-up          Bring up a Nodesubnet BYO CNI cluster. Does not include secondary IP configs.
+  cilium-pool-byocni-up                     Bring up a Nodesubnet BYO CNI cluster on Virtual Machines node pools for Cilium Operator IPAM
   overlay-byocni-up                         Bring up a Overlay BYO CNI cluster
   overlay-byocni-nokubeproxy-up             Bring up a Overlay BYO CNI cluster without kube-proxy
   overlay-cilium-up                         Bring up a Overlay Cilium cluster
@@ -53,4 +54,5 @@ Deploy (onto a byocni cluster without kube-proxy)
   deploy-cilium-dualstack                   Deploy Cilium with dual-stack IPv4/IPv6 support
   deploy-ebpf-overlay-cilium                Deploy Cilium with eBPF dataplane on overlay networks
   deploy-ebpf-podsubnet-cilium              Deploy Cilium with eBPF dataplane on podsubnet networks
+  deploy-cilium-pool                        Deploy Azure CNI with Cilium Operator IPAM onto a cilium-pool-byocni-up cluster
 ```

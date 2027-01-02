@@ -20,6 +20,7 @@ class ImageBundleTests(unittest.TestCase):
             select_suites("cilium-masq", {}),
             {"cilium_ebpf_overlay_e2e", "cilium_ebpf_ds_e2e"},
         )
+        self.assertEqual(select_suites("cilium-pool", {}), {"azure_cilium_pool_e2e"})
 
     def test_cni_and_cns_share_one_bundle_but_ipam_is_separate(self):
         for component in ("cni", "cns"):
@@ -27,7 +28,7 @@ class ImageBundleTests(unittest.TestCase):
                 self.assertEqual(select_suites("cni-cns", {component: image(component)}), SUITES)
         self.assertEqual(
             select_suites("ipam", {"azure-ipam": image("azure-ipam")}),
-            SUITES - {"aks_ubuntu_22_linux_e2e", "aks_windows_22_e2e"},
+            SUITES - {"aks_ubuntu_22_linux_e2e", "aks_windows_22_e2e", "azure_cilium_pool_e2e"},
         )
 
     def test_auxiliary_image_consumers(self):

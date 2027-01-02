@@ -178,3 +178,43 @@ deploy-ebpf-podsubnet-cilium: print-ebpf-cilium-vars deploy-common-ebpf-cilium
 		../../test/integration/manifests/cilium/v$(EBPF_CILIUM_DIR)/ebpf/podsubnet/cilium.yaml \
 		| kubectl apply -f -
 	@$(MAKE) wait-for-cilium
+
+# azure cni with cilium operator-managed ip pools; no cilium agent or cns
+CILIUM_POOL_DIR		= ../../test/integration/manifests/cilium-pool
+CNI_IMAGE			?= acnpublic.azurecr.io/azure-cni:$(shell $(MAKE) -s -C ../.. cni-version)
+
+deploy-cilium-pool-operator:
+	kubectl apply --server-side -f $(CILIUM_POOL_DIR)/cilium-operator/files
+	export AZURE_SUBSCRIPTION_ID=$$($(AZCLI) account show --query id -o tsv) && \
+	export AZURE_RESOURCE_GROUP=$$($(AZCLI) aks show -n $(CLUSTER) -g $(GROUP) --query nodeResourceGroup -o tsv) && \
+	export AZURE_USER_ASSIGNED_IDENTITY_ID=$$($(AZCLI) aks show -n $(CLUSTER) -g $(GROUP) --query identityProfile.kubeletidentity.clientId -o tsv) && \
+	for f in $(CILIUM_POOL_DIR)/cilium-operator/templates/*.yaml; do \
+		envsubst '$${AZURE_SUBSCRIPTION_ID},$${AZURE_RESOURCE_GROUP},$${AZURE_USER_ASSIGNED_IDENTITY_ID}' < $$f | kubectl apply --server-side -f - || exit 1; \
+	done
+	kubectl rollout status deployment/cilium-operator -n kube-system --timeout=10m
+	timeout 5m sh -c 'until kubectl get crd ciliumnodes.cilium.io >/dev/null 2>&1; do sleep 5; done'
+	kubectl wait --for=condition=Established crd/ciliumnodes.cilium.io --timeout=5m
+
+# the conflist and nic ids are node-specific inputs that the daemonset fills in per node
+deploy-azure-cilium-ipam:
+	@echo "CNI_IMAGE: $(CNI_IMAGE)"
+	WORK=$$(mktemp -d) && \
+	bash ../../cni/scripts/gen-transparent-tunnel-conflist.sh ../../cni/azure-linux.conflist $$WORK/transparent-tunnel.conflist && \
+	jq --arg master eth0 --slurpfile settings $(CILIUM_POOL_DIR)/azure-cilium-ipam/ipam-settings.json \
+		'.plugins |= map(if .type == "azure-vnet" then .master = $$master | .ipam = {"type":"azure-cilium-ipam","cilium":$$settings[0]} else . end)' \
+		$$WORK/transparent-tunnel.conflist > $$WORK/10-azure.conflist && \
+	kubectl create configmap azure-cilium-ipam-config -n kube-system --from-file=$$WORK/10-azure.conflist \
+		--dry-run=client -o yaml | kubectl apply --server-side -f - && \
+	NODE_GROUP=$$($(AZCLI) aks show -n $(CLUSTER) -g $(GROUP) --query nodeResourceGroup -o tsv) && \
+	$(AZCLI) vm list -g $$NODE_GROUP --query "[].join('=', [name, networkProfile.networkInterfaces[0].id])" -o tsv \
+		| sed 's/^/--from-literal=/' | xargs kubectl create configmap azure-cilium-ipam-nics -n kube-system --dry-run=client -o yaml \
+		| kubectl apply --server-side -f - && \
+	rm -rf $$WORK
+# pod ips are nic secondaries outside the load balancer backend pool, so egress is masqueraded to the node ip
+	kubectl apply --server-side -f $(CILIUM_POOL_DIR)/ip-masq-agent/config.yaml -f ../../test/integration/manifests/ip-masq-agent/ip-masq-agent.yaml
+	kubectl apply --server-side -f $(CILIUM_POOL_DIR)/azure-cilium-ipam/files
+	CNI_IMAGE=$(CNI_IMAGE) envsubst '$${CNI_IMAGE}' < $(CILIUM_POOL_DIR)/azure-cilium-ipam/templates/daemonset.yaml | kubectl apply --server-side -f -
+	kubectl rollout status daemonset/azure-cilium-ipam -n kube-system --timeout=15m
+	kubectl wait --for=condition=Ready nodes --all --timeout=10m
+
+deploy-cilium-pool: deploy-cilium-pool-operator deploy-azure-cilium-ipam

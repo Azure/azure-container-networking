@@ -1,0 +1,141 @@
+parameters:
+  - name: testBundle
+    type: string
+    default: full
+  - name: use1ESPublishTask
+    type: boolean
+    default: false
+  - name: name
+    type: string
+    default: ""
+  - name: displayName
+    type: string
+    default: ""
+  - name: clusterType
+    type: string
+    default: ""
+  - name: clusterName
+    type: string
+    default: ""
+  - name: vmSize
+    type: string
+    default: ""
+  - name: k8sVersion
+    type: string
+    default: ""
+  - name: dependsOn
+    type: object
+    default: ""
+  - name: os
+    type: string
+    default: linux
+
+stages:
+  - stage: ${{ parameters.clusterName }}
+    displayName: ${{ parameters.displayName }} - Create Cluster
+    ${{ if ne(parameters.testBundle, 'full') }}:
+      condition: and(succeeded(), eq(dependencies.setup.outputs['env.ImageBundle.run_${{ parameters.name }}'], 'true'))
+    dependsOn:
+      - ${{ parameters.dependsOn }}
+      - setup
+      - publish
+    pool:
+      name: $(BUILD_POOL_NAME_DEFAULT)
+    variables:
+      commitID: $[ stagedependencies.setup.env.outputs['EnvironmentalVariables.commitID'] ]
+      CNI_VERSION: $[ stageDependencies.setup.env.outputs['EnvironmentalVariables.cniVersion'] ]
+      CNI_IMAGE_REPO: $[ stageDependencies.setup.env.outputs['EnvironmentalVariables.cniImageRepo'] ]
+      CNI_IMAGE_NAME_OVERRIDE: $[ stageDependencies.setup.env.outputs['EnvironmentalVariables.cniImageNameOverride'] ]
+    jobs:
+      - job: ${{ parameters.name }}
+        displayName: Cluster - ${{ parameters.name }}
+        steps:
+          - template: ../../templates/create-cluster-steps.yaml
+            parameters:
+              clusterType: ${{ parameters.clusterType }}
+              clusterName: ${{ parameters.clusterName }}-$(commitID)
+              vmSize: ${{ parameters.vmSize }}
+              k8sVersion: ${{ parameters.k8sVersion }}
+              os: ${{ parameters.os }}
+              region: $(REGION_AKS_CLUSTER_TEST)
+          - task: KubectlInstaller@0
+            inputs:
+              kubectlVersion: latest
+          - task: AzureCLI@2
+            displayName: Install Azure CNI with Cilium Operator IPAM
+            inputs:
+              azureSubscription: $(BUILD_VALIDATIONS_SERVICE_CONNECTION)
+              scriptLocation: inlineScript
+              scriptType: bash
+              inlineScript: |
+                set -e
+                make -C ./hack/aks set-kubeconf AZCLI=az CLUSTER=${{ parameters.clusterName }}-$(commitID)
+                kubectl cluster-info
+
+                . ./hack/scripts/parse_override_image.sh
+                registry=acnpublic.azurecr.io
+                if [ "$(CNI_IMAGE_REPO)" = "MCR" ]; then
+                  registry=mcr.microsoft.com/containernetworking
+                fi
+                make -C ./hack/aks deploy-cilium-pool AZCLI=az CLUSTER=${{ parameters.clusterName }}-$(commitID) \
+                  CNI_IMAGE="$(format_image "$registry" "$(CNI_IMAGE_NAME_OVERRIDE)" "$(CNI_VERSION)")"
+                kubectl get pods -A -o wide
+
+  - stage: ${{ parameters.name }}
+    displayName: E2E-${{ parameters.displayName }}
+    ${{ if ne(parameters.testBundle, 'full') }}:
+      condition: and(succeeded(), eq(dependencies.setup.outputs['env.ImageBundle.run_${{ parameters.name }}'], 'true'))
+    dependsOn:
+      - setup
+      - publish
+      - ${{ parameters.clusterName }}
+    variables:
+      commitID: $[ stagedependencies.setup.env.outputs['EnvironmentalVariables.commitID'] ]
+      GOPATH: "$(Agent.TempDirectory)/go" # Go workspace path
+      GOBIN: "$(GOPATH)/bin" # Go binaries path
+      modulePath: "$(GOPATH)/src/github.com/Azure/azure-container-networking"
+    pool:
+      name: $(BUILD_POOL_NAME_DEFAULT)
+    jobs:
+      - job: ${{ parameters.name }}
+        displayName: Azure CNI with Cilium Operator IPAM - (${{ parameters.name }})
+        timeoutInMinutes: 120
+        pool:
+          name: $(BUILD_POOL_NAME_DEFAULT)
+          demands:
+            - agent.os -equals Linux
+            - Role -equals $(CUSTOM_E2E_ROLE)
+        steps:
+          - template: azure-cilium-pool-e2e-step-template.yaml
+            parameters:
+              name: ${{ parameters.name }}
+              clusterName: ${{ parameters.clusterName }}-$(commitID)
+          - template: ../../templates/k8s-e2e-step-template.yaml
+            parameters:
+              sub: $(BUILD_VALIDATIONS_SERVICE_CONNECTION)
+              clusterName: ${{ parameters.clusterName }}-$(commitID)
+              os: ${{ parameters.os }}
+              datapath: true
+              dns: true
+              portforward: true
+              service: true
+
+      - job: failedE2ELogs
+        displayName: "Failure Logs"
+        dependsOn:
+          - ${{ parameters.name }}
+        condition: failed()
+        steps:
+          - template: ../../templates/log-template.yaml
+            parameters:
+              use1ESPublishTask: ${{ parameters.use1ESPublishTask }}
+              clusterName: ${{ parameters.clusterName }}-$(commitID)
+              os: ${{ parameters.os }}
+              cni: cniv2
+
+      - template: ../../templates/failure-analysis.job.yaml
+        parameters:
+          use1ESPublishTask: ${{ parameters.use1ESPublishTask }}
+          clusterName: ${{ parameters.clusterName }}-$(commitID)
+          os: ${{ parameters.os }}
+          cni: cniv2

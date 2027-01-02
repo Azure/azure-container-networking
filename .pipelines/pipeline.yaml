@@ -44,6 +44,7 @@ parameters:
       - cilium-ebpf
       - cilium-masq
       - ipv6-bpf
+      - cilium-pool
   # Empty or __use-default__ builds and publishes the component image.
   # A supplied image skips those entries and is used by the install path.
   - name: cniImage
@@ -694,6 +695,20 @@ extends:
             dependsOn: ["test"]
             scaleup: 100
 
+        # Azure CNI with Cilium Operator IPAM E2E tests
+        - template: /.pipelines/singletenancy/azure-cilium-pool/azure-cilium-pool-e2e-job-template.yaml@self
+          parameters:
+            testBundle: ${{ parameters.testBundle }}
+            use1ESPublishTask: true
+            name: "azure_cilium_pool_e2e"
+            displayName: Azure CNI Cilium Operator IPAM
+            os: linux
+            clusterType: cilium-pool-byocni-up
+            clusterName: "azcilpoole2e"
+            vmSize: Standard_B2ms
+            k8sVersion: ""
+            dependsOn: ["test"]
+
         # Windows Azure Overlay E2E tests
         - template: /.pipelines/singletenancy/azure-cni-overlay/azure-cni-overlay-e2e-job-template.yaml@self
           parameters:
@@ -838,6 +853,7 @@ extends:
             - aks_windows_22_e2e
             - win_dualstackoverlay_e2e
             - linux_azure_overlay_e2e
+            - azure_cilium_pool_e2e
             - aks_swift_e2e
             - aks_swift_vnetscale_e2e
             - aks_ubuntu_22_linux_e2e
@@ -874,6 +890,7 @@ extends:
                       - windsovere2e
                       # Linux clusters
                       - lnxazovere2e
+                      - azcilpoole2e
                       - swifte2e
                       - vsclswifte2e
                       - ubuntu22e2e

@@ -197,6 +197,32 @@ nodesubnet-byocni-nokubeproxy-up: rg-up ipv4 overlay-net-up ## Brings up an Node
 		--yes
 	@$(MAKE) set-kubeconf
 
+cilium-pool-byocni-up: rg-up ipv4 overlay-net-up ## Brings up a NodeSubnet BYO CNI cluster on Virtual Machines node pools for Cilium Operator IPAM
+	$(AZCLI) identity create -g $(GROUP) -n $(CLUSTER) -o none
+	$(AZCLI) role assignment create --role "Network Contributor" --assignee-principal-type ServicePrincipal \
+		--assignee-object-id $$($(AZCLI) identity show -g $(GROUP) -n $(CLUSTER) --query principalId -o tsv) \
+		--scope /subscriptions/$(SUB)/resourceGroups/$(GROUP)/providers/Microsoft.Network/virtualNetworks/$(VNET) -o none
+	$(COMMON_AKS_FIELDS) \
+		--vm-set-type VirtualMachines \
+		--max-pods 64 \
+		--load-balancer-outbound-ips $(PUBLIC_IPv4) \
+		--network-plugin none \
+		--vnet-subnet-id /subscriptions/$(SUB)/resourceGroups/$(GROUP)/providers/Microsoft.Network/virtualNetworks/$(VNET)/subnets/nodenet \
+		--assign-identity /subscriptions/$(SUB)/resourceGroups/$(GROUP)/providers/Microsoft.ManagedIdentity/userAssignedIdentities/$(CLUSTER) \
+		--yes
+	@$(MAKE) cilium-pool-operator-roles
+	@$(MAKE) set-kubeconf
+
+cilium-pool-operator-roles: ## Grants the kubelet identity, which Cilium Operator uses, the roles that NIC secondary IP allocation needs
+	KUBELET=$$($(AZCLI) aks show -n $(CLUSTER) -g $(GROUP) --query identityProfile.kubeletidentity.objectId -o tsv) && \
+	NODE_GROUP=$$($(AZCLI) aks show -n $(CLUSTER) -g $(GROUP) --query nodeResourceGroup -o tsv) && \
+	for role in Reader "Network Contributor"; do \
+		$(AZCLI) role assignment create --role "$$role" --assignee-principal-type ServicePrincipal --assignee-object-id $$KUBELET \
+			--scope /subscriptions/$(SUB)/resourceGroups/$$NODE_GROUP -o none || exit 1; \
+	done && \
+	$(AZCLI) role assignment create --role "Network Contributor" --assignee-principal-type ServicePrincipal --assignee-object-id $$KUBELET \
+		--scope /subscriptions/$(SUB)/resourceGroups/$(GROUP)/providers/Microsoft.Network/virtualNetworks/$(VNET) -o none
+
 overlay-byocni-up: rg-up ipv4 overlay-net-up ## Brings up an Overlay BYO CNI cluster
 	$(COMMON_AKS_FIELDS) \
 		--load-balancer-outbound-ips $(PUBLIC_IPv4) \
